@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** AI 正则规则生成：经真实本地服务 → AI 提供商（桩），验证提示词拼装与代码块清理 */
+/** AI 正则规则生成：经进程内核心 → AI 提供商（桩），验证提示词拼装与代码块清理 */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class RegexRuleToolTest : AppServerTestBase() {

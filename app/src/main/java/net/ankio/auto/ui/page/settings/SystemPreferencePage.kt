@@ -26,7 +26,7 @@ import net.ankio.auto.R
 import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.DatabaseAPI
 import net.ankio.auto.service.CoreService
-import net.ankio.auto.service.LocalServerManager
+import org.ezbook.server.runtime.CoreRuntime
 import net.ankio.auto.service.overlay.InProcessBillOverlayHost
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.api.PrefsPage
@@ -63,7 +63,7 @@ class SystemPreferencePage : PrefsPage() {
         }
         override fun applyNoForegroundService(enabled: Boolean) {
             if (enabled) {
-                LocalServerManager.ensureStarted(autoApp)
+                CoreRuntime.init(autoApp)
                 CoreService.stop(requireContext())
             } else {
                 InProcessBillOverlayHost.destroy()

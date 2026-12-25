@@ -23,9 +23,7 @@ import com.tencent.mmkv.MMKV
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import net.ankio.auto.http.LicenseNetwork
-import net.ankio.auto.http.LocalNetwork
 import net.ankio.auto.export.BillExportScheduler
-import net.ankio.auto.service.LocalServerManager
 import net.ankio.auto.service.overlay.InProcessBillOverlayHost
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.utils.ToastUtils
@@ -34,12 +32,11 @@ import net.ankio.auto.utils.ExceptionHandler
 import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.ThemeSettings
 import net.ankio.auto.utils.SystemUtils
-import org.ezbook.server.Server
+import org.ezbook.server.runtime.CoreRuntime
 import org.ezbook.server.tools.BillExportSignal
-import org.ezbook.server.tools.BillService
+import org.ezbook.server.analysis.BillService
 import net.ankio.auto.utils.NightMode
 import java.util.Locale
-import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -85,12 +82,7 @@ open class App : Application() {
         MMKV.initialize(this)
         ClientLogger.delegate = Logger
         ClientConfig.versionCode = BuildConfig.VERSION_CODE
-        val token = UUID.randomUUID().toString()
-        Server.authToken = token
-        LocalNetwork.authToken = token
-        LocalNetwork.beforeRequest = {
-            check(LocalServerManager.awaitReady(this)) { "Local server unavailable" }
-        }
+        CoreRuntime.init(this)
         // 初始化核心组件（优先初始化PrefManager以获取用户设置）
         initSystemComponents()
         ExceptionHandler.init(this)
@@ -105,9 +97,6 @@ open class App : Application() {
             } else {
                 false
             }
-        }
-        if (PrefManager.noForegroundService) {
-            LocalServerManager.ensureStarted(this)
         }
     }
 

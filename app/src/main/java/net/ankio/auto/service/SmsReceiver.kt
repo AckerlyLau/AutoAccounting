@@ -85,7 +85,7 @@ class SmsReceiver : BroadcastReceiver() {
             addProperty("t", System.currentTimeMillis())
         }
 
-        // 申请异步广播窗口，避免无前台服务模式下在等待本地服务/AI 响应期间被系统提前冻结；
+        // 申请异步广播窗口，避免无前台服务模式下在等待分析结果期间被系统提前冻结；
         // 同时用 8 秒兜底结束广播防止 ANR，不取消后台分析协程本身。
         val pendingResult = runCatching { goAsync() }.getOrNull()
         val finished = AtomicBoolean(false)

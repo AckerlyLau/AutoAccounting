@@ -213,8 +213,7 @@ dependencies {
     // okhttp
     implementation(libs.okhttp)
 
-    implementation(project(":server"))
-    implementation(project(":client"))
+    implementation(project(":core"))
     implementation(project(":theme"))
     implementation(project(":ocr"))
     implementation(project(":tap"))
@@ -234,13 +233,9 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.androidx.room.runtime)
-    testImplementation(libs.ktor.server.netty)
-    testImplementation(libs.ktor.server.core)
-    testImplementation(libs.ktor.gson)
     testImplementation(libs.androidx.work.testing)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.androidx.test.core)
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
-    implementation(kotlin("reflect"))
 }

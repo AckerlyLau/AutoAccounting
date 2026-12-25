@@ -3,7 +3,6 @@ package net.ankio.auto.ui.screen.home.home.cards.status
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -33,20 +32,14 @@ class StatusCardViewModelTest {
     private val prefs = app.getSharedPreferences("status_test", Context.MODE_PRIVATE)
     private var coreRunning = false
     private var coreChecks = 0
-    private var localRunning = false
-    private val localReady = CompletableDeferred<Boolean>()
-    private val waits = mutableListOf<Long>()
+    private var ready = true
     private val vm by lazy {
         StatusCardViewModel(
             isCoreRunning = {
                 coreChecks++
                 coreRunning
             },
-            isLocalRunning = { localRunning },
-            awaitLocalReady = { _, timeout ->
-                waits += timeout
-                localReady.await()
-            },
+            isRuntimeReady = { ready },
         )
     }
 
@@ -57,61 +50,48 @@ class StatusCardViewModelTest {
 
     @After fun tearDown() = PrefManager.useForTest(null)
 
-    @Test fun coldStartWaitsForCoreThenLocalService() = runTest {
+    @Test fun coldStartWaitsForForegroundService() = runTest {
         vm.refresh(app)
         advanceTimeBy(300L)
-        assertTrue(waits.isEmpty())
         assertFalse(vm.isActive.value)
-
         coreRunning = true
-        runCurrent()
-        assertEquals(listOf(5_000L), waits)
-        assertFalse(vm.isActive.value)
-        localReady.complete(true)
         runCurrent()
         assertTrue(vm.isActive.value)
     }
 
-    @Test fun absentCoreTimesOutWithoutStartingLocalService() = runTest {
+    @Test fun absentServiceTimesOut() = runTest {
         vm.refresh(app)
         advanceUntilIdle()
         assertEquals(3_000L, testScheduler.currentTime)
-        assertTrue(waits.isEmpty())
         assertFalse(vm.isActive.value)
     }
 
-    @Test fun foregroundServiceMustStillBeRunningWhenLocalServiceBecomesReady() = runTest {
+    @Test fun serviceAloneDoesNotMeanReady() = runTest {
         coreRunning = true
+        ready = false
         vm.refresh(app)
-        runCurrent()
-        assertEquals(listOf(5_000L), waits)
-        coreRunning = false
-        localReady.complete(true)
-        runCurrent()
         assertFalse(vm.isActive.value)
     }
 
-    @Test fun noForegroundModeWaitsOnlyForLocalService() = runTest {
+    @Test fun noForegroundModeUsesOnlyRuntime() = runTest {
         prefs.edit().putBoolean(Setting.NO_FOREGROUND_SERVICE, true).commit()
         vm.refresh(app)
-        runCurrent()
-        assertEquals(listOf(5_000L), waits)
-        localReady.complete(true)
-        runCurrent()
         assertTrue(vm.isActive.value)
         assertEquals(0, coreChecks)
+        ready = false
+        vm.refresh(app)
+        assertFalse(vm.isActive.value)
     }
 
     @Test fun newRefreshCancelsOlderWaitEvenWhenAlreadyActive() = runTest {
-        coreRunning = true
         vm.refresh(app)
         runCurrent()
-        assertEquals(listOf(5_000L), waits)
-        localRunning = true
+        coreRunning = true
         vm.refresh(app)
         assertTrue(vm.isActive.value)
-        localReady.complete(false)
+        coreRunning = false
         advanceUntilIdle()
         assertTrue(vm.isActive.value)
+        assertEquals(2, coreChecks)
     }
 }

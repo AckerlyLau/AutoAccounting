@@ -112,7 +112,7 @@ object InProcessBillOverlayHost : BillOverlayHost {
     }
 
     /**
-     * 在主线程分发来自同进程 [org.ezbook.server.tools.BillService] 的账单意图。
+     * 在主线程分发来自同进程 [org.ezbook.server.analysis.BillService] 的账单意图。
      */
     fun handleBillIntent(floatIntent: BillInfoIntent) {
         val dispatch = {

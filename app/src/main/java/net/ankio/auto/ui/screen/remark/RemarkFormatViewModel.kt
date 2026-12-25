@@ -22,7 +22,7 @@ import androidx.lifecycle.ViewModel
 import net.ankio.auto.utils.PrefManager
 
 /**
- * 备注模板编辑。读写 PrefManager.noteFormat（与服务端 BillMerger.getRemark 的占位符一致）。
+ * 备注模板编辑。读写 PrefManager.noteFormat（与核心 BillMerger.getRemark 的占位符一致）。
  */
 class RemarkFormatViewModel(
     private val load: () -> String = { PrefManager.noteFormat },
@@ -40,7 +40,7 @@ class RemarkFormatViewModel(
     fun save() = persist(template.trim())
 
     companion object {
-        /** 支持的占位符（与服务端替换逻辑保持一致） */
+        /** 支持的占位符（与核心替换逻辑保持一致） */
         val PLACEHOLDERS = listOf(
             "【商户名称】", "【商品名称】", "【金额】", "【分类】", "【账本】", "【来源】",
             "【原始资产】", "【目标资产】", "【渠道】",

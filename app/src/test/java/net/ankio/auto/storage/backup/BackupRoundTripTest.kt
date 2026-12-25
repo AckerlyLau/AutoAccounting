@@ -1,6 +1,9 @@
 package net.ankio.auto.storage.backup
 
+import android.database.sqlite.SQLiteDatabase
 import kotlinx.coroutines.runBlocking
+import net.ankio.auto.http.api.BillAPI
+import org.ezbook.server.db.model.BillInfoModel
 import net.ankio.auto.exceptions.RestoreBackupException
 import net.ankio.auto.storage.ZipUtils
 import net.ankio.auto.testing.AppServerTestBase
@@ -40,6 +43,27 @@ class BackupRoundTripTest : AppServerTestBase() {
         drive { BackupFileManager(app).unpackData(out) }
         assertEquals("before-backup", setting("marker"))
         assertTrue("source archive consumed", !out.exists())
+    }
+
+    @Test fun v203WithMissingBillTableCannotReplaceLiveLedger() = runBlocking<Unit> {
+        val manager = BackupFileManager(app)
+        db.settingDao().set("marker", "archive")
+        val out = File(app.cacheDir, "archive.pk")
+        drive { manager.packData(out.absolutePath) }
+        val temp = File(app.cacheDir, "broken").apply { mkdirs() }
+        ZipUtils.unzip(out.absolutePath, temp.absolutePath)
+        SQLiteDatabase.openDatabase(temp.resolve("auto.db").path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("DROP TABLE BillInfoModel")
+        }
+        val damaged = File(app.cacheDir, "damaged.pk")
+        ZipUtils.zipAll(temp, damaged.absolutePath, excludeRootDir = true)
+        db.settingDao().set("marker", "live")
+        val id = BillAPI.put(BillInfoModel(money = 88.0))
+        val error = runCatching { drive { manager.unpackData(damaged) } }.exceptionOrNull()
+        assertTrue(error.toString(), error is RestoreBackupException)
+        assertTrue(damaged.isFile)
+        assertEquals("live", setting("marker"))
+        assertEquals(88.0, BillAPI.get(id)!!.money, 0.0)
     }
 
     @Test fun rejectsTooOldBackup() = runBlocking {

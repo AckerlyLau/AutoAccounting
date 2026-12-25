@@ -23,7 +23,7 @@ import java.util.Locale
 
 /**
  * 校验 src/main/resources 下的场景数据：能被 BaseTest 正确加载，且同一场景的通知
- * 落在服务端转账识别（120s）/ 去重（300s）的默认时间窗口内，否则端到端测试必然失败。
+ * 落在核心转账识别（120s）/ 去重（300s）的默认时间窗口内，否则端到端测试必然失败。
  */
 class FixturesTest {
 

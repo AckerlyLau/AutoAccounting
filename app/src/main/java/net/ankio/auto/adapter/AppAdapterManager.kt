@@ -15,59 +15,74 @@
 
 package net.ankio.auto.adapter
 
+import android.content.Intent
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.App
+import net.ankio.auto.BuildConfig
 import net.ankio.auto.http.api.AssetsAPI
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.BookNameAPI
 import net.ankio.auto.utils.PrefManager
+import net.ankio.auto.utils.SystemUtils
 import org.ezbook.server.constant.AssetsType
+import org.ezbook.server.constant.BillAction
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.ledger.ExternalLedger
+import org.ezbook.server.ledger.LedgerSyncOptions
+import org.ezbook.server.ledger.local.AutoAdapter
+import org.ezbook.server.ledger.qianji.QianJiAdapter
+import org.ezbook.server.ledger.xiaoxin.XiaoXinAdapter
+import org.ezbook.server.ledger.yimu.YiMuAdapter
+import org.ezbook.server.ledger.yiyu.YiYuAdapter
 
-/**
- * 记账应用适配器管理器。
- *
- * 职责：
- * - 提供受支持的记账应用适配器列表。
- * - 根据用户在偏好设置中选择的记账应用，返回对应的适配器实例；若未匹配到则回退为仅记录到本应用的 `AutoAdapter`。
- */
 object AppAdapterManager {
+    private val adapters = listOf(
+        AutoAdapter(BuildConfig.APPLICATION_ID), QianJiAdapter(), YiYuAdapter(), YiMuAdapter(), XiaoXinAdapter()
+    ).map(::Bridge)
 
+    fun adapterList(): List<IAppAdapter> = adapters
 
+    fun adapter(): IAppAdapter = adapters.firstOrNull { it.pkg == PrefManager.bookApp } ?: adapters.first()
 
-    /**
-     * 返回受支持的记账应用适配器清单。
-     *
-     * 如需新增适配器，请在此列表中追加实例；
-     * 列表顺序一般不影响业务选择逻辑，但可能影响到 UI 展示时的默认排序。
-     */
-    fun adapterList(): List<IAppAdapter> {
-        return listOf(
-            AutoAdapter(), // 仅自动记账（不向第三方应用同步）
-            QianJiAdapter(), // 钱迹
-            YiYuAdapter(), // 一羽记账
-            YiMuAdapter(), // 一木记账
-            XiaoXinAdapter(), // 小星记账
-        )
+    private class Bridge(private val ledger: ExternalLedger) : IAppAdapter {
+        override val pkg get() = ledger.pkg
+        override val name get() = ledger.name
+        override val icon get() = ledger.icon
+        override val link get() = ledger.link
+        override val desc get() = ledger.desc
+        override fun sleep() = ledger.sleepMs
+        override fun features() = ledger.features
+        override fun supportSyncAssets() = ledger.capabilities.supportsCatalogSync
+
+        override fun syncAssets() {
+            ledger.syncCatalog()
+        }
+
+        override fun syncWaitBills(billAction: BillAction, bookName: String) {
+            ledger.queryPendingBills(billAction, bookName)
+        }
+
+        override fun syncBill(billInfoModel: BillInfoModel) {
+            val options = LedgerSyncOptions(
+                featureMultiBook = PrefManager.featureMultiBook,
+                featureAssetManage = PrefManager.featureAssetManage,
+                featureFee = PrefManager.featureFee,
+                featureMultiCurrency = PrefManager.featureMultiCurrency,
+                featureTag = PrefManager.featureTag,
+                billFlagNotCount = PrefManager.billFlagNotCount,
+                billFlagNotBudget = PrefManager.billFlagNotBudget,
+                showSuccessPopup = PrefManager.showSuccessPopup,
+                bookCount = ::bookSize,
+                isCreditAccount = ::isCreditAccount,
+            )
+            val started = ledger.syncBill(billInfoModel, options) { uri ->
+                SystemUtils.startActivityIfResolvable(Intent(Intent.ACTION_VIEW, uri), name)
+            }
+            if (started) markSynced(billInfoModel)
+        }
     }
 
-    /**
-     * 获取当前选定的记账应用适配器实例。
-     *
-     * 匹配规则：根据偏好设置中的包名（`PrefManager.bookApp`）从 `adapterList` 中查找；
-     * 若未匹配到任何适配器，则回退为 `AutoAdapter`，即仅在本应用内完成记账记录。
-     */
-    fun adapter(): IAppAdapter {
-        return adapterList().firstOrNull { it.pkg == PrefManager.bookApp } ?: AutoAdapter()
-    }
-
-    /**
-     * 仅更新同步状态，不回写账单字段。
-     *
-     * sync 路径可能对副本做过功能开关裁剪（清空 fee/账户、Transfer 降级），
-     * 若用 put 整单覆盖会污染本地数据。
-     */
     fun markSynced(billInfoModel: BillInfoModel) {
         billInfoModel.state = BillState.Synced
         App.launch {

@@ -105,7 +105,7 @@ class TagEditViewModel(
         checkJob?.cancel()
         if (nameError != null) return
         checkJob = viewModelScope.launch {
-            // 网络错误时允许保存，交给服务端判断
+            // 查询失败时由写入事务再次校验名称
             val ok = runCatching { repo.nameAvailable(v.trim(), model.id) }.getOrDefault(true)
             if (!ok && name == v) nameError = R.string.tag_name_exists
         }

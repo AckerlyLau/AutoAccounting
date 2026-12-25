@@ -6,7 +6,7 @@ import android.util.Log
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.actor
 import net.ankio.auto.BuildConfig
-import net.ankio.auto.http.LocalNetwork
+import org.ezbook.server.runtime.CoreRuntime
 import net.ankio.auto.http.api.LogAPI
 import net.ankio.auto.utils.DateUtils
 import net.ankio.auto.utils.PrefManager
@@ -20,7 +20,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 /**
- * 日志工具类，支持发送到服务端和按需导出到本地文件。
+ * 日志工具类，支持写入核心日志库和按需导出到本地文件。
  *
  * 主要功能：
  * 1. 提供统一的日志输出接口（d, i, w, e）
@@ -66,7 +66,7 @@ object Logger : BaseLogger() {
             try {
                 LogAPI.add(log)
             } catch (e: Exception) {
-                Log.e("Logger", "Send log to server error", e)
+                Log.e("Logger", "Failed to store log", e)
             }
         }
     }
@@ -125,7 +125,6 @@ object Logger : BaseLogger() {
         val androidVersion = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
         val deviceInfo = "${Build.BRAND} ${Build.MODEL}"
 
-        val server = LocalNetwork.get<String>("/").getOrNull()
 
         // 获取规则版本
         val ruleVersion = runCatching {
@@ -139,7 +138,7 @@ object Logger : BaseLogger() {
             appendLine("导出时间: $timestamp")
             appendLine("应用版本: $appVersion")
             appendLine("规则版本: $ruleVersion")
-            appendLine("服务版本: ${server?.data}")
+            appendLine("核心版本: ${CoreRuntime.versionName}")
             appendLine("安卓版本: $androidVersion")
             appendLine("设备信息: $deviceInfo")
             appendLine("=".repeat(60))

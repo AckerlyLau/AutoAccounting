@@ -19,7 +19,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
--keep class kotlin.reflect.jvm.internal.impl.**
 -keep class kotlin.Metadata  {*; }
 -keepclassmembers class kotlin.Metadata {    public <methods>;}
 
@@ -28,7 +27,7 @@
 -dontobfuscate
 -keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable
 
-# 服务端模型及应用内反射入口
+# 核心模型及应用内反射入口
 -keep class net.ankio.** { *; }
 -keep class org.ezbook.** { *; }
 
@@ -46,32 +45,7 @@
 -keep class com.google.gson.reflect.TypeToken { *; }
 -keep class * extends com.google.gson.reflect.TypeToken
 
-# Ktor 1.x + Netty：大量反射与可选依赖
--keep class io.ktor.** { *; }
--keep class io.netty.** { *; }
 -keepclassmembers class kotlinx.** { volatile <fields>; }
--dontwarn io.netty.**
--dontwarn io.ktor.**
--dontwarn org.slf4j.**
--dontwarn reactor.blockhound.**
--dontwarn org.apache.log4j.**
--dontwarn org.apache.logging.log4j.**
--dontwarn org.eclipse.jetty.**
--dontwarn com.jcraft.jzlib.**
--dontwarn com.aayushatharva.brotli4j.**
--dontwarn com.github.luben.zstd.**
--dontwarn com.google.protobuf.**
--dontwarn com.ning.compress.**
--dontwarn lzma.sdk.**
--dontwarn net.jpountz.**
--dontwarn org.bouncycastle.**
--dontwarn org.conscrypt.**
--dontwarn org.jboss.marshalling.**
--dontwarn org.osgi.**
--dontwarn sun.**
--dontwarn javax.**
--dontwarn java.lang.management.**
--dontwarn io.micrometer.**
 
 # MMKV / Toaster / zip4j
 -keep class com.tencent.mmkv.** { *; }

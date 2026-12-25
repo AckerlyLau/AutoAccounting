@@ -15,7 +15,6 @@
 
 package net.ankio.auto.utils
 
-import android.net.Uri
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import net.ankio.auto.App
@@ -260,9 +259,4 @@ object BillTool {
         }
     }
 
-}
-
-/** Uri.Builder 扩展：仅在 value 非空白时追加参数 */
-fun Uri.Builder.appendIfNotBlank(key: String, value: String) {
-    if (value.isNotBlank()) appendQueryParameter(key, value)
 }

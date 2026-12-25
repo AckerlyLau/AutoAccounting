@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.service.CoreService
-import net.ankio.auto.service.LocalServerManager
+import org.ezbook.server.runtime.CoreRuntime
 import net.ankio.auto.update.AppUpdateHelper
 import net.ankio.auto.update.RuleUpdateHelper
 import net.ankio.auto.utils.PrefManager
@@ -34,8 +34,7 @@ import java.util.Locale
 
 class StatusCardViewModel(
     private val isCoreRunning: (Context) -> Boolean = { CoreService.isRunning(it) },
-    private val isLocalRunning: () -> Boolean = LocalServerManager::isRunning,
-    private val awaitLocalReady: suspend (Context, Long) -> Boolean = LocalServerManager::awaitReady,
+    private val isRuntimeReady: () -> Boolean = CoreRuntime::isReady,
 ) : ViewModel() {
     private var refreshJob: Job? = null
 
@@ -63,17 +62,16 @@ class StatusCardViewModel(
 
     private fun refreshServiceStatus(context: Context) {
         refreshJob?.cancel()
-        val noForegroundService = PrefManager.noForegroundService
-        val serviceActive = noForegroundService || isCoreRunning(context)
-        isActive.value = serviceActive && isLocalRunning()
-        if (isActive.value) return
+        val needsService = !PrefManager.noForegroundService
+        val running = !needsService || isCoreRunning(context)
+        isActive.value = running && isRuntimeReady()
+        if (running) return
 
+        // App.onCreate 已同步初始化核心。这里只观察前台服务，不主动启动它。
         refreshJob = viewModelScope.launch {
-            // awaitReady 会按需启动本地服务，前台模式必须先等 CoreService 启动。
-            if (!serviceActive && !awaitCoreService(context)) return@launch
-            val ready = awaitLocalReady(context, 5_000L)
+            val started = awaitCoreService(context)
             ensureActive()
-            isActive.value = ready && (noForegroundService || isCoreRunning(context))
+            isActive.value = started && isRuntimeReady()
         }
     }
 

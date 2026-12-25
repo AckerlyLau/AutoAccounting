@@ -52,7 +52,7 @@ object PrefManager {
 
     private fun putBoolean(key: String, value: Boolean) {
         pref.edit { putBoolean(key, value) }
-        // 异步同步到服务端
+        // 异步同步到核心配置库
         App.launch { SettingAPI.set(key, value.toString()) }
     }
 
@@ -61,7 +61,7 @@ object PrefManager {
 
     private fun putInt(key: String, value: Int) {
         pref.edit { putInt(key, value) }
-        // 异步同步到服务端
+        // 异步同步到核心配置库
         App.launch { SettingAPI.set(key, value.toString()) }
     }
 
@@ -70,7 +70,7 @@ object PrefManager {
 
     private fun putLong(key: String, value: Long) {
         pref.edit { putLong(key, value) }
-        // 异步同步到服务端
+        // 异步同步到核心配置库
         App.launch { SettingAPI.set(key, value.toString()) }
     }
 
@@ -79,7 +79,7 @@ object PrefManager {
 
     private fun putString(key: String, value: String) {
         pref.edit { putString(key, value) }
-        // 异步同步到服务端
+        // 异步同步到核心配置库
         App.launch { SettingAPI.set(key, value) }
     }
 
@@ -490,22 +490,22 @@ object PrefManager {
         get() = getString(Setting.API_PROVIDER, DefaultData.API_PROVIDER)
         set(value) = putString(Setting.API_PROVIDER, value)
 
-    /** 统一 API Key（与服务端 SettingUtils.apiKey 对齐） */
+    /** 统一 API Key（与核心 SettingUtils.apiKey 对齐） */
     var apiKey: String
         get() = getString(Setting.API_KEY, DefaultData.API_KEY)
         set(value) = putString(Setting.API_KEY, value)
 
-    /** 直连 API 地址（与服务端 SettingUtils.apiUri 对齐） */
+    /** 直连 API 地址（与核心 SettingUtils.apiUri 对齐） */
     var apiUri: String
         get() = getString(Setting.API_URI, DefaultData.API_URI)
         set(value) = putString(Setting.API_URI, value)
 
-    /** 直连模型（与服务端 SettingUtils.apiModel 对齐） */
+    /** 直连模型（与核心 SettingUtils.apiModel 对齐） */
     var apiModel: String
         get() = getString(Setting.API_MODEL, DefaultData.API_MODEL)
         set(value) = putString(Setting.API_MODEL, value)
 
-    /** 本地 LLM 模型文件路径（与服务端 SettingUtils.aiLocalModelPath 对齐） */
+    /** 本地 LLM 模型文件路径（与核心 SettingUtils.aiLocalModelPath 对齐） */
     var localModelPath: String
         get() = getString(Setting.AI_LOCAL_MODEL_PATH, "")
         set(value) = putString(Setting.AI_LOCAL_MODEL_PATH, value)
@@ -685,7 +685,7 @@ object PrefManager {
         get() = getBoolean(Setting.HIDE_FROM_RECENTS, DefaultData.HIDE_FROM_RECENTS)
         set(value) = putBoolean(Setting.HIDE_FROM_RECENTS, value)
 
-    /** 无前台服务保活模式 - 不常驻 CoreService 前台服务，依靠通知监听、静态短信广播与进程级本地服务运行 */
+    /** 无前台服务保活模式 - 不常驻 CoreService 前台服务，依靠通知监听、静态短信广播与进程内核心运行 */
     var noForegroundService: Boolean
         get() = getBoolean(Setting.NO_FOREGROUND_SERVICE, DefaultData.NO_FOREGROUND_SERVICE)
         set(value) = putBoolean(Setting.NO_FOREGROUND_SERVICE, value)

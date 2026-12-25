@@ -229,7 +229,7 @@ class OcrService : ICoreService() {
                 val totalTime = System.currentTimeMillis() - startTime
                 Logger.d("OCR completed in ${totalTime}ms")
 
-                // 4. 在横幅上显示最终结果（展示服务端返回的具体信息）
+                // 4. 在横幅上显示最终结果（展示核心返回的具体信息）
                 val billData = result.data
                 if (billData != null) {
                     val moneyText = String.format("¥%.2f", billData.billInfoModel.money)
@@ -429,7 +429,7 @@ class OcrService : ICoreService() {
     }
     /**
      * 将识别结果交给 JS 引擎做规则/AI 识别。
-     * 开启视觉识别时传 image，body 为 data:image/xxx;base64,xxx，服务端据此识别为图片。
+     * 开启视觉识别时传 image，body 为 data:image/xxx;base64,xxx，核心据此识别为图片。
      */
     private suspend fun send2JsEngine(
         text: String,

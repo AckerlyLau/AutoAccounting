@@ -18,7 +18,6 @@ package net.ankio.auto.ui.activity
 import android.os.Bundle
 import androidx.compose.runtime.Composable
 import net.ankio.auto.service.CoreService
-import net.ankio.auto.service.LocalServerManager
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.api.BaseComposeActivity
 import net.ankio.auto.ui.screen.intro.IntroScreen
@@ -28,16 +27,14 @@ import net.ankio.auto.utils.PrefManager
  * 应用主入口 Activity。
  *
  * 负责：
- * - 按保活设置启动本地服务。
+ * - 按保活设置启动前台服务。
  * - 展示引导流程，引导完成后跳转到 HomeActivity。
  */
 class MainActivity : BaseComposeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (PrefManager.noForegroundService) {
-            LocalServerManager.ensureStarted(this)
-        } else {
+        if (!PrefManager.noForegroundService) {
             CoreService.start(this, intent)
         }
     }

@@ -97,7 +97,7 @@ jobs:
           echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
-        run: ./gradlew :server:testDebugUnitTest :client:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest --no-daemon
 
       - name: Prepare release signing keystore
         id: sign
@@ -165,20 +165,11 @@ jobs:
           body: |
             独立自用定制分支（Fork 自 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting) `custom` 分支），面向 **Android 15+ 非 Root 机型** 与 **一木记账** 专项优化，保留对上游云规则库的兼容。
 
-            ### 本版核心改动（Phase 1）
-            - **高版本安卓精简（`minSdk = 35`）**：
-              - 彻底移除 `:hook` / Xposed / LSPatch / Root / Shell 子模块、`WorkMode` 分支与旧版系统兼容代码，仅保留 `arm64-v8a`，关闭 V1 签名
-              - 保留通知、短信、无障碍 OCR 截图识别与双击背部触发
-            - **后台与低打扰保活（设置 → 系统设置 → 后台与保活）**：
-              - 默认关闭常驻 1px 透明悬浮窗保活（消除系统「正在其他应用上方显示」提醒）
-              - 支持「隐藏后台（最近任务）」与「无前台服务保活模式」（同进程 Compose 浮窗宿主，可随时切回前台服务）
-              - 修复前台服务模式冷启动时首页状态卡短暂误报未运行的竞态
-            - **隐私与本地通信加固**：
-              - 彻底移除 Bugly，关闭系统云备份与设备迁移（`allowBackup=false`），保留应用内 `.pk` 手动备份与本地异常日志
-              - 本地 52045 服务锁定 `127.0.0.1`，全模式强制校验回环来源与每次启动随机生成的 `Authorize` 令牌
-            - **识账与一木记账优化**：
-              - 补齐一木记账转账与信用卡还款的 `bookName` 与 `tags` 参数
-              - 新增 `/setting/setBatch` 一次原子同步全部配置，卡尾号本地映射前置于 AI，兼容清洗 AI 返回的 Markdown 围栏
+            ### 本版核心改动（Phase 2A）
+            - 应用在进程内直接调用 `:core`，识账和配置同步无需启动本地网络服务
+            - AI 流式输出改用 Kotlin Flow，保留云规则的拉取与执行格式
+            - 内置账本、钱迹、一木、一羽和小星统一使用记账适配接口，保留一木转账及还款的账本与标签
+            - 数据库直接导出和恢复，保留原有备份格式，导入校验失败时恢复原库
 
             ### 构建信息
             - Package ID: `net.ankio.auto`

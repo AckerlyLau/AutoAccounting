@@ -37,7 +37,7 @@ val enableCoverage = providers.gradleProperty("coverage").isPresent ||
         it.contains("jacoco", ignoreCase = true) || it.contains("Coverage", ignoreCase = true)
     }
 
-val coverageModules = listOf(":app", ":client", ":server", ":theme", ":ocr", ":tap")
+val coverageModules = listOf(":app", ":core", ":ocr", ":tap", ":theme")
 subprojects {
     tasks.withType<Test>().configureEach {
         maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)

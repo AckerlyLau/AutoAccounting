@@ -2,7 +2,7 @@
 # 按模块汇总 JaCoCo 行覆盖率：先运行 ./gradlew jacocoAggregateReport
 import csv,os,re,collections,sys
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-mods={'app':'app','hook':'hook','client':'client','server':'server','theme':'theme/lib','ocr':'ocr','shell':'shell','tap':'tap'}
+mods={'app':'app','core':'core','theme':'theme/lib','ocr':'ocr','tap':'tap'}
 pkg2mod={}
 for m,d in mods.items():
     for dp,_,fs in os.walk(os.path.join(root,d,'src/main')):

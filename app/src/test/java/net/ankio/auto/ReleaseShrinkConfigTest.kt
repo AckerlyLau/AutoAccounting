@@ -19,7 +19,7 @@ class ReleaseShrinkConfigTest {
     }
 
     @Test fun jniAndReflectionLibrariesAreKept() {
-        listOf("com.shiqi.quickjs", "com.equationl.ncnnandroidppocr", "io.ktor", "io.netty", "org.ezbook", "com.tencent.mmkv")
+        listOf("com.shiqi.quickjs", "com.equationl.ncnnandroidppocr", "net.ankio", "org.ezbook", "com.tencent.mmkv")
             .forEach { assertTrue(it, rules.contains("-keep class $it.**")) }
     }
 }

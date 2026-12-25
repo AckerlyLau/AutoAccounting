@@ -19,8 +19,6 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.*
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URI
 import kotlin.system.measureTimeMillis
 
 /**
@@ -28,16 +26,12 @@ import kotlin.system.measureTimeMillis
  *
  * 提供账单分析测试的公共功能：
  * - 加载测试数据
- * - 发送HTTP请求
+ * - 并发调用宿主注入的分析入口
  * - 结果分析和输出
  */
 abstract class BaseTest {
 
-    // 服务器配置
     companion object {
-        const val SERVER_HOST = "127.0.0.1"
-        const val SERVER_PORT = 52045
-        const val API_PATH = "/js/analysis"
 
         val gson = Gson()
     }
@@ -81,58 +75,18 @@ abstract class BaseTest {
      */
     abstract fun getConfig(): TestConfig
 
-    /**
-     * 发送HTTP POST请求到服务器
-     */
-    protected fun sendAnalysisRequest(item: TestDataItem): TestResult {
-        val startTime = System.currentTimeMillis()
-
+    private suspend fun analyzeItem(
+        item: TestDataItem,
+        analyze: suspend (TestDataItem) -> String,
+    ): TestResult {
+        val start = System.currentTimeMillis()
         return try {
-            val urlString = "http://$SERVER_HOST:$SERVER_PORT$API_PATH" +
-                    "?app=${item.app}" +
-                    "&type=${item.type}" +
-                    "&fromAppData=${item.fromAppData}"
-
-            val url = URI(urlString).toURL()
-            val connection = url.openConnection() as HttpURLConnection
-
-            connection.requestMethod = "POST"
-            connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            connection.doOutput = true
-            connection.connectTimeout = 30000
-            connection.readTimeout = 30000
-
-            val dataJson = gson.toJson(item.data)
-            connection.outputStream.use { os ->
-                os.write(dataJson.toByteArray(Charsets.UTF_8))
-            }
-
-            val responseCode = connection.responseCode
-            val response = if (responseCode == 200) {
-                connection.inputStream.bufferedReader().use { it.readText() }
-            } else {
-                connection.errorStream?.bufferedReader()?.use { it.readText() } ?: "Empty response"
-            }
-
-            val duration = System.currentTimeMillis() - startTime
-
-            TestResult(
-                name = item.name,
-                success = responseCode == 200,
-                duration = duration,
-                response = response,
-                error = if (responseCode != 200) "HTTP $responseCode" else null
-            )
-
+            val result = analyze(item)
+            TestResult(item.name, true, System.currentTimeMillis() - start, result, null)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            val duration = System.currentTimeMillis() - startTime
-            TestResult(
-                name = item.name,
-                success = false,
-                duration = duration,
-                response = null,
-                error = e.message
-            )
+            TestResult(item.name, false, System.currentTimeMillis() - start, null, e.message)
         }
     }
 
@@ -179,7 +133,7 @@ abstract class BaseTest {
     /**
      * 运行测试
      */
-    suspend fun runTest() {
+    suspend fun runTest(analyze: suspend (TestDataItem) -> String): List<TestResult> {
         val config = getConfig()
 
         printHeader(config)
@@ -199,7 +153,7 @@ abstract class BaseTest {
                     async(Dispatchers.IO) {
                         val threadName = Thread.currentThread().name
                         println("[$threadName] [${index + 1}/${testData.size}] 发送: ${item.name}")
-                        sendAnalysisRequest(item)
+                        analyzeItem(item, analyze)
                     }
                 }.awaitAll().also { results.addAll(it) }
             }
@@ -209,6 +163,7 @@ abstract class BaseTest {
         println()
 
         analyzeResults(results, totalTime, config)
+        return results
     }
 
     /**
@@ -220,12 +175,7 @@ abstract class BaseTest {
         println("║" + centerText(config.title, 78) + "║")
         println("╚" + "═".repeat(78) + "╝")
         println()
-        println("服务器地址: http://$SERVER_HOST:$SERVER_PORT")
         println("测试时间: ${java.time.LocalDateTime.now()}")
-        println()
-        println("【重要提示】")
-        println("  - 请确保手机端自动记账App正在运行")
-        println("  - 已执行: adb forward tcp:$SERVER_PORT tcp:$SERVER_PORT")
         println()
     }
 
@@ -379,10 +329,6 @@ abstract class BaseTest {
         } else {
             println("❌ 有 $failureCount 个请求失败")
             println()
-            println("【常见问题】")
-            println("  1. 连接被拒绝 → 确保手机App正在运行")
-            println("  2. 请求超时 → 检查手机性能")
-            println("  3. adb forward 未执行 → adb forward tcp:$SERVER_PORT tcp:$SERVER_PORT")
         }
         println("=".repeat(80))
     }

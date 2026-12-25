@@ -1,6 +1,7 @@
 package net.ankio.auto.service
 
 import android.app.Application
+import org.ezbook.server.runtime.CoreRuntime
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,17 +32,8 @@ class CoreServiceAutoStartTest {
     }
 
     @Test fun skipsCoreServiceInNoForegroundMode() {
-        val origLauncher = BackgroundHttpService.launcher
-        try {
-            BackgroundHttpService.launcher = { /* 启动请求保持待处理，避免真实绑定端口 */ }
-            assertFalse(CoreService.startFromBackground(app, "test", noForegroundService = true))
-            assertTrue(LocalServerManager.isActiveOrStarting())
-            assertNull(shadowOf(app).nextStartedService)
-        } finally {
-            BackgroundHttpService.launcher = origLauncher
-            LocalServerManager.stop()
-        }
+        assertFalse(CoreService.startFromBackground(app, "test", noForegroundService = true))
+        assertTrue(CoreRuntime.isReady())
+        assertNull(shadowOf(app).nextStartedService)
     }
-
-
 }

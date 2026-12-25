@@ -36,21 +36,3 @@ class TransferAccountTest : BaseTest() {
         )
     )
 }
-
-/**
- * 主函数
- */
-suspend fun main() {
-    try {
-        TransferAccountTest().runTest()
-        println()
-        println("测试完成！")
-    } catch (e: Exception) {
-        println()
-        println("!".repeat(80))
-        println("测试执行失败: ${e.message}")
-        println("!".repeat(80))
-        e.printStackTrace()
-    }
-}
-

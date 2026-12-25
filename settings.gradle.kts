@@ -33,7 +33,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "AutoAccounting"
-include(":app", ":server", ":client")
+include(":app", ":core")
 include(":ocr")
 include(":ai")
 // ai 为 Git 子模块（android-kotlin-ui/ai），在线/本地 LLM provider 注册表，构建脚本由宿主提供

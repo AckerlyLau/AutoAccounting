@@ -26,7 +26,7 @@
 | 📱 **面向高版本安卓机（Android 15+）** | 全模块 `minSdk = 35`、仅保留 `arm64-v8a`；彻底移除 Xposed / LSPatch / Root / Shell 与旧系统兼容代码；禁用 V1 签名 |
 | 🔋 **低打扰后台与保活** | 默认关闭常驻 1px 透明悬浮窗（消除系统「正在其他应用上方显示」提醒）；新增「隐藏后台（最近任务）」与「无前台服务保活模式」（同进程浮窗宿主，可随时切回前台服务） |
 | 📒 **面向一木记账优化** | 补齐一木转账与信用卡还款的账本（`bookName`）与标签（`tags`）参数；持续规划一木本地 MCP 深度读写、历史账单回读与 AI 退款自动关联 |
-| 🔐 **隐私与安全加固** | 彻底移除 Bugly 上报与自动应用更新打扰；关闭系统云备份与设备迁移（`allowBackup=false`），保留应用内 `.pk` 手动备份与本地异常日志；本地服务严格锁定 `127.0.0.1` + 每次启动随机令牌校验 |
+| 🔐 **隐私与安全加固** | 彻底移除 Bugly 上报与自动应用更新打扰；关闭系统云备份与设备迁移（`allowBackup=false`），保留应用内 `.pk` 手动备份与本地异常日志；核心在应用进程内直连，无需开放本地端口 |
 | ⚡ **识账与性能提速** | 兼容上游 QuickJS 云规则库；AI 默认关思考模式加速识账并清洗 Markdown 围栏；卡尾号本地映射前置于 AI；配置同步合并为单次原子批处理 |
 
 ## 📥 账单采集与支持软件
@@ -39,7 +39,7 @@
 ## 🗺️ 自用演进路线
 
 - **Phase 1（已完成）**：移除 Xposed/Root/旧版兼容、`minSdk = 35`、本地通信与隐私加固、卡尾号前置映射、一木参数补齐。
-- **Phase 2A（计划中）**：彻底移除本地 52045 HTTP 层（下线 Ktor/Netty 与 `:client`），演进为进程内直连 `:core` 架构与 `Flow` 流式输出。
+- **Phase 2A** 由 `:core` 在进程内执行识别、管理数据和适配记账软件，AI 文本通过 `Flow` 流式返回。
 - **Phase 2B（计划中）**：接入一木记账本地 MCP（双向读写/目录同步/历史回读）+ Excel/CSV 增量导入 + 本地粗筛与 AI 二次裁决的自动退款关联。
 - **Phase 3（计划中）**：基于统一账本的跨月 AI 财务分析、消费洞察与自动对账。
 
@@ -55,7 +55,7 @@
 
 ```bash
 git submodule update --init --recursive
-./gradlew :server:testDebugUnitTest :client:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest
+./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest
 ./gradlew :app:assembleRelease
 ```
 

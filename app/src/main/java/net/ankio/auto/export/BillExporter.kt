@@ -3,7 +3,6 @@ package net.ankio.auto.export
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import net.ankio.auto.http.RequestsUtils
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.utils.PrefManager
 import okhttp3.MediaType.Companion.toMediaType
@@ -81,7 +80,7 @@ object BillExporter {
     private fun shortError(error: Throwable): String = when {
         error.message in setOf("disabled", "endpoint_must_be_https", "token_missing") -> error.message!!
         error.message?.startsWith("nas_http_") == true -> error.message!!
-        error is RequestsUtils.HttpException -> "local_http_${error.code}"
+        error is android.database.sqlite.SQLiteException -> "database_error"
         error is java.io.IOException -> "network_io"
         else -> error.javaClass.simpleName.take(40)
     }

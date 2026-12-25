@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.autoApp
 import net.ankio.auto.service.CoreService
-import net.ankio.auto.service.LocalServerManager
+import org.ezbook.server.runtime.CoreRuntime
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.service.NotificationService
 import net.ankio.auto.service.OverlayService
@@ -132,7 +132,7 @@ class PermissionViewModel : ViewModel() {
             ToastUtils.info(autoApp.getString(R.string.perm_optional_missing_hint, missingOptional))
         }
         if (PrefManager.noForegroundService) {
-            LocalServerManager.ensureStarted(context)
+            CoreRuntime.init(autoApp)
         } else if (context is Activity) {
             CoreService.start(context)
         }

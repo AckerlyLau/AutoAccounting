@@ -13,6 +13,7 @@ import androidx.lifecycle.LifecycleService
 import net.ankio.auto.R
 import org.ezbook.server.intent.IntentType
 import net.ankio.auto.service.api.ICoreService
+import org.ezbook.server.runtime.CoreRuntime
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.activity.MainActivity
 import net.ankio.auto.utils.PrefManager
@@ -31,7 +32,6 @@ class CoreService : LifecycleService() {
     private val channelId = "core_service"
 
     private val services: List<ICoreService> = listOf(
-        BackgroundHttpService(),
         OcrService(),
         BackTapOcrTriggerService(),
         OverlayService(),
@@ -230,7 +230,7 @@ class CoreService : LifecycleService() {
         /**
          * 无界面场景（开机、应用更新、通知监听连接）拉起后台能力：
          * - 普通模式：拉起 [CoreService] 前台服务；
-         * - 无前台服务模式：仅确保进程级 [LocalServerManager] 已启动，不挂前台通知。
+         * - 无前台服务模式：仅确保进程级 [CoreRuntime] 已启动，不挂前台通知。
          */
         fun startFromBackground(
             context: Context,
@@ -238,8 +238,7 @@ class CoreService : LifecycleService() {
             noForegroundService: Boolean = runCatching { PrefManager.noForegroundService }.getOrDefault(false)
         ): Boolean {
             if (noForegroundService) {
-                LocalServerManager.ensureStarted(context)
-                Logger.i("LocalServerManager ensured from background (no-FGS mode): $reason")
+                CoreRuntime.init(context.applicationContext as android.app.Application)
                 return false
             }
             if (!shouldAutoStart(running = isRunning(context), noForegroundService = noForegroundService)) {

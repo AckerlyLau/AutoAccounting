@@ -60,7 +60,7 @@ class NotificationService : NotificationListenerService() {
         }
     }
 
-    /** 系统绑定通知监听（如开机后）时确保核心服务已启动，否则通知无法被本地服务处理 */
+    /** 系统绑定通知监听（如开机后）时按保活设置初始化核心 */
     override fun onListenerConnected() {
         super.onListenerConnected()
         CoreService.startFromBackground(this, "listener connected")

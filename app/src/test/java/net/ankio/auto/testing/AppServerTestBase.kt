@@ -3,65 +3,57 @@ package net.ankio.auto.testing
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import io.ktor.server.engine.ApplicationEngine
-import io.ktor.server.engine.embeddedServer
-import io.ktor.server.netty.Netty
 import net.ankio.auto.App
 import net.ankio.auto.http.LicenseNetwork
-import net.ankio.auto.http.LocalNetwork
 import net.ankio.auto.storage.CacheManager
 import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.MockWebServer
-import org.ezbook.server.Server
+import org.ezbook.server.runtime.CoreRuntime
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
-import org.ezbook.server.server.module
 import kotlinx.coroutines.async
 import org.junit.After
 import org.junit.Before
-import java.net.ServerSocket
 
 /**
- * App 层集成测试基类：真实本地服务（路由 + 内存 Room）+ 授权服务桩（MockWebServer）。
+ * App 层集成测试基类：进程内核心（内存 Room）+ 授权服务桩（MockWebServer）。
  */
 abstract class AppServerTestBase {
     protected val app: TestApp = ApplicationProvider.getApplicationContext()
     protected lateinit var db: AppDatabase
     protected val license = MockWebServer()
-    private lateinit var engine: ApplicationEngine
-    private val defaultLocal = LocalNetwork.baseUrl
     private val defaultLicense = LicenseNetwork.url
 
     @Before fun startServers() {
         PrefManager.useForTest(app.getSharedPreferences("it", Context.MODE_PRIVATE).also { it.edit().clear().commit() })
         CacheManager.clear()
         net.ankio.theme.ThemeSettings.init(app)
-        Server.application = app
-        Server.authToken = "app-integration-token"
-        LocalNetwork.authToken = Server.authToken
         net.ankio.auto.utils.SystemUtils.init(app)
         db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
         Db.useForTest(db)
-        // 随机端口在释放与绑定之间可能被占用，失败时换端口重试
-        var port = 0
-        engine = (1..5).firstNotNullOf {
-            port = ServerSocket(0).use { s -> s.localPort }
-            runCatching { embeddedServer(Netty, port = port, host = "127.0.0.1") { module(app) }.start(wait = false) }.getOrNull()
-        }
-        LocalNetwork.baseUrl = "http://127.0.0.1:$port"
+        CoreRuntime.init(app)
         license.start()
         LicenseNetwork.url = license.url("/").toString().trimEnd('/')
         App.licenseNetwork = LicenseNetwork()
     }
 
     @After fun stopServers() {
-        engine.stop(0, 500)
         license.shutdown()
-        LocalNetwork.baseUrl = defaultLocal
-        LocalNetwork.authToken = ""
-        Server.authToken = ""
         LicenseNetwork.url = defaultLicense
+        if (Db.get() !== db) Db.get().close()
         db.close()
+        PrefManager.useForTest(null)
+    }
+
+    protected fun waitForData(afterId: Long = 0L) = drive {
+        kotlinx.coroutines.withTimeoutOrNull(3000L) {
+            var record = db.dataDao().load(1, 0, "", null, null, null).firstOrNull()
+            while (record == null || record.id <= afterId) {
+                kotlinx.coroutines.delay(20)
+                record = db.dataDao().load(1, 0, "", null, null, null).firstOrNull()
+            }
+            record
+        }
     }
 
     /** 在 IO 线程执行挂起逻辑，同时推进 Robolectric 主线程（被测代码会切到 Main），避免死锁 */

@@ -24,7 +24,7 @@ import net.ankio.auto.ui.screen.currencyselect.CurrencySelector
 import net.ankio.auto.ui.screen.currencyselect.CurrencySelectorState
 import org.ezbook.server.constant.Currency
 import org.ezbook.server.db.model.CurrencyModel
-import org.ezbook.server.tools.CurrencyService
+import org.ezbook.server.analysis.CurrencyService
 
 /** 币种选择弹窗（Compose 内容）；API 与旧版一致 */
 class CurrencySelectorDialog internal constructor(context: Context) : ComposeSheetDialog(context) {

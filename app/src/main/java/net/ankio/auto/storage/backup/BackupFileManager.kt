@@ -16,7 +16,6 @@
 package net.ankio.auto.storage.backup
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
@@ -25,9 +24,7 @@ import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.exceptions.RestoreBackupException
 import kotlinx.coroutines.delay
-import net.ankio.auto.http.LocalNetwork
-import net.ankio.auto.http.RequestsUtils
-import net.ankio.auto.service.LocalServerManager
+import net.ankio.auto.http.api.DatabaseAPI
 import net.ankio.auto.storage.CacheManager
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.storage.ZipUtils
@@ -62,7 +59,7 @@ class BackupFileManager(private val context: Context) {
 
             // 下载数据库文件
             loading?.setText(context.getString(R.string.backup_database))
-            downloadDatabase(backupDir)
+            exportDatabase(backupDir)
 
             // 备份配置文件
             loading?.setText(context.getString(R.string.backup_preferences))
@@ -97,7 +94,6 @@ class BackupFileManager(private val context: Context) {
             ZipUtils.unzip(file.absolutePath, backupDir.absolutePath) {
                 Logger.d("解压进度: $it")
             }
-            file.delete()
 
             // 验证备份文件
             loading?.setText(context.getString(R.string.restore_validating))
@@ -106,6 +102,7 @@ class BackupFileManager(private val context: Context) {
             // 恢复数据库
             loading?.setText(context.getString(R.string.restore_database))
             restoreDatabase(backupDir)
+            file.delete() // 验证或数据库替换失败时保留原始归档
 
             // 清空缓存，确保恢复的数据生效
             loading?.setText(context.getString(R.string.restore_clearing_cache))
@@ -139,21 +136,8 @@ class BackupFileManager(private val context: Context) {
         return backupDir
     }
 
-    /**
-     * 下载数据库文件
-     */
-    private suspend fun downloadDatabase(backupDir: File) {
-        check(LocalServerManager.awaitReady(context)) { "Local server unavailable" }
-        val requestUtils = RequestsUtils().noProxy().addHeader("Authorize", LocalNetwork.authToken)
-        val dbFile = File(backupDir, "auto.db")
-        val result = requestUtils.download("${LocalNetwork.baseUrl}/db/export", dbFile)
-
-        if (result.isFailure) {
-            val exception = result.exceptionOrNull()
-            if (exception !== null) {
-                Logger.e(exception)
-            }
-
+    private suspend fun exportDatabase(backupDir: File) {
+        if (!DatabaseAPI.export(File(backupDir, "auto.db"))) {
             throw RestoreBackupException(context.getString(R.string.backup_error))
         }
     }
@@ -206,50 +190,10 @@ class BackupFileManager(private val context: Context) {
      * 恢复数据库
      */
     private suspend fun restoreDatabase(backupDir: File) {
-        check(LocalServerManager.awaitReady(context)) { "Local server unavailable" }
-        val dbFile = File(backupDir, "auto.db")
-        // 上传前在 App 侧瘦身：日志是可再生数据，无需跨进程传输。
-        // 旧备份的 auto.db 可能高达数百 MB（几乎全是日志），直接经 HTTP 上传会撑爆 server 端内存导致 OOM。
-        shrinkDatabaseForImport(dbFile)
-        val requestUtils = RequestsUtils().noProxy().addHeader("Authorize", LocalNetwork.authToken)
-        val result = requestUtils.put("${LocalNetwork.baseUrl}/db/import", dbFile)
-        Logger.d("数据库导入结果: $result")
-        if (result.isFailure) {
-            val exception = result.exceptionOrNull()
-            exception?.let { Logger.e(it) }
+        if (!DatabaseAPI.import(File(backupDir, "auto.db"))) {
             throw RestoreBackupException(
-                context.getString(
-                    R.string.restore_error_unknown,
-                    exception?.message ?: context.getString(R.string.unknown_error)
-                )
+                context.getString(R.string.restore_error_unknown, context.getString(R.string.unknown_error))
             )
-        }
-    }
-
-    /**
-     * 导入前瘦身：清空日志表并 VACUUM 回收空间
-     *
-     * - DELETE FROM LogModel 不带条件会走 SQLite 的 truncate 优化，瞬间完成且几乎不占内存
-     * - 保留空表以通过 Room 的 schema 校验（不能 DROP）
-     * - VACUUM 所需临时空间约等于有效数据大小（瘦身后仅几 MB）
-     * - 全程为 native 层磁盘操作，不经过 Java 堆
-     *
-     * 失败不阻断导入，退回按原始大小传输（极老备份可能没有 LogModel 表，通常也不大）。
-     */
-    private fun shrinkDatabaseForImport(dbFile: File) {
-        if (!dbFile.exists()) return
-        runCatching {
-            SQLiteDatabase.openDatabase(
-                dbFile.absolutePath,
-                null,
-                SQLiteDatabase.OPEN_READWRITE
-            ).use { db ->
-                db.execSQL("DELETE FROM LogModel")
-                db.execSQL("VACUUM")
-            }
-            Logger.d("导入前数据库瘦身完成: ${dbFile.length()} bytes")
-        }.onFailure {
-            Logger.w("导入前数据库瘦身失败，将按原始大小传输: ${it.message}")
         }
     }
 
