@@ -1,20 +1,72 @@
 package net.ankio.auto.http.api
 
+import java.io.InputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withLock
 import org.ezbook.server.db.Db
+import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.LedgerCapabilities
+import org.ezbook.server.ledger.LedgerSyncOptions
+import org.ezbook.server.ledger.UriLauncher
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.BillQuery
 import org.ezbook.server.ledger.yimu.McpAuditService
+import org.ezbook.server.ledger.yimu.YiMuAdapter
+import org.ezbook.server.ledger.yimu.YiMuBillPuller
 import org.ezbook.server.ledger.yimu.YiMuCatalogSyncer
 import org.ezbook.server.ledger.yimu.YiMuConnection
 import org.ezbook.server.ledger.yimu.YiMuFileImporter
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.YiMuMcpConfigParser
-import java.io.InputStream
+import org.ezbook.server.ledger.yimu.YiMuReviewPipeline
+import org.ezbook.server.ledger.yimu.ledgerMutation
+import org.ezbook.server.refund.RefundCandidateFinder
+import org.ezbook.server.refund.RefundExecutor
+import org.ezbook.server.refund.RefundMatchTool
+import org.ezbook.server.refund.writeIds
+import org.ezbook.server.tools.runCatchingExceptCancel
 
 object YiMuMcpAPI {
+    suspend fun pullAndReview(config: YiMuMcpConfig, days: Int? = null) = call(config) {
+        YiMuBillPuller(it, YiMuReviewPipeline(it, config.reviewMode)).pullAndReview(days)
+    }
+
+    suspend fun pendingReviews() = Db.get().externalBillDao().pending()
+    suspend fun applyReview(config: YiMuMcpConfig, id: Long) = call(config) {
+        YiMuReviewPipeline(it).applyReviewSuggestion(id)
+    }
+    suspend fun ignoreReview(id: Long) = YiMuReviewPipeline.ignoreReview(id)
+    suspend fun deleteDuplicateRemote(config: YiMuMcpConfig, id: Long) = call(config) {
+        YiMuReviewPipeline(it).resolveDuplicateDeleteRemote(id)
+    }
+
+    suspend fun refundCandidates(bill: BillInfoModel, config: YiMuMcpConfig) =
+        RefundCandidateFinder(runCatchingExceptCancel { YiMuConnection.client(config) }.getOrNull()).find(bill)
+
+    suspend fun matchRefund(bill: BillInfoModel, config: YiMuMcpConfig) =
+        RefundMatchTool().match(bill, refundCandidates(bill, config), config)
+
+    suspend fun attachRefundSuggestion(matchId: Long, bill: BillInfoModel) {
+        if (matchId > 0 && bill.id > 0 && bill.extendData.isNotBlank()) {
+            Db.get().refundMatchDao().attachSuggestion(matchId, bill.id, bill.extendData, bill.money)
+        }
+    }
+
+    suspend fun executeRefund(
+        bill: BillInfoModel, config: YiMuMcpConfig, options: LedgerSyncOptions = LedgerSyncOptions(),
+        launcher: UriLauncher = UriLauncher { false },
+    ) = RefundExecutor(config).execute(bill) {
+        YiMuAdapter { config }.syncBill(bill.copy(extendData = ""), options, launcher)
+    }
+
+    suspend fun undoRefundMatch(config: YiMuMcpConfig, matchId: Long) = call(config) {
+        RefundExecutor(config).undoRefundMatch(matchId)
+    }
+
+    suspend fun refundMatches(limit: Int = 100, offset: Int = 0) = Db.get().refundMatchDao().list(limit, offset)
+    suspend fun refundWrites() = Db.get().refundMatchDao().withWrites()
+
     fun parseConfig(text: String) = YiMuMcpConfigParser.parse(text)
 
     suspend fun probe(config: YiMuMcpConfig): LedgerCapabilities = call(config, reconnect = true) {
@@ -27,7 +79,15 @@ object YiMuMcpAPI {
     suspend fun importFile(input: InputStream) = YiMuFileImporter.importFile(input)
     suspend fun audits(page: Int = 1, pageSize: Int = 50) = McpAuditService.list(page, pageSize)
     suspend fun undo(config: YiMuMcpConfig, id: String) = undo(config, listOf(id))
-    suspend fun undo(config: YiMuMcpConfig, ids: List<String>) = call(config) { McpAuditService(it).undo(ids) }
+    suspend fun undo(config: YiMuMcpConfig, ids: List<String>) = call(config) { client ->
+        ledgerMutation.withLock {
+            // 关联退款走专用入口，避免撤销单步后本地可退余额仍为旧值。
+            if (refundWrites().any { match -> match.status != "undone" && match.writeIds().any { it in ids } }) {
+                throw McpException(McpException.Kind.TOOL, "请从退款记录撤销整笔退款")
+            }
+            McpAuditService(client).undo(ids)
+        }
+    }
 
     private suspend fun <T> call(
         config: YiMuMcpConfig, reconnect: Boolean = false, action: suspend (YiMuMcpClient) -> T,

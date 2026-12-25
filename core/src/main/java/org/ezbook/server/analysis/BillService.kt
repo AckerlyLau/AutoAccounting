@@ -538,7 +538,7 @@ class BillService(
      *
      * @param bill 需要分类的账单信息
      */
-    private suspend fun categorize(bill: BillInfoModel, dataType: DataType) {
+    internal suspend fun categoryRule(bill: BillInfoModel): Pair<JsonObject, JsonObject?> {
         // 自定义分类规则匹配前统一清洗商户元数据：
         // 与自动记住分类时的清洗策略保持一致，避免“保存时清洗、匹配时未清洗”导致规则失效。
         val sanitizedShopName = sanitizeCategoryMetaForRule(bill.shopName)
@@ -566,6 +566,11 @@ class BillService(
             )
         }.getOrNull()
         ServerLog.d("Category rule evaluated")
+        return win to categoryJson
+    }
+
+    private suspend fun categorize(bill: BillInfoModel, dataType: DataType) {
+        val (win, categoryJson) = categoryRule(bill)
         // 设置账本名称与分类（优先规则结果，否则默认值）
         // 将账本指针（如"默认账本"）解析为数据库中真实存在的账本名称
         val rawBookName = categoryJson.safeGetStringNonBlank("book", SettingUtils.bookName())

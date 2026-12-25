@@ -29,11 +29,19 @@ import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.db.model.RefundMatchModel
+import org.ezbook.server.refund.writeIds
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 class McpAuditPage : ComposePage() {
+    private data class AuditPage(
+        val rows: List<McpWriteAuditModel>,
+        val refunds: Map<String, RefundMatchModel>,
+        val hasMore: Boolean,
+    )
+
     private val format = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
 
     private fun title(row: McpWriteAuditModel) = when (row.action) {
@@ -49,26 +57,35 @@ class McpAuditPage : ComposePage() {
     @Composable
     override fun Content() {
         val scope = rememberCoroutineScope()
-        var entries by remember { mutableStateOf(emptyList<McpWriteAuditModel>()) }
-        var more by remember { mutableStateOf(false) }
+        var page by remember { mutableStateOf<AuditPage?>(null) }
         var busy by remember { mutableStateOf(false) }
         var target by remember { mutableStateOf<McpWriteAuditModel?>(null) }
-        suspend fun load() {
-            val start = entries
-            val rows = YiMuMcpAPI.audits(start.size / 50 + 1)
-            entries = start + rows
-            more = rows.size == 50
+
+        suspend fun load(refresh: Boolean = false) {
+            val start = page?.rows.orEmpty()
+            val from = if (refresh) 1 else start.size / 50 + 1
+            val to = if (refresh) maxOf(1, (start.size + 49) / 50) else from
+            val rows = (from..to).flatMap { YiMuMcpAPI.audits(it) }
+            val refunds = YiMuMcpAPI.refundWrites().flatMap { match -> match.writeIds().map { it to match } }.toMap()
+            val combined = if (refresh) rows else start + rows
+            page = AuditPage(combined.distinctBy { it.id }, refunds, rows.size == 50 * (to - from + 1))
         }
         LaunchedEffect(Unit) { load() }
+        // 在组合阶段订阅完整快照。首次查询完成前不绘制空列表或单步撤销按钮。
+        val snapshot = page
         ListPage(getString(R.string.yimu_audit), ::navigateUp) {
             val text = AnkioTheme.textStyles
             val colors = AnkioTheme.colorScheme
+            if (snapshot == null) {
+                ThemeText(getString(R.string.loading), text.body1, colors.onSurface)
+                return@ListPage
+            }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                if (entries.isEmpty()) item {
+                if (snapshot.rows.isEmpty()) item {
                     ThemeText(getString(R.string.yimu_empty), text.body1, colors.onSurface)
                 }
-                items(entries, key = { it.id }) { row ->
+                items(snapshot.rows, key = { it.id }) { row ->
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val state = getString(when {
                             row.undone -> R.string.yimu_undone
@@ -82,12 +99,20 @@ class McpAuditPage : ComposePage() {
                             .filter { it.second.isNotBlank() }.forEach { (label, detail) ->
                                 ThemeText("${getString(label)}\n$detail", text.body1, colors.onSurface)
                             }
-                        if (!row.undone && row.writeLogId.isNotEmpty()) {
-                            ThemeSecondaryButton({ target = row }, getString(R.string.yimu_undo), enabled = !busy)
+                        val refund = snapshot.refunds[row.writeLogId]
+                        if (refund != null) {
+                            ThemeText(getString(R.string.yimu_refund_steps, refund.refundAmount, refund.writeIds().size),
+                                text.body1, colors.onSurface)
+                            if (refund.reason.isNotBlank()) ThemeText(refund.reason, text.body1, colors.onSurface)
+                            if (refund.status == "failed") ThemeText(refund.errorMessage, text.body1, colors.error)
+                        }
+                        val needsFinalization = refund != null && refund.status != "undone"
+                        if ((!row.undone || needsFinalization) && row.writeLogId.isNotEmpty()) {
+                            ThemeSecondaryButton({ target = row }, getString(if (refund != null) R.string.yimu_undo_refund else R.string.yimu_undo), enabled = !busy)
                         }
                     }
                 }
-                if (more) item {
+                if (snapshot.hasMore) item {
                     ThemeSecondaryButton({
                         busy = true
                         scope.launch { try { load() } finally { busy = false } }
@@ -96,22 +121,23 @@ class McpAuditPage : ComposePage() {
             }
         }
         target?.let { row ->
-            ConfirmSheet(getString(R.string.yimu_confirm),
+            val refund = snapshot?.refunds?.get(row.writeLogId)
+            ConfirmSheet(getString(if (refund != null) R.string.yimu_undo_refund else R.string.yimu_confirm),
                 "${title(row)} ${row.summary}\n${getString(R.string.yimu_confirm_note)}",
                 onConfirm = {
                     target = null
                     busy = true
                     scope.launch {
                         try {
-                            YiMuMcpAPI.undo(PrefManager.yimuConfig(), row.writeLogId)
-                            entries = entries.map { if (it.writeLogId == row.writeLogId) it.copy(undone = true) else it }
+                            if (refund != null) YiMuMcpAPI.undoRefundMatch(PrefManager.yimuConfig(), refund.id)
+                            else YiMuMcpAPI.undo(PrefManager.yimuConfig(), row.writeLogId)
                             ToastUtils.info(R.string.yimu_undone)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             ToastUtils.error(mcpError(e, undo = true))
                         } finally {
-                            busy = false
+                            try { load(refresh = true) } finally { busy = false }
                         }
                     }
                 },

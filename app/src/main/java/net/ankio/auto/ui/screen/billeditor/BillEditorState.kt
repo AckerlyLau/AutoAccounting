@@ -21,6 +21,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import net.ankio.auto.utils.BillTool
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.refund.RefundMatchDecision
+import org.ezbook.server.refund.RefundTier
+import org.ezbook.server.refund.RefundDetector
 import org.ezbook.server.db.model.BillInfoModel
 
 /**
@@ -38,6 +41,44 @@ class BillEditorState(val bill: BillInfoModel, val features: BillEditorFeatures,
     /** 已禁用规则后隐藏关闭按钮 */
     var ruleDisabled by mutableStateOf(false)
 
+    var refund by mutableStateOf<RefundMatchDecision?>(null)
+        private set
+    var matching by mutableStateOf(false)
+    private var chosenByUser = bill.extendData.isNotBlank()
+    private var autoLinked: String? = null
+    private var saving = false
+    val canMatch get() = features.yiMu && RefundDetector.isRefundSignal(bill)
+
+    fun beginMatch() {
+        if (saving) return
+        if (autoLinked != null && autoLinked == bill.extendData) edit { extendData = "" }
+        autoLinked = null
+        refund = null
+        matching = false
+    }
+
+    fun recommend(snapshot: BillInfoModel, result: RefundMatchDecision) {
+        if (saving || !canMatch || snapshot != bill) return
+        refund = result
+        if (result.tier == RefundTier.HIGH && !chosenByUser && bill.extendData.isBlank()) {
+            val id = result.matchedCandidate?.remoteId ?: return
+            autoLinked = id
+            edit { extendData = id }
+        }
+    }
+
+    fun chooseRefund(id: String) {
+        chosenByUser = true
+        autoLinked = null
+        edit { extendData = id }
+    }
+
+    fun prepareSave() {
+        saving = true
+        if (canMatch && bill.extendData.isNotBlank()) bill.type = BillType.IncomeRefund
+    }
+
+
     private fun fmt(d: Double) = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
 
     fun touch() { version++ }
@@ -48,9 +89,18 @@ class BillEditorState(val bill: BillInfoModel, val features: BillEditorFeatures,
 
     val mainType: BillType get() = BillTool.getType(bill.type)
 
-    fun setMainType(t: BillType) { if (t != mainType) edit { type = t } }
+    private fun changeType(next: BillType) {
+        if (features.yiMu && bill.type != next && (canMatch || next == BillType.IncomeRefund)) {
+            bill.extendData = ""
+            chosenByUser = false
+            autoLinked = null
+            refund = null
+        }
+        edit { type = next }
+    }
+    fun setMainType(t: BillType) { if (t != mainType) changeType(t) }
     /** 再次点击已选子类型则回到主类型 */
-    fun toggleSubType(t: BillType) = edit { type = if (type == t) BillTool.getType(t) else t }
+    fun toggleSubType(t: BillType) = changeType(if (bill.type == t) BillTool.getType(t) else t)
 
     fun onAmount(t: String) { amountText = t; t.toDoubleOrNull()?.let { v -> edit { money = v } } ?: if (t.isEmpty()) edit { money = 0.0 } else Unit }
     fun onFee(t: String) { feeText = t; t.toDoubleOrNull()?.let { v -> edit { fee = v } } ?: if (t.isEmpty() || t == "-") edit { fee = 0.0 } else Unit }

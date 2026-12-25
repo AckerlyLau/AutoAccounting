@@ -19,6 +19,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import net.ankio.auto.adapter.AppAdapterManager
+import net.ankio.auto.http.api.YiMuMcpAPI
+import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.refund.RefundMatchDecision
+import org.ezbook.server.refund.RefundTier
 import net.ankio.auto.ui.api.ComposeSheetDialog
 import net.ankio.auto.ui.screen.billselect.BillSelector
 import net.ankio.auto.ui.screen.billselect.BillSelectorState
@@ -40,12 +45,36 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
     fun setBillType(type: BillAction, bookName: String) = apply { billType = type; this.bookName = bookName }
     fun setCallback(callback: () -> Unit) = apply { this.callback = callback }
 
-    private suspend fun fetch(): List<BookBillModel> =
-        AppAdapterManager.adapter().syncWaitBills(billType, bookName).bills
+    private var refund: BillInfoModel? = null
+    private var decision: RefundMatchDecision? = null
+
+    fun setRefund(bill: BillInfoModel, result: RefundMatchDecision?) = apply {
+        refund = bill
+        decision = result
+    }
+
+    private suspend fun fetch(): List<BookBillModel> {
+        val input = refund ?: return AppAdapterManager.adapter().syncWaitBills(billType, bookName).bills
+        val rows = decision?.candidates?.takeIf { it.isNotEmpty() }
+            ?: YiMuMcpAPI.refundCandidates(input, PrefManager.yimuConfig())
+        return rows.map { row ->
+            BookBillModel().apply {
+                remoteId = row.remoteId
+                money = row.money
+                time = row.time
+                remark = row.remark
+                category = listOf(row.category, row.subCategory).filter(String::isNotEmpty).joinToString("-")
+            }
+        }
+    }
 
     @Composable
     override fun Content() {
-        val state = remember { BillSelectorState(billType == BillAction.SYNC_REIMBURSE_BILL, selectedBills) { fetch() } }
+        val state = remember {
+            val preferred = decision?.takeUnless { it.tier == RefundTier.LOW }
+            BillSelectorState(billType == BillAction.SYNC_REIMBURSE_BILL, selectedBills,
+                preferred?.matchedCandidate?.remoteId, preferred?.reason.orEmpty()) { fetch() }
+        }
         LaunchedEffect(state) { state.refresh() }
         BillSelector(state) {
             selectedBills.clear(); selectedBills.addAll(it)

@@ -38,7 +38,7 @@ class NavRegistryTest {
 
     @Test
     fun allDestinationsRegistered() {
-        assertEquals(37, NavRegistry.destinations.size)
+        assertEquals(38, NavRegistry.destinations.size)
     }
 
     @Test
@@ -80,6 +80,7 @@ class NavRegistryTest {
         R.id.categoryPage,
         R.id.recordingPreferencePage,
         R.id.yimuMcpPage,
+        R.id.yiMuReviewPage,
         R.id.mcpAuditPage,
         R.id.interactionPreferencePage,
         R.id.aiAssistantPreferencePage,

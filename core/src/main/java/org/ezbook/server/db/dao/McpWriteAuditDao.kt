@@ -28,4 +28,7 @@ interface McpWriteAuditDao {
 
     @Query("UPDATE mcp_write_audit SET undone=1 WHERE writeLogId=:writeLogId AND writeLogId!=''")
     suspend fun markUndone(writeLogId: String): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM mcp_write_audit WHERE remoteBillId=:id AND undone=0 AND action IN ('add_bill','add_bills','add_transfer'))")
+    suspend fun wasAdded(id: String): Boolean
 }

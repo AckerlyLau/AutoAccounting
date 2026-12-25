@@ -146,9 +146,10 @@ object DefaultData {
 - money：交易金额（不是余额/限额/可用额度）。
 - shopItem：具体商品名，有则填，否则 ""。
 - shopName：商户或交易对手，有则填，否则 ""。
-- type：只能是 ["Transfer","Income","Expend"]，依据明确的关键词/符号：
+- type：只能是 ["Transfer","Income","Expend","IncomeRefund"]，依据明确的关键词/符号：
   - Transfer：accountNameFrom 与 accountNameTo 都存在且不同。
-  - Income：收到/入账/到账/退款/收款/转入/充值 等。
+  - IncomeRefund：退款、退货、原路退回、冲正、售后退回等退回原消费款项优先识别为 IncomeRefund。
+  - Income：收到/入账/到账/收款/转入/充值 等。
   - Expend：支付/扣款/消费/转出/提现/付款 等。
 - timeText：若明确出现完整日期时间字符串则填（如 2024-08-02 12:01:22 / 2024/08/02 12:01 / 20240802 120122），否则 ""。
 

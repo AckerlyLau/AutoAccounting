@@ -50,7 +50,10 @@ object BillSelectorTags {
 }
 
 /** 账单（报销/退款关联）选择状态；[multiple]=false 为单选 */
-class BillSelectorState(val multiple: Boolean, initial: List<String>, private val load: suspend () -> List<BookBillModel>) {
+class BillSelectorState(
+    val multiple: Boolean, initial: List<String>, val recommendedId: String? = null, val reason: String = "",
+    private val load: suspend () -> List<BookBillModel>,
+) {
     var loading by mutableStateOf(true); private set
     var bills by mutableStateOf<List<BookBillModel>>(emptyList()); private set
     var selected by mutableStateOf(initial.toList()); private set
@@ -58,7 +61,7 @@ class BillSelectorState(val multiple: Boolean, initial: List<String>, private va
     /** 加载后剔除已不存在的选中 id */
     suspend fun refresh() {
         loading = true
-        bills = runCatching { load() }.getOrDefault(emptyList())
+        bills = runCatching { load() }.getOrDefault(emptyList()).sortedByDescending { it.remoteId == recommendedId }
         val ids = bills.map { it.remoteId }.toSet()
         selected = selected.filter { it in ids }
         loading = false
@@ -88,6 +91,10 @@ fun BillSelector(state: BillSelectorState, onConfirm: (List<String>) -> Unit) {
                         .padding(vertical = 8.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f)) {
+                            if (b.remoteId == state.recommendedId) {
+                                ThemeText(listOf(stringResource(R.string.yimu_recommended), state.reason)
+                                    .filter(String::isNotBlank).joinToString(" · "), t.footnote1, c.primary)
+                            }
                             ThemeText(b.category, t.body1, c.onSurface)
                             ThemeText(fmt.format(Date(b.time)), t.footnote1, c.onSurfaceVariant)
                             if (b.remark.isNotEmpty()) ThemeText(b.remark, t.footnote1, c.onSurfaceVariant)

@@ -9,6 +9,7 @@
     <item name="logPage" type="id" />
     <item name="orderPage" type="id" />
     <item name="settingPage" type="id" />
+    <item name="yiMuReviewPage" type="id" />
     <item name="yimuMcpPage" type="id" />
     <item name="mcpAuditPage" type="id" />
     <item name="recordingPreferencePage" type="id" />

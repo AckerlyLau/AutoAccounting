@@ -24,6 +24,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import net.ankio.auto.http.LicenseNetwork
 import net.ankio.auto.export.BillExportScheduler
+import net.ankio.auto.service.YiMuSyncScheduler
+import net.ankio.auto.service.YiMuReviewNotification
+import org.ezbook.server.ledger.yimu.YiMuReviewPipeline
 import net.ankio.auto.service.overlay.InProcessBillOverlayHost
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.utils.ToastUtils
@@ -90,6 +93,8 @@ open class App : Application() {
         initNetwork()
         BillExportSignal.register { BillExportScheduler.enqueueImmediate(this) }
         BillExportScheduler.configure(this)
+        YiMuReviewPipeline.onPending = { YiMuReviewNotification.show(this) }
+        YiMuSyncScheduler.configure(this)
         BillService.inProcessIntentHandler = { billIntent ->
             if (PrefManager.noForegroundService) {
                 InProcessBillOverlayHost.handleBillIntent(billIntent)

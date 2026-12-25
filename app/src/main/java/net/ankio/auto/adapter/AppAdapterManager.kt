@@ -21,15 +21,18 @@ import net.ankio.auto.BuildConfig
 import net.ankio.auto.http.api.AssetsAPI
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.BookNameAPI
+import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils
 import org.ezbook.server.constant.AssetsType
 import org.ezbook.server.constant.BillAction
 import org.ezbook.server.constant.BillState
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.ExternalLedger
 import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.ledger.LedgerSyncResult
+import org.ezbook.server.ledger.UriLauncher
 import org.ezbook.server.ledger.local.AutoAdapter
 import org.ezbook.server.ledger.qianji.QianJiAdapter
 import org.ezbook.server.ledger.xiaoxin.XiaoXinAdapter
@@ -75,9 +78,12 @@ object AppAdapterManager {
                 bookCount = ::bookSize,
                 isCreditAccount = ::isCreditAccount,
             )
-            val result = ledger.syncBill(billInfoModel, options) { uri ->
+            val launch = UriLauncher { uri ->
                 SystemUtils.startActivityIfResolvable(Intent(Intent.ACTION_VIEW, uri), name)
             }
+            val result = if (ledger is YiMuAdapter && billInfoModel.type == BillType.IncomeRefund) {
+                YiMuMcpAPI.executeRefund(billInfoModel, PrefManager.yimuConfig(), options, launch)
+            } else ledger.syncBill(billInfoModel, options, launch)
             if (result.success) markSynced(billInfoModel)
             return result
         }

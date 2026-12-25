@@ -1,0 +1,125 @@
+package org.ezbook.server.ledger.yimu
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import net.ankio.auto.http.api.YiMuMcpAPI
+import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.CategoryMapModel
+import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.testing.CoreTestBase
+import org.junit.Assert.*
+import org.junit.Test
+
+class YiMuReviewPipelineTest : CoreTestBase() {
+    private val time = parseTime("2026-06-02 00:03")!!
+    private val remote = ExternalBillModel(source = "yimu_mcp", remoteId = "E", type = "expense",
+        time = time, money = 18.0, category = "餐饮", account = "钱包", tagsJson = """["旧"]""")
+    private val local = BillInfoModel(type = BillType.Expend, time = time, money = 18.0, accountNameFrom = "钱包")
+
+    @Test fun threeIndependentSelfWriteGuardsIncludingMinuteRounding() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config())) { error("self write") }
+            db.externalBillDao().insert(remote.copy(origin = "self_written"))
+            db.mcpWriteAuditDao().insert(McpWriteAuditModel(action = "add_bill", remoteBillId = "audit", writeLogId = "log"))
+            YiMuSelfWrites.remember(local.copy(time = time + 32_000), null)
+            for (id in listOf("E", "audit", "uri")) {
+                assertNull(pipe.process(remote.copy(remoteId = id)))
+                assertEquals("self_written", db.externalBillDao().find(remote.source, id)?.origin)
+            }
+            assertEquals(0, fake.calls.size)
+        }
+    }
+
+    @Test fun collisionNeverDeletesAutomaticallyAndRefusalKeepsReview() = runBlocking<Unit> {
+        db.billInfoDao().insert(local.copy(id = 43, time = time + 180_000, remark = "短信"))
+        FakeYiMuMcpServer().use { fake ->
+            val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config()), "auto_apply") { ReviewSuggestion() }
+            val row = pipe.process(remote)!!
+            assertEquals("duplicate_suspected", row.reviewState)
+            assertTrue(row.suggestedPatchJson.contains("43"))
+            assertTrue(fake.calls.isEmpty())
+            assertEquals("none", pipe.process(remote.copy(remoteId = "wrong", account = "另一张卡"))?.reviewState)
+            fake.nextToolResponse = """{"success":false}"""
+            assertTrue(runCatching { pipe.resolveDuplicateDeleteRemote(row.id) }.isFailure)
+            assertEquals(row.id, YiMuMcpAPI.pendingReviews().single().id)
+            YiMuMcpAPI.deleteDuplicateRemote(fake.config(), row.id)
+            assertNull(db.externalBillDao().byId(row.id))
+            assertEquals("delete_bill", db.mcpWriteAuditDao().list().single().action)
+        }
+    }
+
+    @Test fun diffOnlyApprovalPreservesExistingTagsAndIgnoreSurvivesRepull() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            val client = YiMuMcpClient(fake.config())
+            val pipe = YiMuReviewPipeline(client) {
+                ReviewSuggestion("交通", account = "钱包", tags = listOf("旧", "新"))
+            }
+            val row = pipe.process(remote)!!
+            assertEquals("pending", row.reviewState)
+            assertEquals("""{"category":"交通","tags":["新"]}""", row.suggestedPatchJson)
+            YiMuMcpAPI.applyReview(fake.config(), row.id)
+            assertEquals(setOf("category", "id"), fake.last("update_bill").keySet())
+            assertEquals("""["新"]""", fake.last("set_bill_tags")["add"].toString())
+            assertEquals("""["旧","新"]""", db.externalBillDao().byId(row.id)?.tagsJson)
+            assertEquals(2, db.mcpWriteAuditDao().list().size)
+            val second = pipe.process(remote.copy(remoteId = "E2"))!!
+            YiMuMcpAPI.ignoreReview(second.id)
+            assertNull(pipe.process(remote.copy(remoteId = "E2")))
+            assertEquals("ignored", db.externalBillDao().byId(second.id)?.reviewState)
+        }
+    }
+
+    @Test fun popupNoDifferenceLowConfidenceAndAutomaticWrites() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            val client = YiMuMcpClient(fake.config())
+            var notices = 0
+            YiMuReviewPipeline.onPending = { notices++ }
+            try {
+                val popup = YiMuReviewPipeline(client, "popup") { ReviewSuggestion(category = it.category, tags = listOf("旧")) }
+                assertEquals("none", popup.process(remote)?.reviewState)
+                assertEquals(0, notices)
+                val notify = YiMuReviewPipeline(client, "popup") { ReviewSuggestion(book = "家庭") }
+                assertEquals("pending", notify.process(remote.copy(remoteId = "popup"))?.reviewState)
+                assertEquals(1, notices)
+                val auto = YiMuReviewPipeline(client, "auto_apply") {
+                    ReviewSuggestion(tags = listOf("新"), confidence = if (it.remoteId == "low") 0.8 else 1.0)
+                }
+                assertEquals("pending", auto.process(remote.copy(remoteId = "low"))?.reviewState)
+                assertEquals("applied", auto.process(remote.copy(remoteId = "high"))?.reviewState)
+                assertEquals("set_bill_tags", fake.calls.single().first)
+                fake.nextToolResponse = """{"success":false}"""
+                assertEquals("pending", auto.process(remote.copy(remoteId = "failed"))?.reviewState)
+            } finally { YiMuReviewPipeline.onPending = null }
+        }
+    }
+
+    @Test fun invalidDateDoesNotAdvanceCursorOrLoseCorrectedHistory() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            val puller = YiMuBillPuller(YiMuMcpClient(fake.config()), now = { time })
+            fun data(date: String) = """{"bills":[{"id":"old","type":"expense","amount":5,"time":"$date"}]}"""
+            fake.nextToolResponse = data("invalid")
+            assertTrue(runCatching { puller.pullAndReview() }.isFailure)
+            assertEquals(0L, db.ledgerSyncStateDao().get()?.lastBillSyncTime ?: 0L)
+            fake.nextToolResponse = data("2026-06-01 15:20")
+            assertEquals("old", puller.pullAndReview().newBills.single().remoteId)
+            assertEquals(listOf("2026-05-26", "2026-05-26"), fake.calls.map { it.second.str("start_date") })
+        }
+    }
+
+    @Test fun realCategoryMappingAndPullCursorAreIdempotentUnderConcurrency() = runBlocking<Unit> {
+        db.categoryMapDao().insert(CategoryMapModel().apply { name = "餐饮"; mapName = "早餐" })
+        FakeYiMuMcpServer().use { fake ->
+            fake.respond = { _, _ -> """{"bills":[{"id":"one","type":"expense","amount":21,"time":"2026-06-02 00:02","category":"餐饮"}]}""" }
+            val puller = YiMuBillPuller(YiMuMcpClient(fake.config()), now = { time })
+            val results = List(2) { async { puller.pullAndReview() } }.awaitAll()
+            assertEquals(1, results.sumOf { it.newBills.size })
+            assertEquals(1, db.externalBillDao().count())
+            assertTrue(YiMuMcpAPI.pendingReviews().single().suggestedPatchJson.contains("早餐"))
+            assertEquals(time, db.ledgerSyncStateDao().get()?.lastBillSyncTime)
+            assertEquals(listOf("2026-05-26", "2026-06-01"), fake.calls.map { it.second.str("start_date") })
+        }
+    }
+}

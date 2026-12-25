@@ -70,6 +70,7 @@ import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.refund.RefundTier
 import org.ezbook.server.db.model.BillInfoModel
 
 object BillEditorTags {
@@ -205,6 +206,7 @@ fun BillEditor(
                 }
             }
         }
+        if (s.canMatch) RefundLink(s, host)
         ThemeTextField(b.remark, { r -> s.edit { remark = r } }, Modifier.fillMaxWidth().testTag(BillEditorTags.REMARK), label = stringResource(R.string.float_remark))
         // 记住 + 按钮
         FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -297,7 +299,7 @@ private fun Accounts(s: BillEditorState, host: BillEditorHost, suggestions: List
         AccountLayout.SINGLE_WITH_BILLS -> Row(verticalAlignment = Alignment.CenterVertically) {
             AccountChip(b.accountNameFrom, BillEditorTags.ACCOUNT1, { host.pickAsset(true) }, Modifier.weight(1f))
             val n = BillEditorLogic.chosenBills(b).size
-            TagChip(if (n == 0) stringResource(R.string.float_choose_bill) else pluralStringResource(R.plurals.float_choose_bills, n, n),
+            if (!s.canMatch) TagChip(if (n == 0) stringResource(R.string.float_choose_bill) else pluralStringResource(R.plurals.float_choose_bills, n, n),
                 Modifier.testTag(BillEditorTags.BILLS), onClick = host::pickBills)
         }
         AccountLayout.TRANSFER -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -313,6 +315,40 @@ private fun Accounts(s: BillEditorState, host: BillEditorHost, suggestions: List
             person(b.accountNameFrom, { v -> s.edit { accountNameFrom = v } },
                 if (b.type == BillType.IncomeLending) R.string.float_income_debt else R.string.float_expend_debt, Modifier.weight(1f)); swap()
             AccountChip(b.accountNameTo, BillEditorTags.ACCOUNT2, { host.pickAsset(false) }, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun RefundLink(s: BillEditorState, host: BillEditorHost) {
+    val c = AnkioTheme.colorScheme
+    val t = AnkioTheme.textStyles
+    val decision = s.refund
+    val id = s.bill.extendData
+    val target = decision?.candidates?.find { it.remoteId == id }
+    val matched = decision?.matchedCandidate
+    val recommended = matched != null && decision.tier != RefundTier.LOW &&
+        (matched.remoteId == id || id.isBlank() && decision.tier == RefundTier.MEDIUM)
+    Column(Modifier.fillMaxWidth().testTag("refund:card"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (s.matching) ThemeText(stringResource(R.string.yimu_matching_now), t.footnote1, c.onSurfaceVariant)
+        if (recommended || id.isNotBlank()) {
+            val label = when {
+                !recommended -> R.string.yimu_selected_expense
+                id.isNotBlank() -> R.string.yimu_recommended
+                else -> R.string.yimu_possible
+            }
+            ThemeText(stringResource(label), t.body1, c.primary, Modifier.clickable { host.pickBills() })
+            (target ?: matched?.takeIf { recommended })?.let { row ->
+                ThemeText(listOf(DateUtils.stampToDate(row.time), "¥${row.money}", row.category, row.remark)
+                    .filter(String::isNotBlank).joinToString(" · "), t.body2, c.onSurface)
+            }
+            if (recommended) ThemeText(decision.reason, t.footnote1, c.onSurfaceVariant)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ThemeSecondaryButton(host::pickBills, stringResource(if (id.isBlank()) R.string.yimu_select_expense
+                else R.string.yimu_change), Modifier.weight(1f).testTag(BillEditorTags.BILLS))
+            if (id.isNotBlank()) ThemeSecondaryButton({ s.chooseRefund("") }, stringResource(R.string.yimu_unlink),
+                Modifier.weight(1f).testTag("refund:unlink"))
         }
     }
 }

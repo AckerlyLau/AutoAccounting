@@ -25,4 +25,9 @@ interface LedgerSyncStateDao {
     suspend fun recordFailure(reason: String, now: Long) {
         upsert((get() ?: LedgerSyncStateModel()).copy(lastError = reason, updatedAt = now))
     }
+
+    @Transaction
+    suspend fun billsSynced(now: Long) {
+        upsert((get() ?: LedgerSyncStateModel()).copy(lastBillSyncTime = now, lastError = "", updatedAt = now))
+    }
 }

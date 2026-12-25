@@ -26,6 +26,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import net.ankio.auto.http.api.YiMuMcpAPI
+import net.ankio.auto.service.YiMuSentinelCoordinator
+import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.App
 import net.ankio.auto.R
 import net.ankio.auto.http.api.AssetsAPI
@@ -67,6 +71,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     fun setOnConfirm(callback: (BillInfoModel) -> Unit) = apply { onConfirmClick = callback }
 
     private fun features() = BillEditorFeatures(
+        yiMu = PrefManager.bookApp == YiMuSentinelCoordinator.PACKAGE,
         assetManage = PrefManager.featureAssetManage, debt = PrefManager.featureDebt, reimbursement = PrefManager.featureReimbursement,
         fee = PrefManager.featureFee, multiCurrency = PrefManager.featureMultiCurrency, tag = PrefManager.featureTag,
         flagNotCount = PrefManager.billFlagNotCount, flagNotBudget = PrefManager.billFlagNotBudget, showRuleName = PrefManager.showRuleName,
@@ -79,6 +84,20 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
             BillEditorState(bill, features(), PrefManager.rememberCategory, PrefManager.autoAssetMapping).also { state = it }
         }
         LaunchedEffect(Unit) { refreshEvent.collect { s.reload() } }
+        val refundInput = s.bill.also { s.version }.copy(extendData = "")
+        LaunchedEffect(s, refundInput) {
+            s.beginMatch()
+            if (!s.canMatch || !PrefManager.yimuRefundAiEnabled || bill.money <= 0) return@LaunchedEffect
+            val snapshot = bill.copy()
+            s.matching = true
+            try {
+                delay(350)
+                val result = runCatchingExceptCancel { YiMuMcpAPI.matchRefund(snapshot, PrefManager.yimuConfig()) }
+                result.getOrNull()?.let { s.recommend(snapshot, it) }
+            } finally {
+                s.matching = false
+            }
+        }
         val suggestions by produceState(emptyList<String>(), s.bill.type) {
             val wanted = when (s.bill.type) {
                 BillType.ExpendLending, BillType.IncomeRepayment -> AssetsType.BORROWER
@@ -136,7 +155,11 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         val selected = BillEditorLogic.chosenBills(bill).toMutableList()
         val action = if (bill.type == BillType.IncomeReimbursement) BillAction.SYNC_REIMBURSE_BILL else BillAction.SYNC_RECENT_EXPENSE_BILL
         BaseSheetDialog.create<BillSelectorDialog>(ctx).setSelectedBills(selected).setBillType(action, bill.bookName)
-            .setCallback { edit { extendData = selected.joinToString(", ") } }.show()
+            .apply { if (state?.canMatch == true) setRefund(bill.copy(), state?.refund) }
+            .setCallback {
+                if (state?.canMatch == true) state?.chooseRefund(selected.firstOrNull().orEmpty())
+                else edit { extendData = selected.joinToString(", ") }
+            }.show()
     }
 
     override fun disableRule() {
@@ -166,6 +189,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     override fun confirm() {
         val s = state ?: return
         val bill = s.bill
+        s.prepareSave()
         PrefManager.rememberCategory = s.rememberCategory
         PrefManager.autoAssetMapping = s.rememberAsset
         if (s.shouldRememberCategory()) BillEditorLogic.autoCategoryRule(bill)?.let { rule ->
@@ -180,7 +204,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
                 }
             }
         }
-        BillTool.saveBill(bill) {
+        BillTool.saveBill(bill, refundMatchId = s.refund?.matchId ?: 0L) {
             onConfirmClick?.invoke(bill)
         }
         dismiss()

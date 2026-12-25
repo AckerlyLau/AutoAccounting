@@ -31,6 +31,7 @@ data class BillEditorFeatures(
     val flagNotCount: Boolean = true,
     val flagNotBudget: Boolean = true,
     val showRuleName: Boolean = true,
+    val yiMu: Boolean = false,
 )
 
 /** 账户区域布局 */

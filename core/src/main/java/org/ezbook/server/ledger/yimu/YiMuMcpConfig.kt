@@ -13,6 +13,11 @@ data class YiMuMcpConfig(
     val fallbackUri: Boolean = true,
     val refundCategory: String = "退款",
     val refundTag: String = "退款",
+    val reviewMode: String = "suggest",
+    val refundAiEnabled: Boolean = true,
+    val refundStrategy: String = "strategy_b",
+    val refundDoneTag: String = "已退款",
+    val partialRefundTag: String = "部分退款",
 ) {
     override fun toString() = "YiMuMcpConfig(***)"
 

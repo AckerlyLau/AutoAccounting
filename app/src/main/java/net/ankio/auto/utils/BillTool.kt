@@ -22,6 +22,7 @@ import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.utils.ToastUtils
 import org.ezbook.server.constant.BillState
@@ -209,7 +210,7 @@ object BillTool {
         return result
     }
 
-    fun saveBill(bill: BillInfoModel, onComplete: (() -> Unit)? = null) {
+    fun saveBill(bill: BillInfoModel, refundMatchId: Long = 0, onComplete: (() -> Unit)? = null) {
         Logger.d("保存账单: ${bill.id}")
 
         // 更新状态
@@ -221,6 +222,7 @@ object BillTool {
                 val savedId = BillAPI.put(bill)
                 check(savedId > 0) { "账单保存失败" }
                 bill.id = savedId
+                YiMuMcpAPI.attachRefundSuggestion(refundMatchId, bill)
                 var pending = false
                 // 若未开启手动同步，则根据延迟同步阈值决定同步策略
                 if (!PrefManager.manualSync && !bill.isChild()) {

@@ -29,6 +29,16 @@ object Setting {
     const val YIMU_MCP_FALLBACK_URI = "setting_yimu_mcp_fallback_uri"
     const val YIMU_MCP_REFUND_CATEGORY = "setting_yimu_mcp_refund_category"
     const val YIMU_MCP_REFUND_TAG = "setting_yimu_mcp_refund_tag"
+    const val YIMU_SENTINEL_NOTIFY = "setting_yimu_sentinel_notify"
+    const val YIMU_SENTINEL_PAY_NOTIFY = "setting_yimu_sentinel_pay_notify"
+    const val YIMU_SYNC_ON_APP_OPEN = "setting_yimu_sync_on_app_open"
+    const val YIMU_SYNC_WORK_ENABLED = "setting_yimu_sync_work_enabled"
+    const val YIMU_SYNC_WORK_HOURS = "setting_yimu_sync_work_hours"
+    const val YIMU_REVIEW_MODE = "setting_yimu_review_mode"
+    const val YIMU_REFUND_AI_ENABLED = "setting_yimu_refund_ai_enabled"
+    const val YIMU_REFUND_STRATEGY = "setting_yimu_refund_strategy"
+    const val YIMU_REFUND_DONE_TAG = "setting_yimu_refund_done_tag"
+    const val YIMU_PARTIAL_REFUND_TAG = "setting_yimu_partial_refund_tag"
 
     // ===================================================================
     // 记账设置 (settings_recording.xml)

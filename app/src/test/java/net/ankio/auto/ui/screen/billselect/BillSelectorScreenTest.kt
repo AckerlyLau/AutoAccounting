@@ -18,6 +18,7 @@ import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.testing.TestTheme
@@ -44,6 +45,15 @@ class BillSelectorScreenTest {
     @Test fun singleReplacesMultiAccumulates() {
         val s = st(false, listOf("a")); s.toggle("b"); assertEquals(listOf("b"), s.selected)
         val m = st(true, listOf("a")); m.toggle("b"); m.toggle("a"); assertEquals(listOf("b"), m.selected)
+    }
+
+    @Test fun aiMatchPinnedWithReasonButNotPreselected() {
+        val state = BillSelectorState(false, emptyList(), "c", "同一账户") { listOf(bill("a"), bill("b"), bill("c")) }
+        runBlocking { state.refresh() }
+        assertEquals(listOf("c", "a", "b"), state.bills.map { it.remoteId })
+        assertEquals(emptyList<String>(), state.selected)
+        compose.setContent { TestTheme { BillSelector(state) {} } }
+        compose.onNodeWithText("同一账户", substring = true).assertExists()
     }
 
     @Test fun clickAndConfirm() {

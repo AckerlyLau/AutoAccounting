@@ -32,6 +32,9 @@ import androidx.compose.foundation.layout.Box
 import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.testing.field
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.refund.RefundMatchDecision
+import androidx.compose.ui.test.onNodeWithText
 import org.ezbook.server.db.model.BillInfoModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -107,6 +110,38 @@ private class FakeHost : BillEditorHost {
 @Config(sdk = [35], application = Application::class)
 class BillEditorScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun highRefundRecommendationCanBeUnlinkedAndLateResultCannotOverwriteUser() {
+        val bill = bill(BillType.IncomeRefund)
+        val state = BillEditorState(bill, BillEditorFeatures(yiMu = true), false, false)
+        val remote = ExternalBillModel(remoteId = "original", category = "交通", remark = "车票", money = 23.0)
+        val result = RefundMatchDecision(listOf(remote), remote, "partial", 0.92, "同一笔车票")
+        state.recommend(bill.copy(), result)
+        assertEquals("original", bill.extendData)
+        compose.setContent { TestTheme { BillEditor(state, FakeHost()) } }
+        compose.onNodeWithText("同一笔车票").assertExists()
+        compose.onNodeWithTag("refund:unlink").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals("", bill.extendData)
+        state.recommend(bill.copy(), result)
+        assertEquals("", bill.extendData)
+        state.chooseRefund("manual")
+        state.recommend(bill.copy(), result)
+        assertEquals("manual", bill.extendData)
+    }
+
+    @Test fun mediumAndLowNeverPreselectAndManualIncomeLinkPersistsAsRefund() {
+        val bill = bill(BillType.Income).apply { remark = "原路退回" }
+        val state = BillEditorState(bill, BillEditorFeatures(yiMu = true), false, false)
+        val remote = ExternalBillModel(remoteId = "original")
+        for (c in listOf(0.49, 0.62)) {
+            state.recommend(bill.copy(), RefundMatchDecision(listOf(remote), remote, "full", c))
+            assertEquals("", bill.extendData)
+        }
+        state.chooseRefund("original")
+        state.prepareSave()
+        assertEquals(BillType.IncomeRefund, bill.type)
+        assertEquals("original", bill.extendData)
+    }
 
     @Test fun editFlow() {
         val b = bill().apply { ruleName = "通知·微信" }

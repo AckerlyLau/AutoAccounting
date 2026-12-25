@@ -154,6 +154,16 @@ object PrefManager {
         YIMU_MCP_FALLBACK_URI(Setting.YIMU_MCP_FALLBACK_URI, { yimuMcpFallbackUri.toString() }),
         YIMU_MCP_REFUND_CATEGORY(Setting.YIMU_MCP_REFUND_CATEGORY, { yimuMcpRefundCategory }),
         YIMU_MCP_REFUND_TAG(Setting.YIMU_MCP_REFUND_TAG, { yimuMcpRefundTag }),
+        YIMU_SENTINEL_NOTIFY(Setting.YIMU_SENTINEL_NOTIFY, { yimuSentinelNotify.toString() }),
+        YIMU_SENTINEL_PAY_NOTIFY(Setting.YIMU_SENTINEL_PAY_NOTIFY, { yimuSentinelPayNotify.toString() }),
+        YIMU_SYNC_ON_APP_OPEN(Setting.YIMU_SYNC_ON_APP_OPEN, { yimuSyncOnAppOpen.toString() }),
+        YIMU_SYNC_WORK_ENABLED(Setting.YIMU_SYNC_WORK_ENABLED, { yimuSyncWorkEnabled.toString() }),
+        YIMU_SYNC_WORK_HOURS(Setting.YIMU_SYNC_WORK_HOURS, { yimuSyncWorkHours.toString() }),
+        YIMU_REVIEW_MODE(Setting.YIMU_REVIEW_MODE, { yimuReviewMode }),
+        YIMU_REFUND_AI_ENABLED(Setting.YIMU_REFUND_AI_ENABLED, { yimuRefundAiEnabled.toString() }),
+        YIMU_REFUND_STRATEGY(Setting.YIMU_REFUND_STRATEGY, { yimuRefundStrategy }),
+        YIMU_REFUND_DONE_TAG(Setting.YIMU_REFUND_DONE_TAG, { yimuRefundDoneTag }),
+        YIMU_PARTIAL_REFUND_TAG(Setting.YIMU_PARTIAL_REFUND_TAG, { yimuPartialRefundTag }),
         BOOK_APP(Setting.BOOK_APP_ID, { bookApp }),
         MANUAL_SYNC(Setting.MANUAL_SYNC, { manualSync.toString() }),
         DELAYED_SYNC_THRESHOLD(Setting.DELAYED_SYNC_THRESHOLD, { delayedSyncThreshold.toString() }),
@@ -418,10 +428,52 @@ object PrefManager {
         get() = getString(Setting.YIMU_MCP_REFUND_TAG, "退款")
         set(value) = putString(Setting.YIMU_MCP_REFUND_TAG, value)
 
+    var yimuSentinelNotify: Boolean
+        get() = getBoolean(Setting.YIMU_SENTINEL_NOTIFY, true)
+        set(value) = putBoolean(Setting.YIMU_SENTINEL_NOTIFY, value)
+
+    var yimuSentinelPayNotify: Boolean
+        get() = getBoolean(Setting.YIMU_SENTINEL_PAY_NOTIFY, false)
+        set(value) = putBoolean(Setting.YIMU_SENTINEL_PAY_NOTIFY, value)
+
+    var yimuSyncOnAppOpen: Boolean
+        get() = getBoolean(Setting.YIMU_SYNC_ON_APP_OPEN, true)
+        set(value) = putBoolean(Setting.YIMU_SYNC_ON_APP_OPEN, value)
+
+    var yimuSyncWorkEnabled: Boolean
+        get() = getBoolean(Setting.YIMU_SYNC_WORK_ENABLED, false)
+        set(value) = putBoolean(Setting.YIMU_SYNC_WORK_ENABLED, value)
+
+    var yimuSyncWorkHours: Int
+        get() = getInt(Setting.YIMU_SYNC_WORK_HOURS, 12)
+        set(value) = putInt(Setting.YIMU_SYNC_WORK_HOURS, value)
+
+    var yimuReviewMode: String
+        get() = getString(Setting.YIMU_REVIEW_MODE, "suggest")
+        set(value) = putString(Setting.YIMU_REVIEW_MODE, value)
+
+    var yimuRefundAiEnabled: Boolean
+        get() = getBoolean(Setting.YIMU_REFUND_AI_ENABLED, true)
+        set(value) = putBoolean(Setting.YIMU_REFUND_AI_ENABLED, value)
+
+    var yimuRefundStrategy: String
+        get() = getString(Setting.YIMU_REFUND_STRATEGY, "strategy_b")
+        set(value) = putString(Setting.YIMU_REFUND_STRATEGY, value)
+
+    var yimuRefundDoneTag: String
+        get() = getString(Setting.YIMU_REFUND_DONE_TAG, "已退款")
+        set(value) = putString(Setting.YIMU_REFUND_DONE_TAG, value)
+
+    var yimuPartialRefundTag: String
+        get() = getString(Setting.YIMU_PARTIAL_REFUND_TAG, "部分退款")
+        set(value) = putString(Setting.YIMU_PARTIAL_REFUND_TAG, value)
+
     fun yimuConfig() = YiMuMcpConfig(
         endpoint = yimuMcpUrl, token = yimuMcpToken, enabled = yimuMcpEnabled,
         loopbackOnly = yimuMcpLoopbackOnly, silentWrite = yimuMcpSilentWrite,
         fallbackUri = yimuMcpFallbackUri, refundCategory = yimuMcpRefundCategory, refundTag = yimuMcpRefundTag,
+        reviewMode = yimuReviewMode, refundAiEnabled = yimuRefundAiEnabled, refundStrategy = yimuRefundStrategy,
+        refundDoneTag = yimuRefundDoneTag, partialRefundTag = yimuPartialRefundTag,
     )
 
     /** 默认账本名称 - 新建记录时的默认账本 */

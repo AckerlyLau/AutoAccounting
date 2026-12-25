@@ -14,6 +14,9 @@ interface ExternalBillDao {
     @Query("SELECT * FROM external_bill WHERE source = :source AND remoteId = :remoteId")
     suspend fun find(source: String, remoteId: String): ExternalBillModel?
 
+    @Query("SELECT * FROM external_bill WHERE source='yimu_mcp' AND remoteId IN (:ids)")
+    suspend fun findRemote(ids: List<String>): List<ExternalBillModel>
+
     @Transaction
     suspend fun upsert(row: ExternalBillModel): Long {
         val old = find(row.source, row.remoteId) ?: return insert(row)
@@ -38,4 +41,10 @@ interface ExternalBillDao {
 
     @Query("DELETE FROM external_bill WHERE source=:source AND remoteId=:remoteId")
     suspend fun delete(source: String, remoteId: String)
+
+    @Query("SELECT * FROM external_bill WHERE id=:id")
+    suspend fun byId(id: Long): ExternalBillModel?
+
+    @Query("SELECT * FROM external_bill WHERE source='yimu_mcp' AND reviewState IN ('pending','duplicate_suspected') ORDER BY time DESC, id DESC")
+    suspend fun pending(): List<ExternalBillModel>
 }

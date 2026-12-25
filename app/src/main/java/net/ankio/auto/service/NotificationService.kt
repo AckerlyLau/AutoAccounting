@@ -86,6 +86,10 @@ class NotificationService : NotificationListenerService() {
         sbnKey: String? = null,
         whenMs: Long = 0L,
     ) {
+        if (pkg == YiMuSentinelCoordinator.PACKAGE && PrefManager.yimuMcpEnabled && PrefManager.yimuSentinelNotify) {
+            YiMuSentinelCoordinator.shared.onYiMuNotification()
+            return
+        }
         val apps = PrefManager.appWhiteList
 
         if (title.isEmpty() && text.isEmpty()) {
@@ -115,6 +119,7 @@ class NotificationService : NotificationListenerService() {
             return
         }
 
+        YiMuSentinelCoordinator.shared.onPaymentNotification(pkg, content)
         if (pkg == "com.android.mms") {
             val json = JsonObject().apply {
                 addProperty("sender", "")

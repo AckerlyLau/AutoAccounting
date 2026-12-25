@@ -165,18 +165,23 @@ jobs:
           body: |
             独立自用定制分支（Fork 自 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting) `custom` 分支），面向 **Android 15+ 非 Root 机型** 与 **一木记账** 专项优化，保留对上游云规则库的兼容。
 
-            ### 本版核心改动（Phase 2A）
-            - 应用在进程内直接调用 `:core`，识账和配置同步无需启动本地网络服务
-            - AI 流式输出改用 Kotlin Flow，保留云规则的拉取与执行格式
-            - 内置账本、钱迹、一木、一羽和小星统一使用记账适配接口，保留一木转账及还款的账本与标签
-            - 数据库直接导出和恢复，保留原有备份格式，导入校验失败时恢复原库
+            ### 本版核心改动（Phase 2A + 2B）
+            - **进程内直连 `:core` 架构（Phase 2A）**：
+              - 彻底移除 Ktor / Netty / `:client` 与本地 52045 HTTP 层，APK 瘦身至单 DEX（约 30.5 MB），冷启动更快
+              - AI 流式输出改为 Kotlin `Flow` 直出，数据库导出/恢复本地直连并增加双阶段 Room Schema 校验与失败回滚
+            - **一木官方本地 MCP 深度集成（Phase 2B-1）**：
+              - 封装一木本地 MCP 全部 25 个工具（Streamable HTTP / JSON-RPC 2.0 + SSE），默认强制回环保护、DNS 防重绑定与 Token 隔离存储
+              - 支持一键粘贴配置解析、全账本原子目录同步（账本/一二级分类/含信用卡账户/标签）、后台静默记账与 URL Scheme 自动降级、`undo_write` 写入审计与一键撤销、零大库依赖的 CSV/XLSX 增量导入
+            - **一木新单复核与 AI 退款匹配（Phase 2B-2）**：
+              - 事件唤醒三开关通知哨兵（一木通知 2s 去抖、支付通知 5s/15s 补拉、打开 App 补拉与 WorkManager 定时兜底），三重防循环与短信撞车判重，支持待复核页一键写回或删除重复单
+              - 退款识别 + 30/90 天本地粗筛脱敏 + AI 二次语义裁决 + 代码硬校验，浮窗自动预选/置顶推荐，支持默认策略 B（原单打标 + 记退款收入 + 逆序双步撤销）与可选策略 A（原地冲减/删单，拒删自动回退策略 B）
 
             ### 构建信息
             - Package ID: `net.ankio.auto`
             - Version: `${{ steps.meta.outputs.version_name }}` (`${{ steps.meta.outputs.version_code }}`)
             - Min / Target SDK: `35` (Android 15) / `36` · ABI: `arm64-v8a`
             - Signing: `${{ steps.sign.outputs.signed_with }}`
-            - Backup Compatibility: `.pk` version `203` / Room DB `v21`
+            - Backup Compatibility: `.pk` version `203` / Room DB `v22`（兼容 v21 旧备份自动无损迁移）
           files: |
             dist/*.apk
             dist/SHA256SUMS.txt

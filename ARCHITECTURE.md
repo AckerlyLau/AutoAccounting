@@ -69,9 +69,17 @@ flowchart TD
 
 - 目录同步先读取全部账本、分类、账户和标签，再以 Room 事务替换本地目录。CSV 和 XLSX 导入只更新本地历史记录。
 - 静默写入在进程内串行执行。写入成功后保存写入日志和自写账单。撤销按写入的相反顺序逐个确认，已成功的步骤可以跳过。
-- 连接失败时按用户偏好调起一木或保留待同步状态。业务拒绝不会再次调起一木。退款暂记为带标签的收入。
+- 连接失败时按用户偏好调起一木或保留待同步状态。业务拒绝不会再次调起一木。未关联原单的退款按带标签的收入处理。
 
 新增适配器时在 `ledger/` 下实现 `ExternalLedger`，逐项声明 `LedgerCapabilities`，使用注入的 `LedgerSyncOptions` 和 `UriLauncher`。在宿主列表注册并为成功、调起失败和不支持的账单类型添加测试。
+
+## 一木增量复核与退款
+
+- 宿主按需唤醒。收到一木通知后去抖 2 秒，支付通知通过白名单及关键词过滤后在第 5 秒拉取，未命中时第 15 秒补拉。首页恢复间隔至少 2 分钟。可选的 WorkManager 任务以 6、12 或 24 小时为周期。
+- `YiMuBillPuller` 在进程内串行拉取。首次和手动拉取回看 7 天，增量回看 5 分钟。按本地日历分页查询后再按毫秒过滤，全部处理完成才推进游标。
+- `YiMuReviewPipeline` 用镜像、写入审计和 3 分钟 URI 指纹排除自写。疑似与本地账单重复时必须由用户决定。分类脚本、分类映射和资产映射只提交差异。默认仅建议，可选择低打扰通知或高置信自动写回。无置信度的 AI 推断保留人工确认。
+- `refund` 依赖记账出口、AI 配置和数据层。候选来自最近 30 天的支出，无候选扩至 90 天，连接失败回退镜像。模型只接收脱敏摘要和至多 12 个临时序号。编辑器在高置信时预选，中置信只推荐，保存前仍可更换或取消。
+- 默认策略 B 标记原单并新增退款收入。策略 A 部分冲减或全额删除，删除被业务拒绝时改用 B。如果原单已通过 B 记录部分退款收入，退清余额时继续使用 B，避免删掉整张支出后多算收入。每一步记录凭证。整组逆序撤销全部成功后才回滚余额。镜像按原始总额和累计退款分别记账，回读一木时补回策略 A 已冲减的金额。跨过写入或撤销的旧响应、仍有未决冲减的快照都不能覆盖原始金额。
 
 ## 存储、安全与备份
 
@@ -84,7 +92,7 @@ flowchart TD
 使用 JDK 21 和 Android SDK 37.1。单测使用 JUnit、Robolectric、内存 Room 和模拟外部提供商。数据库替换与回滚另用磁盘库验证。
 
 ```bash
-./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest :app:assembleRelease
+./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest :test:test :app:assembleRelease
 ./gradlew :test:test
 ./gradlew jacocoAggregateReport
 ```

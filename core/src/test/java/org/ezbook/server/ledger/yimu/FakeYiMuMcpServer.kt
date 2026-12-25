@@ -29,6 +29,7 @@ internal class FakeYiMuMcpServer : Closeable {
     val count = AtomicInteger()
     val maxConcurrent = AtomicInteger()
     private val current = AtomicInteger()
+    @Volatile var respond: ((String, JsonObject) -> String?)? = null
     var nextToolResponse: String? = null
     var rejectUndo = false
     var brokenCatalog = false
@@ -68,7 +69,7 @@ internal class FakeYiMuMcpServer : Closeable {
                         calls.add(name to arguments)
                         val error = (rejectUndo && name == "undo_write") || (brokenCatalog && name == "list_tags") ||
                             (failWrite && name == "add_bill")
-                        val data = if (error) "已手动修改拒绝撤销 Bearer $SECRET" else nextToolResponse?.also { nextToolResponse = null } ?: response(name, arguments)
+                        val data = if (error) "已手动修改拒绝撤销 Bearer $SECRET" else nextToolResponse?.also { nextToolResponse = null } ?: respond?.invoke(name, arguments) ?: response(name, arguments)
                         args("isError" to error, "content" to listOf(args("type" to "text", "text" to data)))
                     }
                     else -> return MockResponse().setResponseCode(400)

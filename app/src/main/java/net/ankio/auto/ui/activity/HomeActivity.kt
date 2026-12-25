@@ -27,6 +27,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.LaunchedEffect
+import net.ankio.auto.service.YiMuSentinelCoordinator
+import net.ankio.auto.service.YiMuReviewNotification
 import net.ankio.auto.R
 import net.ankio.auto.ui.api.BaseComposeActivity
 import net.ankio.auto.ui.api.BaseSheetDialog
@@ -89,7 +92,10 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
         DisposableEffect(lifecycleOwner) {
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_RESUME -> vm.startSyncUpdateTask()
+                    Lifecycle.Event.ON_RESUME -> {
+                        vm.startSyncUpdateTask()
+                        YiMuSentinelCoordinator.shared.onResume()
+                    }
                     Lifecycle.Event.ON_STOP -> vm.startAutoBackup()
                     else -> {}
                 }
@@ -100,6 +106,12 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
 
         val controller = rememberNavController()
         navController = controller
+        LaunchedEffect(controller) {
+            if (intent.action == YiMuReviewNotification.ACTION) {
+                intent.action = null
+                navigator.navigate(R.id.yiMuReviewPage)
+            }
+        }
         CompositionLocalProvider(LocalAppNavigator provides navigator) { HomeScreen(controller) }
     }
 }
