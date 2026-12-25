@@ -3,7 +3,13 @@ package net.ankio.auto.service
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import net.ankio.auto.http.api.LogAPI
+import net.ankio.auto.storage.Logger
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
@@ -12,6 +18,10 @@ import kotlinx.coroutines.test.runTest
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.analysis.AssetsMap
+import org.ezbook.server.analysis.DuplicateDetector
+import org.ezbook.server.constant.Setting
+import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.PullResult
 import org.junit.Assert.*
@@ -25,6 +35,46 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class YiMuSentinelTest : AppServerTestBase() {
+    @Test fun exportedDiagnosticsDescribeAttemptsWithoutPaymentTextOrCredentials() = runTest {
+        PrefManager.debugMode = true
+        PrefManager.yimuMcpEnabled = true
+        PrefManager.yimuSentinelPayNotify = true
+        db.settingDao().set(Setting.DEBUG_MODE, "true")
+        db.settingDao().set(Setting.SETTING_ASSET_MANAGER, "true")
+        val input = "支付 ¥25.60 收款方：保密商户，保密备注"
+        val bill = BillInfoModel(shopName = "保密商户", remark = "保密备注", accountNameFrom = "保密账户")
+        AssetsMap().setAssetsMap(bill, useAi = false)
+        DuplicateDetector.detect(bill)
+        val sentinel = YiMuSentinelCoordinator(this, {
+            if (currentTime == 5000L) error("Authorization: Bearer secret-diagnostic $input")
+            PullResult(listOf(ExternalBillModel(reviewState = "pending", remark = "保密备注")), 1)
+        }, { currentTime })
+        sentinel.onResume()
+        sentinel.onYiMuNotification()
+        sentinel.onPaymentNotification("pay", input)
+        advanceUntilIdle()
+        withContext(Dispatchers.IO) {
+            val expected = listOf(
+                "source=yimu_notice attempt=1", "source=app_resume attempt=1",
+                "source=pay_notice attempt=1 failed", "source=pay_notice attempt=2 processed=1 new=1 pending=1",
+                "资产映射完成", "去重：开始",
+            )
+            withTimeout(5000) {
+                while (true) {
+                    LogAPI.flush()
+                    val entries = LogAPI.list(1, 100)
+                    if (expected.all { part -> entries.any { part in it.message } }) break
+                    delay(20)
+                }
+            }
+            val text = Logger.packageLogs(app).readText()
+            expected.forEach { assertTrue(it in text) }
+            listOf("¥25.60", "保密", "secret-diagnostic", "Authorization", "Bearer ").forEach {
+                assertFalse(text.contains(it))
+            }
+        }
+    }
+
     @Test fun notificationDebounceResumeThrottleAndFlags() = runTest {
         val calls = mutableListOf<Long>()
         val sentinel = YiMuSentinelCoordinator(this, { calls += currentTime; PullResult(emptyList(), 0) }, { currentTime })

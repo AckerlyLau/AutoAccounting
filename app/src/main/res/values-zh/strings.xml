@@ -241,6 +241,8 @@
     <string name="no_replace">没有内容被替换</string>
     <string name="loading_logs">打包日志…</string>
     <string name="no_need_to_update">无需更新。长按强制更新。</string>
+    <string name="custom_releases">前往 GitHub Releases 查看定制版更新。</string>
+    <string name="custom_releases_unavailable">无法打开浏览器，请前往 AckerlyLau/AutoAccounting 的 GitHub Releases 查看定制版更新。</string>
     <string name="check_update">检查更新…</string>
     <string name="delete_bill_message">您确定要删除此账单吗？</string>
     <string name="delete_data_message">您确定要删除此数据吗？</string>
@@ -682,8 +684,6 @@
     <string name="setting_category_author">作者信息</string>
 
     <!-- 更新设置 -->
-    <string name="setting_auto_check_app_update">自动检查应用更新</string>
-    <string name="setting_auto_check_app_update_summary">自动检查应用程序更新</string>
     <string name="setting_auto_check_rule_update">自动检查规则更新</string>
     <string name="setting_auto_check_rule_update_summary">自动检查记账规则更新</string>
     <string name="setting_app_channel">更新渠道</string><!-- 更新类型选项 --><!-- 设置项标题和摘要 -->

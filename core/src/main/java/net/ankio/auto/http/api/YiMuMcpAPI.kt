@@ -1,5 +1,6 @@
 package net.ankio.auto.http.api
 
+import org.ezbook.server.log.ServerLog
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withLock
@@ -105,7 +106,10 @@ object YiMuMcpAPI {
             is SecurityException -> McpException(McpException.Kind.AUTH, "请检查一木 MCP 地址及回环限制")
             else -> McpException(McpException.Kind.PROTOCOL, "一木 MCP 操作失败，请检查配置和数据")
         }
-        Db.get().ledgerSyncStateDao().recordFailure(safe.message.orEmpty(), System.currentTimeMillis())
+        ServerLog.w("YiMuMcpAPI.call failed ${safe.diagnostic()}")
+        runCatchingExceptCancel {
+            Db.get().ledgerSyncStateDao().recordFailure(safe.message.orEmpty(), System.currentTimeMillis())
+        }
         throw safe
     }
 }

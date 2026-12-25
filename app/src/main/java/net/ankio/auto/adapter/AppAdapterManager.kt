@@ -41,6 +41,7 @@ import org.ezbook.server.ledger.ExternalLedger
 import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.ledger.LedgerSyncResult
+import org.ezbook.server.ledger.ReceiptIdFilter
 import org.ezbook.server.ledger.UriLauncher
 import org.ezbook.server.ledger.local.AutoAdapter
 import org.ezbook.server.ledger.qianji.QianJiAdapter
@@ -136,6 +137,7 @@ object AppAdapterManager {
                 showSuccessPopup = PrefManager.showSuccessPopup,
                 bookCount = ::bookSize,
                 isCreditAccount = ::isCreditAccount,
+                receiptIdFilter = ReceiptIdFilter(source),
                 isCurrent = if (source.id > 0) suspend { BillAPI.get(source.id) == source } else null,
             )
             var rejected: LedgerSyncResult? = null

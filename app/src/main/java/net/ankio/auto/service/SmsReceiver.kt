@@ -50,7 +50,7 @@ class SmsReceiver : BroadcastReceiver() {
         val messages = runCatching {
             Telephony.Sms.Intents.getMessagesFromIntent(intent)
         }.onFailure {
-            Logger.e("SMS parse failed: ${it.message}", it)
+            Logger.e("SMS parse failed", it)
         }.getOrNull()
         if (messages.isNullOrEmpty()) {
             return
@@ -68,15 +68,15 @@ class SmsReceiver : BroadcastReceiver() {
             return
         }
         if (!IntakeDedup.shared.firstSms(messageBody)) {
-            Logger.d("SMS skipped: duplicate delivery, sender=$sender")
+            Logger.d("SMS skipped: duplicate delivery")
             return
         }
         if (!AnalysisUtils.inWhitelist(messageBody)) {
-            Logger.d("SMS skipped: no keyword matched, sender=$sender")
+            Logger.d("SMS skipped: no keyword matched")
             return
         }
         if (AnalysisUtils.inBlackList(messageBody)) {
-            Logger.d("SMS skipped: blacklist matched, sender=$sender")
+            Logger.d("SMS skipped: blacklist matched")
             return
         }
         val json = JsonObject().apply {
@@ -103,7 +103,7 @@ class SmsReceiver : BroadcastReceiver() {
             try {
                 val result =
                     JsAPI.analysis(DataType.DATA, Gson().toJson(json), "com.android.phone")
-                Logger.d("SMS analysis result: sender=$sender, bill=${result.data?.billInfoModel}")
+                Logger.d("SMS analysis result: billId=${result.data?.billInfoModel?.id}")
             } finally {
                 guard.cancel()
                 finishBroadcast()

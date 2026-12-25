@@ -23,28 +23,8 @@ import net.ankio.auto.storage.Logger
  */
 object DebugUtils {
 
-    /**
-     * 打印 Intent 的详细信息
-     */
+    /** 外部 Intent 的 URI 与 extras 可能含有账单或认证数据。 */
     fun printIntent(intent: Intent) {
-        val sp = StringBuilder()
-        sp.appendLine("Action: ${intent.action}")
-        sp.appendLine("Data: ${intent.data}")
-        sp.appendLine("Categories: ${intent.categories}")
-        sp.appendLine("Type: ${intent.type}")
-        sp.appendLine("Flags: ${intent.flags}")
-
-        // 输出所有 extras（键值对）
-        intent.extras?.let { extras ->
-            sp.appendLine("Extras:")
-            for (key in extras.keySet()) {
-                @Suppress("DEPRECATION")
-                sp.appendLine("  $key: ${extras.get(key)}")
-            }
-        } ?: run {
-            sp.appendLine("No extras")
-        }
-
-        Logger.d(sp.toString())
+        Logger.d("Intent flags=${intent.flags}")
     }
 }

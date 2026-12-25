@@ -1,6 +1,6 @@
 package net.ankio.auto.utils
 
-import android.content.ActivityNotFoundException
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -18,25 +18,27 @@ object CustomTabsHelper {
 
     /**
      * 启动 CustomTabs 浏览器打开链接
-     * @param context 必须是Activity上下文或包含FLAG_ACTIVITY_NEW_TASK的上下文
+     * @param context 非 Activity 上下文会自动添加 FLAG_ACTIVITY_NEW_TASK
      * @param uri 要打开的链接
      * @return 成功返回 true，失败返回 false
      */
-    fun launchUrl(context: Context, uri: Uri): Boolean {
+    fun launchUrl(context: Context, uri: Uri, appendNightMode: Boolean = true): Boolean {
         return runCatching {
             val builder = CustomTabsIntent.Builder().setShowTitle(true)
 
             // 统一处理夜间模式
-            val finalUri = if (ThemeSettings.isDark) {
+            val finalUri = if (appendNightMode && ThemeSettings.isDark) {
                 uri.buildUpon().appendQueryParameter("night", "1").build()
             } else {
                 uri
             }
 
-            builder.build().launchUrl(context, finalUri)
+            val tab = builder.build()
+            if (context !is Activity) tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            tab.launchUrl(context, finalUri)
             true
-        }.getOrElse { e ->
-            Logger.e("CustomTabs启动失败: ${e.message}", e)
+        }.getOrElse {
+            Logger.w("CustomTabs启动失败")
             false
         }
     }
@@ -71,8 +73,8 @@ object CustomTabsHelper {
             }
             context.startActivity(intent)
             true
-        }.getOrElse { e ->
-            Logger.e("浏览器启动失败: ${e.message}", e)
+        }.getOrElse {
+            Logger.w("浏览器启动失败")
             false
         }
     }
@@ -92,8 +94,8 @@ object CustomTabsHelper {
         // 2. 最后复制到剪贴板
         runCatching {
             SystemUtils.copyToClipboard(url)
-        }.onFailure { e ->
-            Logger.e("复制到剪贴板失败: ${e.message}", e)
+        }.onFailure {
+            Logger.w("复制到剪贴板失败")
         }
     }
 }

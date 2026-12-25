@@ -36,7 +36,6 @@ object SystemPrefs {
 
     fun store(): PrefStore = TablePrefStore(
         bools = mapOf(
-            "autoCheckAppUpdate" to ({ PrefManager.autoCheckAppUpdate } to { v: Boolean -> PrefManager.autoCheckAppUpdate = v }),
             "autoCheckRuleUpdate" to ({ PrefManager.autoCheckRuleUpdate } to { v: Boolean -> PrefManager.autoCheckRuleUpdate = v }),
             "hideFromRecents" to ({ PrefManager.hideFromRecents } to { v: Boolean -> PrefManager.hideFromRecents = v }),
             "keepAliveOverlay" to ({ PrefManager.keepAliveOverlay } to { v: Boolean -> PrefManager.keepAliveOverlay = v }),
@@ -75,7 +74,6 @@ object SystemPrefs {
                 sw("noForegroundService", R.drawable.setting2_icon_debug, R.string.setting_no_foreground_service, R.string.setting_no_foreground_service_summary, fx::applyNoForegroundService),
             )),
             PrefSection(R.string.setting_category_update, listOf(
-                sw("autoCheckAppUpdate", R.drawable.setting2_icon_update, R.string.setting_auto_check_app_update, R.string.setting_auto_check_app_update_summary),
                 sw("autoCheckRuleUpdate", R.drawable.setting2_icon_rule, R.string.setting_auto_check_rule_update, R.string.setting_auto_check_rule_update_summary),
                 ChoicePref("appChannel", R.drawable.setting2_icon_update_channel, R.string.setting_app_channel,
                     R.array.update_channel_texts, R.array.update_channel_values, { store.str("appChannel") }, { store.setStr("appChannel", it) }),

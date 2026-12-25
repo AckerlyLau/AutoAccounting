@@ -21,6 +21,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.App
+import net.ankio.auto.autoApp
 import net.ankio.auto.storage.backup.BackupManager
 import net.ankio.auto.update.AppUpdateHelper
 import net.ankio.auto.update.RuleUpdateHelper
@@ -30,15 +31,12 @@ import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.Throttle
 
 /**
- * 首页 Activity 的 ViewModel，负责规则与应用更新检查、配置同步和备份。
+ * 首页 Activity 的 ViewModel，负责规则更新检查、配置同步和备份。
  */
 class HomeActivityVm : ViewModel() {
 
     /** 规则更新信息，非 null 时表示有新版本可展示 */
     val ruleUpdateModel = MutableLiveData<UpdateModel?>()
-
-    /** 应用更新信息，非 null 时表示有新版本可展示 */
-    val appUpdateModel = MutableLiveData<UpdateModel?>()
 
     /** Pref 全量同步节流：5 分钟，持久化以支持进程重启后节流 */
     private val prefSyncThrottle = Throttle.asFunction(
@@ -52,7 +50,6 @@ class HomeActivityVm : ViewModel() {
         persistKey = "auto_update_check"
     ) {
         if (RuleUpdateHelper.isAutoCheckEnabled()) checkRuleUpdate()
-        if (AppUpdateHelper.isAutoCheckEnabled()) checkAppUpdate()
     }
 
     /** 页面 onResume 时调用，触发节流任务 */
@@ -80,26 +77,12 @@ class HomeActivityVm : ViewModel() {
         }
     }
 
-    /** 检查应用更新，结果通过 [appUpdateModel] 通知 UI；fromUser 时无更新会 Toast */
     fun checkAppUpdate(fromUser: Boolean = false) {
-        if (fromUser) ToastUtils.info(R.string.check_update)
-        viewModelScope.launch {
-            val result = AppUpdateHelper.check()
-            if (result != null) {
-                appUpdateModel.value = result
-            } else if (fromUser) {
-                ToastUtils.error(R.string.no_need_to_update)
-            }
-        }
+        if (fromUser) viewModelScope.launch { AppUpdateHelper.checkAndShow(autoApp, true) }
     }
 
     /** 消费规则更新事件，避免配置变更后重复弹窗 */
     fun consumeRuleUpdate() {
         ruleUpdateModel.value = null
-    }
-
-    /** 消费应用更新事件，避免配置变更后重复弹窗 */
-    fun consumeAppUpdate() {
-        appUpdateModel.value = null
     }
 }

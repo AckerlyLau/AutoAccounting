@@ -54,7 +54,7 @@ class AssetTool {
     ): JsonObject? {
         val prompt = getPrompt()
         // 记录输入参数，便于问题复现与排查
-        ServerLog.d("资产匹配请求：asset1=$asset1, asset2=$asset2, app=$app, billType=$billType")
+        ServerLog.d("资产匹配请求: type=$billType")
         val data = Gson().toJson(
             hashMapOf(
                 "asset1" to asset1,
@@ -92,12 +92,9 @@ Input:
         // 解析 AI 响应为 JSON，如失败则记录错误并返回空
         return runCatchingExceptCancel {
             val resp = AiManager.getInstance().request(prompt, user).getOrThrow().removeMarkdown()
-            // 打印原始响应（严格JSON预期），便于快速定位问题
-            ServerLog.d("AI资产匹配原始响应：$resp")
             Gson().fromJson(resp, JsonObject::class.java)
         }
-            .onFailure { ServerLog.e("AI资产匹配JSON解析失败：${it.message}", it) }
+            .onFailure { ServerLog.e("AI资产匹配解析失败", it) }
             .getOrNull()
-            .also { ServerLog.d("AI资产匹配解析结果：$it") }
     }
 }

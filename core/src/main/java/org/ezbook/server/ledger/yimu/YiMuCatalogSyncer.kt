@@ -1,5 +1,6 @@
 package org.ezbook.server.ledger.yimu
 
+import org.ezbook.server.log.ServerLog
 import androidx.room.withTransaction
 import org.ezbook.server.constant.AssetsType
 import org.ezbook.server.constant.BillType
@@ -15,6 +16,7 @@ data class CatalogResult(val defaultBook: String, val books: Int, val categories
 
 class YiMuCatalogSyncer(private val client: YiMuMcpClient) {
     suspend fun sync(): CatalogResult {
+        val started = System.nanoTime()
         val source = client.listBooks()
         if (source.isEmpty() || source.distinctBy { it.name }.size != source.size ||
             source.distinctBy { it.id }.size != source.size) invalidResponse()
@@ -69,6 +71,9 @@ class YiMuCatalogSyncer(private val client: YiMuMcpClient) {
             db.tagDao().batchInsert(tags)
             db.ledgerSyncStateDao().catalogSynced(System.currentTimeMillis())
             CatalogResult(default.name, books.size, categories.size, accounts.size, tags.size)
+        }.also {
+            ServerLog.i("YiMu syncCatalog books=${it.books} categories=${it.categories} accounts=${it.accounts} " +
+                "tags=${it.tags} ms=${(System.nanoTime() - started) / 1_000_000}")
         }
     }
 }

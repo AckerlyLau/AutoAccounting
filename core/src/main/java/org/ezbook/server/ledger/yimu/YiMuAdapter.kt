@@ -15,6 +15,7 @@
 
 package org.ezbook.server.ledger.yimu
 
+import org.ezbook.server.log.ServerLog
 import kotlinx.coroutines.CancellationException
 import org.ezbook.server.constant.BillAction
 import org.ezbook.server.db.model.BookBillModel
@@ -126,12 +127,14 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
         }
         if (settings.enabled && settings.silentWrite) {
             try {
-                val result = silentWrite(YiMuConnection.client(settings).forSync(options.isCurrent), bill)
+                val client = YiMuConnection.client(settings).forSync(options.isCurrent)
+                val result = silentWrite(client, bill)
+                client.logWrite(billInfoModel, result, options.receiptIdFilter)
                 return LedgerSyncResult(true, LedgerChannel.MCP, result.remoteId, result.writeLogId)
             } catch (e: McpException) {
-                if (!e.unavailable || !settings.fallbackUri) {
-                    return LedgerSyncResult.failed(e.message.orEmpty(), LedgerChannel.MCP)
-                }
+                val fallback = e.unavailable && settings.fallbackUri
+                ServerLog.w("YiMu syncBill MCP localBillId=${bill.id} fallback=${if (fallback) "URI" else "none"} ${e.diagnostic()}")
+                if (!fallback) return LedgerSyncResult.failed(e.message.orEmpty(), LedgerChannel.MCP)
             } catch (_: SecurityException) {
                 return LedgerSyncResult.failed("请检查一木 MCP 地址及回环限制", LedgerChannel.MCP)
             }

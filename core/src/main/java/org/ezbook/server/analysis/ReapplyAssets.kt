@@ -50,7 +50,7 @@ internal suspend fun reapplyAssetMappingToHistoryData() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                ServerLog.e("处理账单 ${bill.id} 时出错: ${e.message}")
+                ServerLog.e("处理账单 ${bill.id} 时出错")
             }
         }
 

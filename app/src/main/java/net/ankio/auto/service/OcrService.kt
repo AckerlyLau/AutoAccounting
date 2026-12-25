@@ -298,7 +298,7 @@ class OcrService : ICoreService() {
             val success = OcrTools.takeScreenshot(outFile)
             if (!success) throw IllegalStateException("Screenshot failed")
         }.onFailure {
-            Logger.e(it.message ?: "", it)
+            Logger.e("OCR screenshot failed", it)
 
             withContext(Dispatchers.Main) {
                 ocrView.showError(
@@ -359,7 +359,7 @@ class OcrService : ICoreService() {
             runCatching {
                 ocrProcessor.startProcess(scaledBitmap)
             }.getOrElse {
-                Logger.e("OCR recognition failed: ${it.message}")
+                Logger.e("OCR recognition failed")
                 outFile.delete()
                 scaledBitmap.recycle()
                 withContext(Dispatchers.Main) {
@@ -437,7 +437,7 @@ class OcrService : ICoreService() {
         manual: Boolean = false
     ): ResultModel<BillResultModel> {
         val useVision = PrefManager.aiVisionRecognition
-        Logger.d("app=$app, text=${text.take(80)}..., useVision=$useVision, manual=$manual")
+        Logger.d("app=$app, chars=${text.length}, useVision=$useVision, manual=$manual")
         val result = JsAPI.analysis(
             DataType.OCR,
             text,
@@ -447,9 +447,9 @@ class OcrService : ICoreService() {
         )
 
         if (result.data != null) {
-            Logger.i("Bill recognized: ${result.data?.billInfoModel}")
+            Logger.i("Bill recognized: id=${result.data?.billInfoModel?.id}")
         } else {
-            Logger.w("Analysis failed(${result.code}): ${result.msg}")
+            Logger.w("Analysis failed: code=${result.code}")
         }
         return result
     }

@@ -114,10 +114,10 @@ object AssetsUtils {
     ): String {
         // 1. 首先尝试通过卡号匹配
         val number = Regex("\\d+").find(raw)?.value ?: ""
-        Logger.d("识别到卡号：$number")
+        Logger.d("开始按卡号匹配资产")
         if (number.isNotEmpty()) {
             list.find { it.name.contains(number.trim()) }?.let { asset ->
-                Logger.d("找到对应数据：${asset.name}")
+                Logger.d("卡号匹配成功")
                 return asset.name
             }
         }
@@ -133,15 +133,10 @@ object AssetsUtils {
 
         list.forEach { asset ->
             val cleanAssetName = asset.name.cleanText()
-            Logger.d("尝试匹配：$cleanInput => $cleanAssetName")
-
             val similarity = calculateConsecutiveSimilarity(cleanAssetName, cleanInput)
-
-
             if (similarity >= bestMatch.similarity && similarity > 0) {
                 val length = cleanAssetName.length
                 val diff = length - similarity
-                Logger.d("相似度（$cleanInput,${asset.name}）：$similarity，差异：$diff")
                 if (diff < bestMatch.diff) {
                     if (similarity == 2 && cleanInput.startsWith("中国")) return@forEach
                     bestMatch = BestMatch(asset.name, similarity, diff)
@@ -175,7 +170,7 @@ object AssetsUtils {
 
     private suspend fun handleEmptyMapping(accountName: String): String? {
         val list = AssetsMapAPI.list(1, 10000)
-        Logger.d("处理空映射：账户名=$accountName，匹配列表=$list")
+        Logger.d("处理空映射")
         return list.firstOrNull { it.regex && accountName.contains(it.name) }?.mapName
     }
     /**
@@ -194,7 +189,7 @@ object AssetsUtils {
             val mapName = AssetsMapAPI.getByName(billInfoModel.accountNameFrom)
             val assetName = AssetsAPI.getByName(billInfoModel.accountNameFrom)
 
-            Logger.d("资产映射：账单=$billInfoModel，映射名=$mapName，资产名=$assetName")
+            Logger.d("查询映射资产: matched=${assetName != null}")
             if (assetName == null) {
                 if (mapName == null) {
                     if (!listOf(BillType.IncomeLending, BillType.IncomeRepayment).contains(
@@ -218,7 +213,7 @@ object AssetsUtils {
         if (billInfoModel.accountNameTo.isNotEmpty()) {
             val mapName = AssetsMapAPI.getByName(billInfoModel.accountNameTo)
             val assetName = AssetsAPI.getByName(billInfoModel.accountNameTo)
-            Logger.d("资产映射：账单=$billInfoModel，映射名=$mapName，资产名=$assetName")
+            Logger.d("查询映射资产: matched=${assetName != null}")
             if (assetName == null) {
                 if (mapName == null) {
                     if (!listOf(BillType.ExpendLending, BillType.ExpendRepayment).contains(
@@ -267,7 +262,7 @@ object AssetsUtils {
             assets
 
         } catch (e: Exception) {
-            Logger.e(e.message ?: "", e)
+            Logger.e("处理资产映射失败", e)
             // 处理其他异常，返回空列表
             emptyList()
         }

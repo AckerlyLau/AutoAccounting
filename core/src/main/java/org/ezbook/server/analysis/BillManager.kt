@@ -45,7 +45,7 @@ object BillManager {
      *         注意：返回的父账单分类信息已被清空，需要调用方重新分类
      */
     suspend fun groupBillInfo(billInfoModel: BillInfoModel): BillInfoModel? {
-        ServerLog.d("账单处理：开始，bill=${billInfoModel.id}, money=${billInfoModel.money}, type=${billInfoModel.type}")
+        ServerLog.d("账单处理：开始，id=${billInfoModel.id}, type=${billInfoModel.type}")
 
         var current = billInfoModel
         // 优先检查转账识别

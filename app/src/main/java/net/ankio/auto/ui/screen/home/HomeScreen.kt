@@ -15,6 +15,13 @@
 package net.ankio.auto.ui.screen.home
 
 import android.os.Bundle
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -49,8 +56,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import net.ankio.auto.R
 import net.ankio.auto.ui.nav.NavRegistry
+import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeNavigationBar
 import net.ankio.theme.compat.ThemeNavigationBarItem
+import kotlin.math.roundToInt
 
 /** 底部导航 Tab（首页 / 账单 / 设置）；数据与规则在 设置 › 识别与规则 */
 enum class HomeTabs(
@@ -70,6 +79,20 @@ fun HomeScreen(navController: NavHostController) {
     NavHost(
         navController = navController,
         startDestination = NavRegistry.TABS,
+        enterTransition = {
+            slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it }
+        },
+        exitTransition = {
+            slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { -(it * 0.25f).roundToInt() } +
+                fadeOut(tween(280, easing = FastOutSlowInEasing), targetAlpha = 0.85f)
+        },
+        popEnterTransition = {
+            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -(it * 0.25f).roundToInt() } +
+                fadeIn(tween(260, easing = FastOutSlowInEasing), initialAlpha = 0.85f)
+        },
+        popExitTransition = {
+            slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it }
+        },
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top)),
@@ -104,22 +127,22 @@ val LocalTabSwitcher = androidx.compose.runtime.staticCompositionLocalOf<(HomeTa
 private fun TabsPage() {
     var currentTab by rememberSaveable { mutableStateOf(HomeTabs.HOME) }
     androidx.compose.runtime.CompositionLocalProvider(LocalTabSwitcher provides { currentTab = it }) {
-    Column(Modifier.fillMaxSize()) {
-        key(currentTab) {
-            NavDestination(NavRegistry.destOf(currentTab.dest), Modifier.weight(1f), Bundle())
-        }
-        ThemeNavigationBar {
-            HomeTabs.entries.forEach { tab ->
-                val selected = currentTab == tab
-                ThemeNavigationBarItem(
-                    selected = selected,
-                    onClick = { currentTab = tab },
-                    icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                    label = stringResource(tab.titleResId),
-                )
+        Column(Modifier.fillMaxSize().background(AnkioTheme.colorScheme.surface)) {
+            key(currentTab) {
+                NavDestination(NavRegistry.destOf(currentTab.dest), Modifier.weight(1f), Bundle())
+            }
+            ThemeNavigationBar {
+                HomeTabs.entries.forEach { tab ->
+                    val selected = currentTab == tab
+                    ThemeNavigationBarItem(
+                        selected = selected,
+                        onClick = { currentTab = tab },
+                        icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                        label = stringResource(tab.titleResId),
+                    )
+                }
             }
         }
-    }
     }
 }
 

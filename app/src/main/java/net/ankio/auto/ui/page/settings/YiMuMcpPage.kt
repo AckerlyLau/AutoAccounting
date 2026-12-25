@@ -20,6 +20,7 @@ import net.ankio.auto.ui.screen.prefs.PrefSection
 import net.ankio.auto.ui.screen.prefs.PrefsController
 import net.ankio.auto.ui.screen.prefs.SwitchPref
 import net.ankio.auto.ui.screen.prefs.TextPref
+import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.ledger.mcp.McpException
@@ -47,7 +48,7 @@ class YiMuMcpPage : PrefsPage() {
         }
     }
 
-    private fun pull() = perform {
+    private fun pull() = perform("pull") {
         val result = withContext(Dispatchers.IO) { YiMuMcpAPI.pullAndReview(PrefManager.yimuConfig(), days = 7) }
         pending = YiMuMcpAPI.pendingReviews().size
         ToastUtils.info(getString(R.string.yimu_pulled, result.newBills.size, pending))
@@ -57,7 +58,7 @@ class YiMuMcpPage : PrefsPage() {
 
     private var probeResult: String? = null
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) perform(importing = true) {
+        if (uri != null) perform("import") {
             val resolver = requireContext().contentResolver
             val stats = withContext(Dispatchers.IO) {
                 requireNotNull(resolver.openInputStream(uri)).use { YiMuMcpAPI.importFile(it) }
@@ -66,17 +67,19 @@ class YiMuMcpPage : PrefsPage() {
         }
     }
 
-    private fun perform(importing: Boolean = false, task: suspend () -> Unit) {
+    private fun perform(action: String, task: suspend () -> Unit) {
         if (busy) return
         busy = true
         controller.invalidate()
         lifecycleScope.launch {
             try {
                 task()
+                Logger.i("YiMu settings action=$action ok")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                ToastUtils.error(if (importing) R.string.yimu_import_error else mcpError(e))
+                Logger.w("YiMu settings action=$action failed kind=${(e as? McpException)?.kind ?: "other"}")
+                ToastUtils.error(if (action == "import") R.string.yimu_import_error else mcpError(e))
             } finally {
                 busy = false
                 controller.invalidate()
@@ -106,7 +109,7 @@ class YiMuMcpPage : PrefsPage() {
         false
     }
 
-    private fun probe() = perform {
+    private fun probe() = perform("probe") {
         probeResult = null
         val caps = YiMuMcpAPI.probe(PrefManager.yimuConfig())
         val features = buildList {
@@ -119,7 +122,7 @@ class YiMuMcpPage : PrefsPage() {
             else getString(R.string.yimu_probe_ok, features.joinToString(" · "))
     }
 
-    private fun sync() = perform {
+    private fun sync() = perform("catalog") {
         val result = YiMuMcpAPI.syncCatalog(PrefManager.yimuConfig())
         PrefManager.defaultBook = result.defaultBook
         ToastUtils.info(getString(R.string.yimu_sync_ok, result.books, result.categories, result.accounts, result.tags))

@@ -203,13 +203,13 @@ object CurrencyService {
     }
 
     private fun fetchRatesFromUrl(url: String, base: String): Map<String, Double> {
-        ServerLog.d("CurrencyService fetching: $url")
+        ServerLog.d("CurrencyService fetching")
 
         return runCatching {
             val request = Request.Builder().url(url).get().build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    ServerLog.e("CurrencyService API failed: HTTP ${response.code} | $url")
+                    ServerLog.e("CurrencyService API failed: HTTP ${response.code}")
                     return@runCatching emptyMap()
                 }
 
@@ -227,11 +227,11 @@ object CurrencyService {
                     }
                 }
 
-                ServerLog.d("CurrencyService API success: ${result.size} rates parsed | $url")
+                ServerLog.d("CurrencyService API success: ${result.size} rates parsed")
                 result
             }
         }.onFailure {
-            ServerLog.e("CurrencyService fetch error: ${it.message} | $url", it)
+            ServerLog.e("CurrencyService fetch error", it)
         }.getOrDefault(emptyMap())
     }
 

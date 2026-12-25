@@ -405,11 +405,11 @@ class BackupManager(private val context: Context) {
                         is BackupResult.Success -> {
                             // 更新最后备份时间
                             PrefManager.lastBackupTime = System.currentTimeMillis()
-                            Logger.i("自动备份完成: ${result.data}")
+                            Logger.i("自动备份完成")
                         }
 
                         is BackupResult.Failure -> {
-                            Logger.e("自动备份失败: ${result.message}", result.throwable)
+                            Logger.e("自动备份失败", result.throwable)
                         }
                     }
 

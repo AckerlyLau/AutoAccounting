@@ -16,8 +16,21 @@ class McpException(
     val kind: Kind,
     message: String,
     val code: Int? = null,
+    val httpCode: Int? = null,
+    val ioFailure: IoFailure? = null,
 ) : Exception(message) {
     enum class Kind { CONNECTION, AUTH, PROTOCOL, TOOL, AUDIT }
+    enum class IoFailure { CONNECT_TIMEOUT, READ_TIMEOUT, TIMEOUT, CONNECTION_REFUSED, IO_ERROR }
+
+    val reason: String get() = when {
+        httpCode != null -> "http_$httpCode"
+        ioFailure != null -> ioFailure.name.lowercase()
+        kind == Kind.PROTOCOL -> "protocol_invalid"
+        else -> kind.name.lowercase()
+    }
+    internal fun diagnostic() = "kind=$kind reason=$reason" +
+        (code?.let { " code=$it" } ?: "") + (httpCode?.let { " httpCode=$it" } ?: "")
+
     val unavailable get() = kind == Kind.CONNECTION || kind == Kind.AUTH
 }
 

@@ -16,40 +16,48 @@
 package net.ankio.auto.ui.utils
 
 import android.app.Application
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
+import android.widget.Toast
 import net.ankio.auto.autoApp
 import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.toast.ThemeToast
 
-/** Toast 工具，委托给 ThemeToast，支持 PrefManager 位置配置 */
+/** 非交互提示只使用系统文字 Toast，不为提示创建悬浮窗。 */
 object ToastUtils {
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+    @Volatile private var appContext: Context? = null
+    private val context get() = appContext ?: autoApp
+    private var current: Toast? = null
 
     fun init(application: Application) {
+        appContext = application.applicationContext
         ThemeToast.init(application)
     }
 
-    fun info(resId: Int) = info(autoApp.getString(resId))
-    fun error(resId: Int) = error(autoApp.getString(resId))
-    fun warn(resId: Int) = warn(autoApp.getString(resId))
+    fun info(resId: Int) = info(context.getString(resId))
+    fun warn(resId: Int) = warn(context.getString(resId))
+    fun error(resId: Int) = error(context.getString(resId))
 
-    fun info(msg: String) {
-        ThemeToast.show(msg, ThemeToast.Style.Info, config())
+    fun info(msg: String) = show(msg)
+    fun warn(msg: String) = show(msg)
+    fun error(msg: String) = show(msg)
+
+    private fun show(msg: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { show(msg) }
+            return
+        }
+        current?.cancel()
+        current = Toast.makeText(context, msg, Toast.LENGTH_SHORT).also { it.show() }
     }
 
-    fun warn(msg: String) {
-        ThemeToast.show(msg, ThemeToast.Style.Warning, config())
-    }
-
-    fun error(msg: String) {
-        ThemeToast.show(msg, ThemeToast.Style.Error, config())
-    }
-
-    /** 供 RepeatToast 等使用，返回 Gravity 值 */
+    /** 交互式 RepeatToast 仍遵循用户的位置设置。 */
     fun position(): Int = when (PrefManager.toastPosition) {
         "top" -> Gravity.TOP
         "center" -> Gravity.CENTER
         else -> Gravity.BOTTOM
     }
-
-    private fun config() = ThemeToast.Config.fromPosition(PrefManager.toastPosition)
 }

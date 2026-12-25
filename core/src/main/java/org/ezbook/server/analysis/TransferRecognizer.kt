@@ -68,7 +68,7 @@ object TransferRecognizer {
         val startTime = billInfoModel.time - timeWindowMillis
         val endTime = billInfoModel.time + timeWindowMillis
 
-        ServerLog.d("转账识别：查询 id=${billInfoModel.id}, 金额=${billInfoModel.money}, 类型=${billInfoModel.type}, 时间窗口=${timeThresholdSeconds}秒")
+        ServerLog.d("转账识别：查询 id=${billInfoModel.id}, 类型=${billInfoModel.type}, 时间窗口=${timeThresholdSeconds}秒")
 
         /**
          *      * 1. Income + Expend → Transfer（账户间转账）
@@ -173,7 +173,7 @@ object TransferRecognizer {
      */
     internal fun normalizeAccountPosition(bill: BillInfoModel) {
         if (bill.type == BillType.Income && bill.accountNameTo.isEmpty() && bill.accountNameFrom.isNotEmpty()) {
-            ServerLog.d("规范化账户位置：Income 账单 ${bill.id}，将 accountNameFrom='${bill.accountNameFrom}' 移到 accountNameTo")
+            ServerLog.d("规范化收入账户位置：id=${bill.id}")
             bill.accountNameTo = bill.accountNameFrom
             bill.accountNameFrom = ""
         }

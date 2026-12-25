@@ -56,7 +56,7 @@ class NotificationService : NotificationListenerService() {
 
             checkNotification(app!!, title, text, sbn.key, notification.`when`)
         }.onFailure {
-            Logger.e("NotificationService error: ${it.message}", it)
+            Logger.e("NotificationService error", it)
         }
     }
 
@@ -128,7 +128,7 @@ class NotificationService : NotificationListenerService() {
             }
             App.launch {
                 val result = JsAPI.analysis(DataType.DATA, Gson().toJson(json), "com.android.phone")
-                Logger.d("SMS analysis result: ${result.data?.billInfoModel}")
+                Logger.d("SMS analysis result: billId=${result.data?.billInfoModel?.id}")
             }
         } else {
             val json = JsonObject()
@@ -137,7 +137,7 @@ class NotificationService : NotificationListenerService() {
             json.addProperty("t", System.currentTimeMillis())
             App.launch {
                 val result = JsAPI.analysis(DataType.NOTICE, Gson().toJson(json), pkg)
-                Logger.d("Notice analysis result: pkg=$pkg, bill=${result.data?.billInfoModel}")
+                Logger.d("Notice analysis result: pkg=$pkg, billId=${result.data?.billInfoModel?.id}")
             }
         }
 

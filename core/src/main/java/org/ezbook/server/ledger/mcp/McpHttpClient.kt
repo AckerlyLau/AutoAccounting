@@ -12,7 +12,9 @@ import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.ezbook.server.log.ServerLog
 import java.io.IOException
+import javax.net.SocketFactory
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.URI
@@ -21,11 +23,19 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class McpHttpClient(
-    endpoint: String = DEFAULT_ENDPOINT,
+class McpHttpClient private constructor(
+    endpoint: String,
     private val token: String,
-    loopbackOnly: Boolean = true,
+    loopbackOnly: Boolean,
+    private val calls: Call.Factory,
 ) {
+    constructor(endpoint: String = DEFAULT_ENDPOINT, token: String, loopbackOnly: Boolean = true) :
+        this(endpoint, token, loopbackOnly, transport)
+
+    @androidx.annotation.VisibleForTesting
+    internal constructor(endpoint: String, token: String, sockets: SocketFactory) :
+        this(endpoint, token, true, transport.newBuilder().socketFactory(sockets).build())
+
     companion object {
         const val DEFAULT_ENDPOINT = "http://127.0.0.1:8067/mcp"
 
@@ -51,7 +61,17 @@ class McpHttpClient(
             return parsed
         }
 
+        // 工具名也可能来自未受信任的配置。日志仅允许本客户端已知的固定名称。
+        private val loggableTools = setOf(
+            "list_books", "list_categories", "list_accounts", "list_tags",
+            "query_bills", "query_account_flow", "list_debts", "list_reimbursements", "list_investments",
+            "query_investment_records", "get_overview", "get_category_stats", "get_time_stats", "get_tag_stats",
+            "get_budget", "compare_periods", "get_upcoming", "add_bill", "add_bills", "add_transfer", "update_bill",
+            "set_bill_tags", "delete_bill", "list_write_log", "undo_write",
+        )
+
         private val transport = OkHttpClient.Builder()
+            .eventListenerFactory { it.request().tag(McpAttempt::class.java) ?: EventListener.NONE }
             .proxy(Proxy.NO_PROXY)
             .followRedirects(false)
             .followSslRedirects(false)
@@ -107,17 +127,17 @@ class McpHttpClient(
                 addProperty("version", "1.0")
             })
         }
-        val result = rpc("initialize", params)
+        val result = rpc("initialize", params) { it }
         version = result.get("protocolVersion")?.takeIf { it.isJsonPrimitive }?.asString
             ?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) } ?: McpJsonRpc.VERSION
-        rpc("notifications/initialized", notification = true)
+        rpc("notifications/initialized", notification = true) { Unit }
         initialization = result
         result
     }
 
     suspend fun ping() {
         initialize()
-        rpc("ping")
+        rpc("ping") { Unit }
     }
 
     suspend fun listTools(): List<McpToolInfo> {
@@ -126,16 +146,19 @@ class McpHttpClient(
         val seen = mutableSetOf<String>()
         var cursor: String? = null
         do {
-            val result = rpc("tools/list", JsonObject().apply { cursor?.let { addProperty("cursor", it) } })
-            val entries = result["tools"]?.takeIf { it.isJsonArray }?.asJsonArray ?: invalidResponse()
-            for (element in entries) {
-                val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: invalidResponse()
-                val name = obj["name"]?.takeIf { it.isJsonPrimitive }?.asString ?: invalidResponse()
-                tools.add(McpToolInfo(name, obj["description"]?.takeIf { it.isJsonPrimitive }?.asString.orEmpty(),
-                    obj["inputSchema"]?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()))
+            val params = JsonObject().apply { cursor?.let { addProperty("cursor", it) } }
+            cursor = rpc("tools/list", params) { result ->
+                val entries = result["tools"]?.takeIf { it.isJsonArray }?.asJsonArray ?: invalidResponse()
+                for (element in entries) {
+                    val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: invalidResponse()
+                    val name = obj["name"]?.takeIf { it.isJsonPrimitive }?.asString ?: invalidResponse()
+                    tools.add(McpToolInfo(name, obj["description"]?.takeIf { it.isJsonPrimitive }?.asString.orEmpty(),
+                        obj["inputSchema"]?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()))
+                }
+                val next = result["nextCursor"]?.takeIf { it.isJsonPrimitive }?.asString?.ifBlank { null }
+                if (next != null && (!seen.add(next) || seen.size > 100)) invalidResponse()
+                next
             }
-            cursor = result["nextCursor"]?.takeIf { it.isJsonPrimitive }?.asString?.ifBlank { null }
-            if (cursor != null && (!seen.add(cursor) || seen.size > 100)) invalidResponse()
         } while (cursor != null)
         return tools
     }
@@ -151,22 +174,48 @@ class McpHttpClient(
     ): JsonElement {
         initialize()
         beforeSend?.invoke()
-        val result = rpc("tools/call", JsonObject().apply {
+        val params = JsonObject().apply {
             addProperty("name", name)
             add("arguments", arguments)
-        })
-        return try { McpJsonRpc.toolData(result, validate) }
-        catch (e: McpException) { throw e }
-        catch (_: Exception) { invalidResponse() }
+        }
+        return rpc("tools/call", params, tool = name) { McpJsonRpc.toolData(it, validate) }
     }
 
-    private suspend fun rpc(method: String, params: JsonObject? = null, notification: Boolean = false): JsonObject {
+    /** 先校验 RPC 和工具业务回执，避免把 HTTP 200 的拒绝响应误记为成功。 */
+    private suspend fun <T> rpc(
+        method: String, params: JsonObject? = null, notification: Boolean = false,
+        tool: String? = null, decode: (JsonObject) -> T,
+    ): T {
+        val attempt = McpAttempt()
+        val started = System.nanoTime()
+        fun summary(): String = buildString {
+            append("MCP method=$method")
+            if (tool != null) append(" tool=").append(if (tool in loggableTools) tool else "unknown")
+            append(" ms=").append(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+            attempt.httpCode?.let { append(" httpCode=$it") }
+        }
+        val value = try {
+            decode(exchange(method, params, notification, attempt))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val failure = e as? McpException ?: McpException(McpException.Kind.PROTOCOL, "MCP 响应格式无效")
+            ServerLog.w(redact("${summary()} reason=${failure.reason}"))
+            throw failure
+        }
+        if (!notification) ServerLog.i(redact("${summary()} ok"))
+        return value
+    }
+
+    private suspend fun exchange(
+        method: String, params: JsonObject?, notification: Boolean, attempt: McpAttempt,
+    ): JsonObject {
         if (token.isEmpty() || token.any { it.code !in 33..126 }) {
             throw McpException(McpException.Kind.AUTH, "请检查 MCP 令牌")
         }
         val id = if (notification) null else ids.incrementAndGet()
         val body = McpJsonRpc.request(method, id, params).toString().toByteArray().toRequestBody("application/json".toMediaType())
-        val request = Request.Builder().url(url).post(body)
+        val request = Request.Builder().url(url).post(body).tag(McpAttempt::class.java, attempt)
             .header("Authorization", "Bearer $token")
             .header("Accept", "application/json, text/event-stream")
             .apply {
@@ -174,20 +223,21 @@ class McpHttpClient(
                 version?.let { header("MCP-Protocol-Version", it) }
             }.build()
         return suspendCancellableCoroutine { continuation ->
-            val call = transport.newCall(request)
+            val call = calls.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    continuation.resumeWithException(unreachable())
+                    continuation.resumeWithException(attempt.failure(e))
                 }
 
                 override fun onResponse(call: Call, response: Response) {
+                    attempt.httpCode = response.code
                     val result = try {
                         response.use { readResult(it, id) }
                     } catch (e: Exception) {
                         continuation.resumeWithException(when (e) {
                             is CancellationException, is McpException -> e
-                            is IOException -> unreachable()
+                            is IOException -> attempt.failure(e)
                             else -> McpException(McpException.Kind.PROTOCOL, "MCP 响应格式无效")
                         })
                         return
@@ -197,8 +247,6 @@ class McpHttpClient(
             })
         }
     }
-
-    private fun unreachable() = McpException(McpException.Kind.CONNECTION, "一木本地 MCP 连接失败或超时")
 
     private fun readResult(response: Response, id: Long?): JsonObject {
         if (!response.isSuccessful) {
@@ -213,7 +261,7 @@ class McpHttpClient(
                 in 500..599, 408 -> McpException.Kind.CONNECTION
                 else -> McpException.Kind.PROTOCOL
             }
-            throw McpException(kind, "MCP HTTP ${response.code}", response.code)
+            throw McpException(kind, "MCP HTTP ${response.code}", response.code, httpCode = response.code)
         }
         response.header("Mcp-Session-Id")?.takeIf { it.isNotEmpty() && it.all { c -> c.code in 33..126 } }
             ?.let { session = it }

@@ -273,7 +273,7 @@ object BillTool {
                     onComplete?.invoke()
                 }
             } catch (e: Exception) {
-                Logger.e("账单保存失败: ${e.message}")
+                Logger.e("账单保存失败: ${e.javaClass.simpleName}")
                 App.launch {
                     onComplete?.invoke() // 即使失败也要执行回调
                 }

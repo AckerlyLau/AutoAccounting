@@ -180,13 +180,7 @@ object BillMerger {
             else -> target
         }
 
-        // 记录决策路径，方便现场取证
-        ServerLog.d(
-            "账户合并选择: src='$source'(known=$sourceKnown,len=${source.length}), " +
-                    "tgt='$target'(known=$targetKnown,len=${target.length}), " +
-                    "choose='$decision'"
-        )
-
+        ServerLog.d("账户合并: sourceKnown=$sourceKnown targetKnown=$targetKnown")
         return decision
     }
 
@@ -209,13 +203,13 @@ object BillMerger {
     fun mergeFeeInfo(source: BillInfoModel, target: BillInfoModel) {
         if (target.fee != 0.0) {
             if (source.fee != 0.0 && source.fee != target.fee) {
-                ServerLog.d("手续费合并：两边均非0且不一致，保留目标 fee=${target.fee}，忽略来源 fee=${source.fee}")
+                ServerLog.d("手续费合并：保留目标手续费")
             }
             return
         }
         if (source.fee != 0.0) {
             target.fee = source.fee
-            ServerLog.d("手续费合并：目标为0，采用来源 fee=${source.fee}")
+            ServerLog.d("手续费合并：采用来源手续费")
         }
     }
 
@@ -253,7 +247,6 @@ object BillMerger {
      */
     suspend fun saveBillGroup(currentBill: BillInfoModel, parentBill: BillInfoModel) {
         ServerLog.d("保存账单分组：parent=${parentBill.id}, child=${currentBill.id}, groupId=${currentBill.groupId}")
-        ServerLog.d("父账单合并后数据：accountFrom=${parentBill.accountNameFrom}, accountTo=${parentBill.accountNameTo}, shop=${parentBill.shopName}")
         Db.get().billInfoDao().run {
             update(parentBill)
             update(currentBill)

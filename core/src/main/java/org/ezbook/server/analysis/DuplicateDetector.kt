@@ -38,7 +38,7 @@ object DuplicateDetector {
      * @return 匹配到的重复账单（父账单），如果没有匹配则返回null
      */
     suspend fun detect(billInfoModel: BillInfoModel): BillInfoModel? {
-        ServerLog.d("去重：开始，bill=${billInfoModel}")
+        ServerLog.d("去重：开始，id=${billInfoModel.id}")
 
         // 检查是否启用自动去重
         if (!SettingUtils.autoGroup()) {
@@ -72,7 +72,7 @@ object DuplicateDetector {
         val startTime = bill.time - timeWindowMillis
         val endTime = bill.time + timeWindowMillis
 
-        ServerLog.d("去重：候选查询 id=${bill.id}, 金额=${bill.money}, 时间窗口=${timeThresholdSeconds}秒, 时间范围=$startTime-$endTime")
+        ServerLog.d("去重：候选查询 id=${bill.id}, 时间窗口=${timeThresholdSeconds}秒")
         return Db.get().billInfoDao().query(bill.money, startTime, endTime, bill.type)
     }
 
@@ -90,7 +90,7 @@ object DuplicateDetector {
      * @return true 表示是重复账单，false 表示不是重复账单
      */
     internal fun isDuplicate(bill1: BillInfoModel, bill2: BillInfoModel): Boolean {
-        ServerLog.d("重复判断开始：b1(${bill1}), b2(${bill2})")
+        ServerLog.d("重复判断开始：id1=${bill1.id}, id2=${bill2.id}")
 
         // 规则1：时间完全相同 → 一定是重复
         if (bill1.time == bill2.time && sharesChannel(bill1.channel, bill2.channel)) {
@@ -114,13 +114,13 @@ object DuplicateDetector {
 
         // 规则3：规则相同 && 渠道相同 → 一定不是重复（场景：用户多次转账给同一个人）
         if (sharesChannel(bill1.channel, bill2.channel)) {
-            ServerLog.d("重复判断：规则相同且渠道相同(${bill1.channel}) -> 非重复")
+            ServerLog.d("重复判断：规则相同且渠道相同，非重复")
             return false
         }
 
         // 规则4：规则相同但渠道不同 → 可能是重复（同一笔交易的不同通知源）
         // 例如：微信支付通知 + 银行卡扣款通知
-        ServerLog.d("重复判断：规则相同(${bill1.ruleName})但渠道不同 -> 可能重复")
+        ServerLog.d("重复判断：规则相同但渠道不同，可能重复")
         return true
     }
 
@@ -184,7 +184,7 @@ object DuplicateDetector {
 
 
 
-        ServerLog.d("去重：合并完成，父账单 $parentBill , 子账单 $currentBill")
+        ServerLog.d("去重：合并完成，parentId=${parentBill.id} childId=${currentBill.id}")
     }
 }
 

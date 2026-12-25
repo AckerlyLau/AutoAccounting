@@ -15,7 +15,7 @@
 package net.ankio.auto.service.overlay
 
 import android.app.Application
-import androidx.compose.material3.Text
+import androidx.compose.foundation.text.BasicText
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.findViewTreeViewModelStoreOwner
@@ -37,7 +37,7 @@ class OverlayComposeViewScreenTest {
     @Before fun setUp() { ThemeSettings.init(app) }
 
     @Test fun ownsLifecycleWithoutActivity() {
-        val host = OverlayComposeView(app) { Text("x") }
+        val host = OverlayComposeView(app) { BasicText("x") }
         assertNotNull(host.view.findViewTreeLifecycleOwner())
         assertNotNull(host.view.findViewTreeSavedStateRegistryOwner())
         assertNotNull(host.view.findViewTreeViewModelStoreOwner())

@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import net.ankio.auto.ui.api.LocalAppNavigator
 import androidx.compose.runtime.DisposableEffect
-import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -43,10 +42,8 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import net.ankio.auto.ui.screen.home.HomeScreen
 import net.ankio.auto.ui.vm.HomeActivityVm
-import net.ankio.auto.update.AppUpdateHelper
 import net.ankio.auto.update.RuleUpdateHelper
 import net.ankio.auto.utils.BillTool
-import net.ankio.auto.utils.CustomTabsHelper
 
 class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
     private var navController: NavHostController? = null
@@ -88,20 +85,8 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
         BillTool.syncBills()
     }
 
-    /** 注册 VM 的 LiveData 观察，用于展示规则/应用更新弹窗 */
+    /** 注册 VM 的 LiveData 观察，用于展示规则更新弹窗 */
     private fun setupUpdateListeners() {
-        vm.appUpdateModel.observe(this) { model ->
-            if (model == null) return@observe
-            vm.consumeAppUpdate()
-            BaseSheetDialog.create<UpdateDialog>(this)
-                .setUpdateModel(model)
-                .setRuleTitle(getString(R.string.app))
-                .setOnClickUpdate {
-                    CustomTabsHelper.launchUrl(AppUpdateHelper.buildApkUrl(model.version).toUri())
-                }
-                .show()
-        }
-
         vm.ruleUpdateModel.observe(this) { model ->
             if (model == null) return@observe
             vm.consumeRuleUpdate()

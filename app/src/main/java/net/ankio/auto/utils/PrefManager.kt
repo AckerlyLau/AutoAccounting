@@ -753,7 +753,7 @@ object PrefManager {
     // 主题相关（colorMode/followSystemAccent/themeColor）已迁移至 ThemeManager
 
     // -------- 更新设置 --------
-    /** 自动检查应用更新开关 */
+    /** 仅兼容旧版备份。定制版不按此值发起应用更新请求。 */
     var autoCheckAppUpdate: Boolean
         get() = getBoolean(Setting.CHECK_APP_UPDATE, DefaultData.CHECK_APP_UPDATE)
         set(value) = putBoolean(Setting.CHECK_APP_UPDATE, value)

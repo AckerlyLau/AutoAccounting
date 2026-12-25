@@ -78,10 +78,9 @@ object Db {
         db = database
     }
 
-    fun get(): AppDatabase {
-        check(::db.isInitialized) { "CoreRuntime.init must run first" }
-        return db
-    }
+    internal fun currentOrNull(): AppDatabase? = if (::db.isInitialized) db else null
+
+    fun get(): AppDatabase = checkNotNull(currentOrNull()) { "CoreRuntime.init must run first" }
 
     fun isAvailable(): Boolean = ::db.isInitialized && db.isOpen
 

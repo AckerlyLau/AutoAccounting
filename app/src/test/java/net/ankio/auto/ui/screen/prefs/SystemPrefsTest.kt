@@ -50,6 +50,12 @@ class SystemPrefsTest {
         assertEquals(listOf("recents:true", "overlay:true", "nofgs:true"), log)
     }
 
+    @Test fun updatesOnlyOfferRuleChecksAndChannelSelection() {
+        assertTrue(runCatching { c.find("autoCheckAppUpdate") }.isFailure)
+        assertTrue(c.find("autoCheckRuleUpdate") is SwitchPref)
+        assertTrue(c.find("appChannel") is ChoicePref)
+    }
+
     @Test fun oldThemePrefsRemovedAndClear() {
         listOf("themeColor", "followSystemAccent", "darkTheme", "blackDarkTheme", "sendErrorReport").forEach { k ->
             assertTrue(k, runCatching { c.find(k) }.isFailure)

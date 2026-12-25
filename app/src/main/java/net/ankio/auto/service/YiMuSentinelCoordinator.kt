@@ -8,6 +8,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.ankio.auto.http.api.YiMuMcpAPI
+import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.ledger.yimu.PullResult
 import org.ezbook.server.tools.runCatchingExceptCancel
@@ -63,7 +64,16 @@ class YiMuSentinelCoordinator(
     private var notice: Job? = null
     private var lastResume: Long? = null
 
-    private suspend fun sync() = runCatchingExceptCancel { pull() }.getOrNull()
+    private suspend fun sync(source: String, attempt: Int = 1): PullResult? {
+        val started = elapsed()
+        val event = "YiMu sentinel source=$source attempt=$attempt"
+        return runCatchingExceptCancel { pull() }
+            .onSuccess {
+                Logger.i("$event processed=${it.processed} new=${it.newBills.size} pending=${it.pending} ms=${elapsed() - started}")
+            }
+            .onFailure { Logger.w("$event failed ms=${elapsed() - started}") }
+            .getOrNull()
+    }
 
     @Synchronized
     fun onYiMuNotification() {
@@ -71,7 +81,7 @@ class YiMuSentinelCoordinator(
         notice?.cancel()
         notice = scope.launch {
             delay(2_000)
-            if (PrefManager.yimuMcpEnabled && PrefManager.yimuSentinelNotify) sync()
+            if (PrefManager.yimuMcpEnabled && PrefManager.yimuSentinelNotify) sync("yimu_notice")
         }
     }
 
@@ -85,13 +95,13 @@ class YiMuSentinelCoordinator(
         scope.launch {
             delay(5_000)
             if (!payEnabled()) return@launch
-            val found = sync()?.newBills?.any {
+            val found = sync("pay_notice")?.newBills?.any {
                 hint != null && abs(event - it.time) <= 180_000 && abs(it.money - hint.amount) <= 0.005 &&
                     (hint.type == null || it.type == hint.type)
             }
             if (found != true) {
                 delay((15_000 - (elapsed() - started)).coerceAtLeast(0))
-                if (payEnabled()) sync()
+                if (payEnabled()) sync("pay_notice", attempt = 2)
             }
         }
     }
@@ -104,6 +114,6 @@ class YiMuSentinelCoordinator(
         val time = elapsed()
         if (lastResume?.let { time - it < 120_000 } == true) return
         lastResume = time
-        scope.launch { sync() }
+        scope.launch { sync("app_resume") }
     }
 }

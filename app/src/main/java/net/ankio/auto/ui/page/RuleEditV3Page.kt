@@ -100,7 +100,7 @@ class RuleEditV3Page : ComposePage() {
             wv.settings.mediaPlaybackRequiresUserGesture = false
             wv.webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-                    val msg = "[WebView-JS] [${m.sourceId()}:${m.lineNumber()}] ${m.message()}"
+                    val msg = "[WebView-JS] line=${m.lineNumber()} level=${m.messageLevel()}"
                     when (m.messageLevel()) {
                         ConsoleMessage.MessageLevel.ERROR -> Logger.e(msg)
                         ConsoleMessage.MessageLevel.WARNING -> Logger.w(msg)

@@ -66,7 +66,7 @@ class SettingViewModel(
             activation = when {
                 info.isEmpty() -> return@launch
                 info.containsKey("error") -> {
-                    Logger.e("激活信息接口返回错误: ${info["error"]}")
+                    Logger.e("激活信息接口返回错误")
                     ActivationState(false, R.string.pro_activate_info_failed, listOf(info["error"] ?: ""))
                 }
                 else -> ActivationState(true, R.string.pro_activate_info_format,
@@ -84,7 +84,7 @@ class SettingViewModel(
         activating = true
         viewModelScope.launch {
             val result = try { repo.activate(c) } catch (e: Exception) {
-                Logger.e("激活码验证异常: ${e.message}", e)
+                Logger.e("激活码验证异常", e)
                 e.message ?: "unknown"
             }
             activating = false

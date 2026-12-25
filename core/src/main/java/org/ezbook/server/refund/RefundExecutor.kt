@@ -1,7 +1,9 @@
 package org.ezbook.server.refund
 
+import org.ezbook.server.log.ServerLog
 import androidx.room.withTransaction
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -33,34 +35,59 @@ class RefundExecutor(
     companion object {
         const val B = "strategy_b_tag_income"
         const val A = "strategy_a_adjust_origin"
+        private const val PREVIOUS_INCOME = "已有退款收入，沿用策略 B 保留原单"
+        private const val DELETE_REFUSED = "一木拒绝删除原单，已回退策略 B"
         fun strategy(config: YiMuMcpConfig) = if (config.refundStrategy in listOf("strategy_a", A)) A else B
     }
 
     private val db get() = Db.get()
     private val matches get() = db.refundMatchDao()
 
+    private fun logStepResult(
+        action: String, billId: Long, strategy: String, steps: Int,
+        fallbackToB: Boolean = false, failure: String? = null,
+    ) {
+        val summary = "YiMu refund action=$action localBillId=$billId strategy=${if (strategy == A) "A" else "B"} " +
+            "fallbackToB=$fallbackToB steps=$steps"
+        if (failure == null) ServerLog.i("$summary ok") else ServerLog.w("$summary failed $failure")
+    }
+
+    private fun Exception.diagnostic() = (this as? McpException)?.diagnostic() ?: "kind=internal"
+
     /** 与 URI 同步共用入口。只有尚未写入任何一步的连接故障才可降级。 */
     suspend fun execute(
         bill: BillInfoModel,
         fallback: suspend () -> LedgerSyncResult = { LedgerSyncResult.failed("一木退款待同步") },
     ): LedgerSyncResult = ledgerMutation.withLock {
+        fun reject(reason: String, message: String): LedgerSyncResult {
+            logStepResult("write", bill.id, strategy(config), 0, failure = "reason=$reason")
+            return LedgerSyncResult.failed(message)
+        }
+
+        suspend fun unlinked(): LedgerSyncResult {
+            val result = fallback()
+            logStepResult("unlinked", bill.id, strategy(config), if (result.success) 1 else 0,
+                failure = if (result.success) null else "reason=pending")
+            return result
+        }
+
         val previous = if (bill.id > 0) matches.byLocalBill(bill.id) else emptyList()
         val pending = previous.firstOrNull { it.status == "confirmed" || it.status == "failed" && it.writeIds().isNotEmpty() }
         if (pending != null || bill.id > 0 && db.mcpWriteAuditDao().hasUnconfirmedAdd(bill.id)) {
-            return@withLock LedgerSyncResult.failed("已有未完成的退款，请先核对或撤销写入记录")
+            return@withLock reject("unfinished", "已有未完成的退款，请先核对或撤销写入记录")
         }
         previous.firstOrNull { it.status == "applied" }?.let {
             return@withLock if (it.targetRemoteId == bill.extendData && it.refundAmount == bill.money)
                 LedgerSyncResult(true, LedgerChannel.MCP, it.targetRemoteId, it.writeIds().last())
-            else LedgerSyncResult.failed("该账单已退款，请先撤销原退款")
+            else reject("already_applied", "该账单已退款，请先撤销原退款")
         }
-        if (!config.enabled || !config.silentWrite || bill.extendData.isBlank()) return@withLock fallback()
-        val target = db.externalBillDao().find("yimu_mcp", bill.extendData) ?: return@withLock fallback()
+        if (!config.enabled || !config.silentWrite || bill.extendData.isBlank()) return@withLock unlinked()
+        val target = db.externalBillDao().find("yimu_mcp", bill.extendData) ?: return@withLock unlinked()
         if (matches.hasUnfinishedRefund(target.remoteId)) {
-            return@withLock LedgerSyncResult.failed("原单有未完成的退款，请先核对或撤销写入记录")
+            return@withLock reject("unfinished_target", "原单有未完成的退款，请先核对或撤销写入记录")
         }
         if (!RefundDetector.isRefundSignal(bill) || !target.eligible(bill)) {
-            return@withLock LedgerSyncResult.failed("原单不可退款或可退余额不足，请重新选择")
+            return@withLock reject("ineligible", "原单不可退款或可退余额不足，请重新选择")
         }
         val partial = bill.money + 0.005 < target.money - target.refundedAmount
         val suggested = previous.firstOrNull {
@@ -75,10 +102,10 @@ class RefundExecutor(
         if (match.strategy == A && !partial && matches.byTarget(target.remoteId).any {
                 it.strategy == B && it.status == "applied"
             }) {
-            match = match.copy(strategy = B, reason = "${match.reason} 已有退款收入，沿用策略 B 保留原单".trim())
+            match = match.copy(strategy = B, reason = "${match.reason} $PREVIOUS_INCOME".trim())
         }
         val client = try { YiMuConnection.client(config).forSync(isCurrent) } catch (_: SecurityException) {
-            return@withLock LedgerSyncResult.failed("请检查一木 MCP 地址及回环限制")
+            return@withLock reject("endpoint", "请检查一木 MCP 地址及回环限制")
         }
         withContext(NonCancellable) {
             if (match.id == 0L) match = match.copy(id = matches.insert(match)) else matches.update(match)
@@ -107,7 +134,7 @@ class RefundExecutor(
                             client.deleteBill(target.remoteId, bill.id)
                         } catch (e: McpException) {
                             if (e.kind != McpException.Kind.TOOL) throw e
-                            match = match.copy(strategy = B, reason = "${match.reason} 一木拒绝删除原单，已回退策略 B".trim())
+                            match = match.copy(strategy = B, reason = "${match.reason} $DELETE_REFUSED".trim())
                             persist("confirmed")
                             null
                         }
@@ -122,6 +149,7 @@ class RefundExecutor(
                     db.externalBillDao().update(target.copy(refundedAmount = target.refundedAmount + bill.money))
                     persist("applied")
                 }
+                logStepResult("write", bill.id, match.strategy, logs.size, strategy(config) == A && match.strategy == B)
                 LedgerSyncResult(true, LedgerChannel.MCP, target.remoteId, logs.last())
             } catch (e: Exception) {
                 val error = (e as? McpException)?.message ?: "一木退款写入失败，请核对写入记录"
@@ -132,7 +160,9 @@ class RefundExecutor(
                     }?.let { logs += it.writeLogId }
                 }
                 persist("failed", error)
-                if (logs.isEmpty() && e is McpException && e.unavailable) fallback()
+                logStepResult("write", bill.id, match.strategy, logs.size, strategy(config) == A && match.strategy == B,
+                    e.diagnostic())
+                if (logs.isEmpty() && e is McpException && e.unavailable) unlinked()
                 else LedgerSyncResult.failed(error, LedgerChannel.MCP)
             }
         }
@@ -156,17 +186,28 @@ class RefundExecutor(
     suspend fun undoRefundMatch(matchId: Long) = ledgerMutation.withLock {
         val match = requireNotNull(matches.byId(matchId))
         if (match.status == "undone") return@withLock
-        require(match.status in listOf("applied", "failed", "confirmed") && match.writeIds().isNotEmpty())
+        val ids = match.writeIds()
+        val fallbackToB = match.strategy == B &&
+            (match.reason.endsWith(PREVIOUS_INCOME) || match.reason.endsWith(DELETE_REFUSED))
         withContext(NonCancellable) {
-            McpAuditService(YiMuConnection.client(config)).undo(match.writeIds())
-            db.withTransaction {
-                if (match.status == "applied") {
-                    val dao = db.externalBillDao()
-                    dao.find("yimu_mcp", match.targetRemoteId)?.let {
-                        dao.update(it.copy(refundedAmount = (it.refundedAmount - match.refundAmount).coerceAtLeast(0.0)))
+            try {
+                require(match.status in listOf("applied", "failed", "confirmed") && ids.isNotEmpty())
+                McpAuditService(YiMuConnection.client(config)).undo(ids)
+                db.withTransaction {
+                    if (match.status == "applied") {
+                        val dao = db.externalBillDao()
+                        dao.find("yimu_mcp", match.targetRemoteId)?.let {
+                            dao.update(it.copy(refundedAmount = (it.refundedAmount - match.refundAmount).coerceAtLeast(0.0)))
+                        }
                     }
+                    matches.update(match.copy(status = "undone", updatedAt = System.currentTimeMillis()))
                 }
-                matches.update(match.copy(status = "undone", updatedAt = System.currentTimeMillis()))
+                logStepResult("undo", match.localBillId, match.strategy, ids.size, fallbackToB)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logStepResult("undo", match.localBillId, match.strategy, ids.size, fallbackToB, e.diagnostic())
+                throw e
             }
         }
     }

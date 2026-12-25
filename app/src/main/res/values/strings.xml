@@ -254,6 +254,8 @@
     <string name="no_replace">No content was replaced</string>
     <string name="loading_logs">Packing logs…</string>
     <string name="no_need_to_update">No update needed. Long press to force update.</string>
+    <string name="custom_releases">View custom builds on GitHub Releases.</string>
+    <string name="custom_releases_unavailable">No browser available. Open GitHub Releases for AckerlyLau/AutoAccounting to check for updates.</string>
     <string name="check_update">Checking for updates…</string>
     <string name="delete_bill_message">Are you sure you want to delete this bill?</string>
     <string name="delete_data_message">Are you sure you want to delete this data?</string>
@@ -738,8 +740,6 @@
     <string name="setting_category_update">Update Settings</string>
 
     <!-- 更新设置 -->
-    <string name="setting_auto_check_app_update">Auto Check App Updates</string>
-    <string name="setting_auto_check_app_update_summary">Automatically check for application updates</string>
     <string name="setting_auto_check_rule_update">Auto Check Rule Updates</string>
     <string name="setting_auto_check_rule_update_summary">Automatically check for accounting rule updates</string>
     <string name="setting_app_channel">Update Channel</string><!-- 更新类型选项 --><!-- Canary版本警告 -->

@@ -21,15 +21,17 @@ import org.ezbook.server.constant.LogLevel
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.LogModel
 import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.runCatchingExceptCancel
 
 object ServerLog : BaseLogger() {
     /** 数据库未初始化（如 JVM 单元测试、启动早期）时按非调试模式处理，避免日志本身抛异常 */
-    override fun isDebugMode(): Boolean = runCatching {
+    override fun isDebugMode(): Boolean = Db.currentOrNull() != null && runCatching {
         runBlocking { SettingUtils.debugMode() }
     }.getOrDefault(false)
     override fun logcatFormater(
         priority: LogLevel, file: String, line: Int, msg: String, tr: Throwable?
-    ): String {
+    ): String? {
+        if (Db.currentOrNull() == null && extendLoggerPrinter == null) return null
         var prefix = "[ 自动记账S ]"
         if (line != -1) prefix = "$prefix($file:$line) "
 
@@ -47,8 +49,10 @@ object ServerLog : BaseLogger() {
     )
 
     override fun onLogModel(model: LogModel) {
+        // 捕获当次数据库，避免在测试退出或备份恢复期间把旧消息写入新库。
+        val database = Db.currentOrNull() ?: return
         CoreProcess.withIO {
-            Db.get().logDao().insert(model)
+            runCatchingExceptCancel { database.logDao().insert(model) }
         }
     }
 }

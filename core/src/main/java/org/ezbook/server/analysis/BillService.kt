@@ -103,7 +103,7 @@ class BillService(
                     Toast.LENGTH_SHORT
                 ).show()
             }
-            ServerLog.d("Landscape DND: auto-stashed, money=${billInfoModel.money}, app=${billInfoModel.app}")
+            ServerLog.d("Landscape DND: auto-stashed")
             return
         }
 
@@ -161,7 +161,7 @@ class BillService(
             if (!skipDedup) {
                 val key = MD5HashTable.md5(analysisParams.data)
                 if (hash.contains(key)) {
-                    ServerLog.d("Duplicate analysis skipped, key=$key")
+                    ServerLog.d("Duplicate analysis skipped")
                     return@withContext ResultModel<BillResultModel>(400, "检测到重复触发分析", null)
                 }
                 hash.put(key)
@@ -189,7 +189,7 @@ class BillService(
                     model.rule = ruleMatchResult.ruleName
                     model.version = SettingUtils.ruleVersion()
                     Db.get().dataDao().update(model)
-                    ServerLog.d("Disabled rule matched, discarded: id=${model.id}, rule=${model.rule}")
+                    ServerLog.d("Disabled rule matched, discarded: id=${model.id}")
                 }
                 return@withContext ResultModel<BillResultModel>(
                     404,
@@ -214,7 +214,7 @@ class BillService(
                     null
                 )
             }
-            ServerLog.d("Parsed bill: type=${billInfo.type}, money=${billInfo.money}, shop=${billInfo.shopName}")
+            ServerLog.d("Parsed bill: type=${billInfo.type}")
             //这里也不加bookName, bookName在分类里面处理
             if (appDataModel != null) {
                 appDataModel.version = SettingUtils.ruleVersion()
@@ -347,7 +347,7 @@ class BillService(
         }
 
         return billInfo?.also {
-            ServerLog.d("$src rule matched: type=${it.type}, money=${it.money}")
+            ServerLog.d("$src rule matched: type=${it.type}")
         }
     }
 
@@ -367,7 +367,7 @@ class BillService(
         data: String,
         dataType: DataType
     ): RuleMatchResult {
-        ServerLog.d("Rule analysis: data=${data.take(100)}...")
+        ServerLog.d("Rule analysis: chars=${data.length}")
         //为了避免部分用户的错误规则影响自动记账整体规则的可用性，拆分成2部分处理
         // 优先使用用户规则，随后使用系统规则兜底
         for (creator in arrayOf("user", "system")) {
@@ -435,12 +435,12 @@ class BillService(
                         ruleName = aiRuleName(SettingUtils.apiProvider(), SettingUtils.apiModel(""))
                         state = BillState.Wait2Edit
                         this.app = app
-                        ServerLog.d("AI parsed: type=$type, money=$money, shop=$shopName")
+                        ServerLog.d("AI parsed bill")
                     } to null
                 }
             },
             onFailure = { e ->
-                ServerLog.e("AI analysis failed: ${e.message}", e)
+                ServerLog.e("AI analysis failed", e)
                 null to (e.message ?: "Unknown error")
             }
         )
@@ -458,7 +458,7 @@ class BillService(
         app: String,
         dataType: DataType
     ): BillInfoModel? {
-        ServerLog.d("Parse result: ${result.take(80)}...")
+        ServerLog.d("Parse result: chars=${result.length}")
         val json =
             runCatchingExceptCancel { Gson().fromJson(result, JsonObject::class.java) }.getOrNull()
                 ?: run {
@@ -524,7 +524,7 @@ class BillService(
             if (!this.generateByAi()) {
                 val rule = Db.get().ruleDao().query(dataType.name, app, rawRuleName)
                 auto = rule?.autoRecord ?: false
-                ServerLog.d("Rule matched: rule=$ruleName, auto=$auto")
+                ServerLog.d("Rule matched: auto=$auto")
             }
         }
     }

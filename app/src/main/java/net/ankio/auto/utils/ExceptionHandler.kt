@@ -53,7 +53,7 @@ class ExceptionHandler private constructor(private val context: Context) :
         }
 
         private fun collectStackTrace(e: Throwable, sb: StringBuilder) {
-            sb.append(e.toString()).append("\n")
+            sb.append(e.javaClass.name).append("\n")
             e.stackTrace.forEach { sb.append("\tat $it\n") }
             e.cause?.let {
                 sb.append("Caused by: ")

@@ -18,6 +18,7 @@ import android.app.Application
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +58,7 @@ class ComposePageScreenTest {
         override fun onResume() { events += "resume" }
         override fun onPause() { events += "pause" }
         @Composable override fun Content() {
-            androidx.compose.material3.Text(arguments?.getString("k") ?: "-")
+            BasicText(arguments?.getString("k") ?: "-")
         }
         fun up() = navigateUp()
     }

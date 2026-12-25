@@ -1,9 +1,12 @@
 package org.ezbook.server.ledger.yimu
 
+import org.ezbook.server.log.ServerLog
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import org.ezbook.server.db.Db
+import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.LedgerCapabilities
+import org.ezbook.server.ledger.ReceiptIdFilter
 import org.ezbook.server.ledger.mcp.McpHttpClient
 import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.ledger.mcp.invalidResponse
@@ -27,6 +30,17 @@ class YiMuMcpClient private constructor(
 
     suspend fun ping() = http.ping()
 
+    /** 回执字段来自外部服务，仅接受短标识符，禁止透传 URL、自由文本和凭据。 */
+    internal fun logWrite(bill: BillInfoModel, result: WriteResult, source: ReceiptIdFilter?) {
+        val filter = source ?: ReceiptIdFilter(bill)
+        fun id(value: String) = value.takeIf {
+            it.matches(Regex("[A-Za-z0-9_-]{1,80}")) && !it.contains("authorization", true) &&
+                !it.contains("bearer", true) && http.redact(it) == it && filter.allows(it)
+        } ?: "***"
+        ServerLog.i("YiMu syncBill MCP ok localBillId=${bill.id} remoteId=${id(result.remoteId)} " +
+            "writeLogId=${id(result.writeLogId)}")
+    }
+
     suspend fun probeCapabilities(): LedgerCapabilities {
         http.initialize()
         val tools = http.listTools().map { it.name }.toSet()
@@ -39,6 +53,8 @@ class YiMuMcpClient private constructor(
         )
         Db.get().ledgerSyncStateDao().saveCapabilities(McpJsonRpc.gson.toJson(caps), System.currentTimeMillis())
         capabilities = caps
+        ServerLog.i("YiMu probeCapabilities tools=${tools.size} catalog=${caps.supportsCatalogSync} " +
+            "query=${caps.supportsBillQuery} write=${caps.supportsSilentWrite} refund=${caps.supportsRefundUpdate}")
         return caps
     }
 

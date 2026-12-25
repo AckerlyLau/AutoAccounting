@@ -50,15 +50,14 @@ class WebDAVManager {
     suspend fun upload(file: File, filename: String): Result<Unit> = withContext(Dispatchers.IO) {
 
         runCatchingExceptCancel {
-            Logger.d("备份路径: $backupUrl")
             requestUtils.mkcol(backupUrl).getOrNull()
             requestUtils.put("$backupUrl/$filename", file).getOrThrow()
-            Logger.d("上传成功: $filename")
+            Logger.d("上传成功")
             // 上传成功后自动清理旧备份，保持用户配置的文件数量
             cleanupOldBackups()
             Unit
         }.onFailure {
-            Logger.e("上传失败: ${it.message}", it)
+            Logger.e("上传失败", it)
         }
     }
 
@@ -70,8 +69,8 @@ class WebDAVManager {
         withContext(Dispatchers.IO) {
             runCatchingExceptCancel {
                 requestUtils.download("$backupUrl/$filename", targetFile).getOrThrow()
-                Logger.d("下载成功: $filename")
-            }.onFailure { Logger.e("下载失败: ${it.message}", it) }
+                Logger.d("下载成功")
+            }.onFailure { Logger.e("下载失败", it) }
         }
 
     /**
@@ -83,7 +82,7 @@ class WebDAVManager {
             val files = requestUtils.dir(backupUrl).getOrThrow()
             files.filter { it.endsWith("." + BackupFileManager.SUFFIX) }
                 .maxByOrNull { it }
-        }.onFailure { Logger.w("获取最新备份失败: ${it.message}") }
+        }.onFailure { Logger.w("获取最新备份失败") }
     }
 
     /**
@@ -104,7 +103,7 @@ class WebDAVManager {
                 Logger.d("清理完成: 成功删除${deletedCount}个文件")
             }
             Unit
-        }.onFailure { Logger.w("清理旧备份失败: ${it.message}") }
+        }.onFailure { Logger.w("清理旧备份失败") }
     }
 
     /**
@@ -115,6 +114,6 @@ class WebDAVManager {
         runCatchingExceptCancel {
             requestUtils.delete("$backupUrl/$filename").getOrThrow()
             Unit
-        }.onFailure { Logger.w("删除文件失败: $filename - ${it.message}") }
+        }.onFailure { Logger.w("删除文件失败") }
     }
 }

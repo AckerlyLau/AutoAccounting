@@ -1,5 +1,6 @@
 package org.ezbook.server.ledger.yimu
 
+import org.ezbook.server.log.ServerLog
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.ezbook.server.db.Db
@@ -44,6 +45,7 @@ class YiMuBillPuller(
 
     suspend fun pullAndReview(days: Int? = null): PullResult = pulling.withLock {
         require(days == null || days in 1..90)
+        val started = System.nanoTime()
         val state = Db.get().ledgerSyncStateDao()
         val end = now()
         val last = state.get()?.lastBillSyncTime ?: 0
@@ -58,6 +60,10 @@ class YiMuBillPuller(
         val incoming = rows.filter { it.time in start..end }.distinctBy { it.remoteId }.sortedBy { it.time }
         val fresh = incoming.mapNotNull { pipeline.process(it, queryStarted) }
         state.billsSynced(end)
-        PullResult(fresh, incoming.size)
+        val windowDays = TimeUnit.MILLISECONDS.toDays((end - start - 1).coerceAtLeast(0)) + 1
+        PullResult(fresh, incoming.size).also {
+            ServerLog.i("YiMu pullAndReview windowDays=$windowDays windowMs=${end - start} fetched=${rows.size} " +
+                "new=${fresh.size} pending=${it.pending} ms=${(System.nanoTime() - started) / 1_000_000}")
+        }
     }
 }

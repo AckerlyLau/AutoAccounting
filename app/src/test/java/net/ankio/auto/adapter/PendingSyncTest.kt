@@ -273,6 +273,30 @@ class PendingSyncTest : AppServerTestBase() {
         assertEquals(edited.copy(state = BillState.Synced), BillAPI.get(edited.id))
     }
 
+    @Test fun receiptDiagnosticsCheckTheOriginalAccountEvenWhenSyncOmitsIt() = drive {
+        PrefManager.featureAssetManage = false
+        enqueueHandshake()
+        license.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":2,"result":{
+            "structuredContent":{"bill_id":"BANK_782","write_log_id":"W-920"}}}"""))
+        val bill = save().copy(accountNameFrom = "  Bank 782  ")
+        BillAPI.put(bill)
+        val result = BillTool.syncBill(bill)
+        assertTrue(result.success)
+        assertEquals("BANK_782", result.remoteId)
+        repeat(2) { license.takeRequest(1, TimeUnit.SECONDS) }
+        val request = requireNotNull(license.takeRequest(1, TimeUnit.SECONDS))
+        assertFalse("Bank 782" in request.body.readUtf8())
+        val line = withTimeout(5000) {
+            var message: String? = null
+            while (message == null) {
+                delay(10)
+                message = db.logDao().loadPage(100, 0).firstOrNull { "YiMu syncBill MCP ok" in it.message }?.message
+            }
+            checkNotNull(message)
+        }
+        assertTrue("remoteId=*** writeLogId=W-920" in line)
+    }
+
     @Test fun silentMcpReceiptStillConfirmsInBackground() = drive {
         enqueueReceipt()
         val bill = save()

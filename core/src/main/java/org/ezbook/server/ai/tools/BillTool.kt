@@ -91,7 +91,6 @@ $rawDataBlock
             val data = resp.getOrThrow()
 
             val bill = data.removeMarkdown()
-            ServerLog.d("AI分析结果: $bill")
             // 提取 timeText 并转换为时间戳（毫秒）。为空或解析失败则为 0。
             val json = JsonParser.parseString(bill).asJsonObject
             val timeText = if (json.has("timeText")) json.get("timeText").asString else ""
@@ -106,7 +105,7 @@ $rawDataBlock
             if (billInfoModel.money == 0.0) return@runCatchingExceptCancel null
             billInfoModel
         }.onFailure {
-            ServerLog.e("AI分析结果解析失败: $it", it)
+            ServerLog.e("AI分析结果解析失败", it)
         }
     }
 }

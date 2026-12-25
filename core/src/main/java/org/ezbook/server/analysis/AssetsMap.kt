@@ -96,16 +96,16 @@ class AssetsMap {
         if (billInfoModel.rawAccountNameTo.isNotBlank()) {
             billInfoModel.accountNameTo = billInfoModel.rawAccountNameTo
         }
-        ServerLog.d("开始资产映射: type=${billInfoModel.type} rawFrom='$rawFrom' rawTo='$rawTo'")
+        ServerLog.d("开始资产映射: type=${billInfoModel.type}")
 
         // 处理来源账户映射
         if (shouldMap(rawFrom, billInfoModel.type, isTo = false)) {
             mapAccount(rawFrom, rawTo, billInfoModel, useAi = useAi)?.let { mappedName ->
                 billInfoModel.accountNameFrom = mappedName
-                ServerLog.d("来源账户映射: '$rawFrom' -> '$mappedName'")
+                ServerLog.d("来源账户已映射")
             }
         } else {
-            ServerLog.d("跳过来源账户映射: '$rawFrom'")
+            ServerLog.d("跳过来源账户映射")
         }
 
         // 处理目标账户映射
@@ -118,13 +118,13 @@ class AssetsMap {
                 useAi = useAi
             )?.let { mappedName ->
                 billInfoModel.accountNameTo = mappedName
-                ServerLog.d("目标账户映射: '$rawTo' -> '$mappedName'")
+                ServerLog.d("目标账户已映射")
             }
         } else {
-            ServerLog.d("跳过目标账户映射: '$rawTo'")
+            ServerLog.d("跳过目标账户映射")
         }
 
-        ServerLog.d("资产映射完成: ${billInfoModel.type} | ${billInfoModel.accountNameFrom} -> ${billInfoModel.accountNameTo}")
+        ServerLog.d("资产映射完成: type=${billInfoModel.type}")
     }
 
     /**
@@ -169,7 +169,7 @@ class AssetsMap {
         isAccountName2: Boolean = false,
         useAi: Boolean = true
     ): String? {
-        ServerLog.d("映射账户开始: rawName='$rawName' isAccountName2=$isAccountName2")
+        ServerLog.d("映射账户开始: isAccountName2=$isAccountName2")
         if (rawName.isBlank()) {
             ServerLog.d("映射账户跳过: 账户名为空")
             return null
@@ -177,13 +177,13 @@ class AssetsMap {
 
         // 1. 直接资产查找 - 最高优先级
         getAssets().firstOrNull { it.name == rawName }?.let { asset ->
-            ServerLog.d("直接资产查找命中: '${asset.name}'")
+            ServerLog.d("直接资产查找命中")
             return asset.name
         }
 
         // 2. 自定义映射查找（若 mapName 为空则跳过继续后续策略）
         getAssetsMap().firstOrNull { it.name == rawName && it.mapName.isNotBlank() }?.let {
-            ServerLog.d("自定义映射命中: '${it.name}' -> '${it.mapName}'")
+            ServerLog.d("自定义映射命中")
             return it.mapName
         }
 
@@ -191,19 +191,19 @@ class AssetsMap {
         getAssetsMap().filter { it.regex && it.mapName.isNotBlank() }.firstOrNull { mapping ->
             runCatchingExceptCancel { Regex(mapping.name).containsMatchIn(rawName) }.getOrElse { false }
         }?.let { mapping ->
-            ServerLog.d("正则映射命中: /${mapping.name}/ -> '${mapping.mapName}'")
+            ServerLog.d("正则映射命中")
             return mapping.mapName
         }
 
         // 仅对自动 fallback 忽略过于宽泛的账户名；用户自定义/正则映射已在上方处理
         if (rawName.endsWith("支付")) {
-            ServerLog.d("映射账户跳过自动匹配: 账户名过于宽泛 '$rawName'")
+            ServerLog.d("映射账户跳过自动匹配: 账户名过于宽泛")
             return null
         }
 
         // 5. 卡尾号唯一命中时直接使用本地资产，避免额外的 AI 请求。
         findByCardNumber(getAssets(), rawName)?.let {
-            ServerLog.d("卡号映射命中: '$rawName' -> '$it'")
+            ServerLog.d("卡号映射命中")
             return it
         }
 
@@ -214,7 +214,7 @@ class AssetsMap {
                     name = rawName
                     mapName = ""
                 }
-                ServerLog.d("创建空资产映射占位符: '$rawName'")
+                ServerLog.d("创建空资产映射占位符")
                 Db.get().assetsMapDao().insert(emptyMapping)
             }
         }
@@ -237,7 +237,7 @@ class AssetsMap {
                 val aiFrom = json.safeGetString("asset2")
                 billInfoModel.accountNameTo = aiTo.ifBlank { billInfoModel.accountNameTo }
                 billInfoModel.accountNameFrom = aiFrom.ifBlank { billInfoModel.accountNameFrom }
-                ServerLog.d("AI建议: to='$aiTo' from='$aiFrom'")
+                ServerLog.d("AI 已返回资产映射建议")
                 return null
             } else {
                 ServerLog.d("AI未返回有效结果")

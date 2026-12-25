@@ -20,7 +20,7 @@ import net.ankio.auto.ui.api.ComposeSheetDialog
 import net.ankio.auto.ui.screen.update.UpdateSheet
 import net.ankio.auto.update.UpdateModel
 
-/** 应用/规则更新弹窗（Compose 内容）；API 与旧版一致 */
+/** 规则更新弹窗（Compose 内容）；API 与旧版一致 */
 class UpdateDialog internal constructor(context: Context) : ComposeSheetDialog(context) {
     private var updateModel: UpdateModel? = null
     private var onClickUpdate: (() -> Unit)? = null
