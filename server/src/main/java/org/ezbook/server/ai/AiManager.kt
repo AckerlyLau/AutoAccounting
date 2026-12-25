@@ -90,5 +90,5 @@ private object SettingAiConfigSource : AiConfigSource {
     override suspend fun apiKey(): String = SettingUtils.apiKey("")
     override suspend fun apiUri(fallback: String): String = SettingUtils.apiUri(fallback)
     override suspend fun apiModel(fallback: String): String = SettingUtils.apiModel(fallback)
-    override suspend fun thinkingOff(): Boolean = false
+    override suspend fun thinkingOff(): Boolean = true
 }

@@ -16,12 +16,14 @@
 package net.ankio.auto.ui.page.settings
 
 import net.ankio.auto.R
+import net.ankio.auto.http.api.RuleManageAPI
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.PrefsPage
 import net.ankio.auto.ui.dialog.AppDialog
 import net.ankio.auto.ui.dialog.BookSelectorDialog
 import net.ankio.auto.ui.dialog.CurrencySelectorDialog
 import net.ankio.auto.ui.screen.prefs.RecordingPrefs
+import net.ankio.auto.utils.CoroutineUtils.launchOnMain
 import net.ankio.auto.utils.PrefManager
 
 /** 记账设置；选择器暂沿用旧 View 弹窗 */
@@ -63,6 +65,9 @@ class RecordingPreferencePage : PrefsPage() {
                 .show()
         }
         override fun openRemarkFormat() { appNav().navigate(R.id.remarkFormatPage) }
+        override fun onAutoRecordBillChanged(enabled: Boolean) {
+            launchOnMain { RuleManageAPI.updateAllAutoRecord(enabled) }
+        }
     }
 
     override fun createController() = RecordingPrefs.controller(RecordingPrefs.store(), effects)

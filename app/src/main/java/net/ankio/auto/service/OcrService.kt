@@ -209,7 +209,13 @@ class OcrService : ICoreService() {
         coreService.lifecycleScope.launch {
             val startTime = System.currentTimeMillis()
             try {
-                val structFp = SelectToSpeakService.structFp ?: ""
+                // 在截图/AI/无障碍自动关闭前立刻采样当前页面结构指纹与 Activity，避免回调时被清空或已切页
+                val structFp = SelectToSpeakService.instance
+                    ?.collectStructureFingerprint()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: SelectToSpeakService.structFp
+                    ?: ""
+                val activityName = SelectToSpeakService.topActivity ?: ""
                 // 1. 先在IO线程截图（视觉模式返回图片Base64，规则模式返回OCR文本）
                 val useVision = PrefManager.aiVisionRecognition
                 val data = withContext(Dispatchers.IO) { performOcrCapture(useVision) }
@@ -244,7 +250,6 @@ class OcrService : ICoreService() {
 
                     ocrView.showSuccess(coreService, moneyText) {
                         if (PrefManager.ocrAccessibilityAutoTrigger) {
-                            val activityName = SelectToSpeakService.topActivity ?: ""
                             showRememberPageDialog(structFp, packageName, activityName)
                         }
                     }
@@ -396,7 +401,7 @@ class OcrService : ICoreService() {
         scaledBitmap.recycle()
         outFile.delete()
 
-        return if (useVision) "data:image/png;base64,${imageBase64}" else text
+        return if (useVision) "data:image/jpeg;base64,${imageBase64}" else text
     }
 
     /**

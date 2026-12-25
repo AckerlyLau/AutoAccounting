@@ -29,6 +29,7 @@ class RecordingPrefsTest {
         override fun pickBaseCurrency() { log += "base" }
         override fun pickCurrencies() { log += "currencies" }
         override fun openRemarkFormat() { log += "remark" }
+        override fun onAutoRecordBillChanged(enabled: Boolean) { log += "auto:$enabled" }
     }
     private val store = MapPrefStore(mutableMapOf("delayedSyncThreshold" to 30, "autoGroupTimeThreshold" to 5))
     private val c = RecordingPrefs.controller(store, fx)
@@ -70,5 +71,11 @@ class RecordingPrefsTest {
         store.setBool("featureMultiBook", true)
         c.click(c.find("defaultBook"))
         assertEquals(listOf("app", "remark", "book"), log)
+    }
+
+    @Test fun autoRecordBillToggleDispatchesBatchEffect() {
+        c.toggle(c.find("autoRecordBill") as SwitchPref, true)
+        c.toggle(c.find("autoRecordBill") as SwitchPref, false)
+        assertEquals(listOf("auto:true", "auto:false"), log)
     }
 }

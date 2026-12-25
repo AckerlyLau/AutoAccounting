@@ -81,4 +81,16 @@ class PrefManagerTest {
         PrefManager.selectedCurrencies = "CNY, ,USD"
         assertEquals(setOf("CNY", " ", "USD").filter { it.isNotBlank() }.toSet(), PrefManager.getSelectedCurrencySet())
     }
+
+    @Test fun appChannelDefaultsAndMigratesLegacyValues() {
+        assertEquals(PrefManager.CHANNEL_STABLE, PrefManager.appChannel)
+        prefs.edit().putString(org.ezbook.server.constant.Setting.UPDATE_CHANNEL, "Stable").commit()
+        assertEquals(PrefManager.CHANNEL_STABLE, PrefManager.appChannel)
+        prefs.edit().putString(org.ezbook.server.constant.Setting.UPDATE_CHANNEL, "beta").commit()
+        assertEquals(PrefManager.CHANNEL_STABLE, PrefManager.appChannel)
+        prefs.edit().putString(org.ezbook.server.constant.Setting.UPDATE_CHANNEL, "canary").commit()
+        assertEquals(PrefManager.CHANNEL_PREVIEW, PrefManager.appChannel)
+        prefs.edit().putString(org.ezbook.server.constant.Setting.UPDATE_CHANNEL, "preview").commit()
+        assertEquals(PrefManager.CHANNEL_PREVIEW, PrefManager.appChannel)
+    }
 }

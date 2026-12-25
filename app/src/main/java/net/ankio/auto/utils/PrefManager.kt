@@ -100,6 +100,21 @@ object PrefManager {
         prefOverride = preferences
     }
 
+    /** 备份前刷盘，确保 MMKV 内存修改全部落入 files/mmkv */
+    fun flushForBackup() {
+        if (prefOverride != null) return
+        runCatching { mmkv.sync() }
+    }
+
+    /** 恢复并即将重启前同步并关闭 MMKV，避免文件替换期间产生写入竞态 */
+    fun closeForRestore() {
+        if (prefOverride != null) return
+        runCatching {
+            mmkv.sync()
+            MMKV.onExit()
+        }
+    }
+
     private fun createMmkvPreferences(): MMKV {
         val mmkv = MMKV.mmkvWithID(SETTINGS_STORE_ID, MMKV.MULTI_PROCESS_MODE)
         migrateLegacySharedPreferences(mmkv)
@@ -653,9 +668,17 @@ object PrefManager {
         get() = getBoolean(Setting.CHECK_RULE_UPDATE, DefaultData.CHECK_RULE_UPDATE)
         set(value) = putBoolean(Setting.CHECK_RULE_UPDATE, value)
 
-    /** 更新渠道 - 应用更新来源（如 "stable", "beta"） */
+    /**
+     * 更新渠道 - 应用更新来源。
+     *
+     * 读取时自动迁移历史值：Stable/Beta/beta → stable、Canary/canary → preview。
+     */
     var appChannel: String
-        get() = getString(Setting.UPDATE_CHANNEL, DefaultData.UPDATE_CHANNEL)
+        get() = when (val channel = getString(Setting.UPDATE_CHANNEL, DefaultData.UPDATE_CHANNEL)) {
+            "Stable", "Beta", "beta" -> CHANNEL_STABLE
+            "Canary", "canary" -> CHANNEL_PREVIEW
+            else -> channel
+        }
         set(value) = putString(Setting.UPDATE_CHANNEL, value)
 
     // -------- 高级功能 --------
@@ -929,5 +952,12 @@ object PrefManager {
     var helpDocumentationOpened: Boolean
         get() = getBoolean("help_documentation_opened", false)
         set(value) = putBoolean("help_documentation_opened", value)
+
+    // -------- 更新渠道常量 --------
+    /** 更新渠道：稳定版 */
+    const val CHANNEL_STABLE = "stable"
+
+    /** 更新渠道：预览版 */
+    const val CHANNEL_PREVIEW = "preview"
 
 }

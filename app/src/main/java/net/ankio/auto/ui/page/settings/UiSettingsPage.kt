@@ -47,6 +47,7 @@ class UiSettingsPage : ComposePage() {
                     3 to getString(R.string.color_mode_system_monet),
                     4 to getString(R.string.color_mode_light_monet),
                     5 to getString(R.string.color_mode_dark_monet),
+                    6 to getString(R.string.color_mode_dark_amoled),
                 ),
                 themeColorEntries = resources.getStringArray(R.array.color_values)
                     .zip(resources.getStringArray(R.array.color_texts))

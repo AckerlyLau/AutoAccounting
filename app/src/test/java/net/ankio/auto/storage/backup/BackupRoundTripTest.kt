@@ -65,10 +65,12 @@ class BackupRoundTripTest : AppServerTestBase() {
                     .setBody("<d:multistatus xmlns:d=\"DAV:\"></d:multistatus>")
             }
         }
+        PrefManager.lastBackupTime = 0L
         PrefManager.webdavUrl = license.url("/dav").toString()
         PrefManager.webdavUser = "u"; PrefManager.webdavPassword = "p"
         val ok = drive { BackupManager(app).createWebDAVBackup() }
         assertTrue(ok.toString(), ok is BackupResult.Success)
+        assertTrue("manual webdav backup should update lastBackupTime", PrefManager.lastBackupTime > 0L)
         assertTrue(puts.toString(), puts.any { it.endsWith(".pk") })
 
         auth = false

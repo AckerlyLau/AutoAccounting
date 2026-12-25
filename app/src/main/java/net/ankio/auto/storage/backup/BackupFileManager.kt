@@ -27,10 +27,12 @@ import net.ankio.auto.exceptions.RestoreBackupException
 import kotlinx.coroutines.delay
 import net.ankio.auto.http.LocalNetwork
 import net.ankio.auto.http.RequestsUtils
+import net.ankio.auto.service.LocalServerManager
 import net.ankio.auto.storage.CacheManager
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.storage.ZipUtils
 import net.ankio.auto.ui.utils.LoadingUtils
+import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils
 import java.io.File
 import java.io.FileOutputStream
@@ -105,20 +107,19 @@ class BackupFileManager(private val context: Context) {
             loading?.setText(context.getString(R.string.restore_database))
             restoreDatabase(backupDir)
 
-            // 恢复配置文件
-            loading?.setText(context.getString(R.string.restore_preferences))
-            restoreDataDirectory(backupDir)
-
             // 清空缓存，确保恢复的数据生效
             loading?.setText(context.getString(R.string.restore_clearing_cache))
             CacheManager.clear()
 
-            // 准备重启应用
+            // 准备重启应用：先关闭 UI 再落盘替换配置并立即重启，避免 MMKV 关闭后再被读写
             loading?.setText(context.getString(R.string.restore_restarting))
             loading?.close()
+            delay(300)
 
-            // 延迟后重启应用，确保UI有时间关闭
-            delay(1000)
+            // 恢复配置文件（含 MMKV / shared_prefs）
+            PrefManager.closeForRestore()
+            restoreDataDirectory(backupDir)
+
             SystemUtils.restart()
         } catch (e: Exception) {
             loading?.close()
@@ -142,6 +143,7 @@ class BackupFileManager(private val context: Context) {
      * 下载数据库文件
      */
     private suspend fun downloadDatabase(backupDir: File) {
+        LocalServerManager.awaitReady(context)
         val requestUtils = RequestsUtils()
         val dbFile = File(backupDir, "auto.db")
         val result = requestUtils.download("${LocalNetwork.baseUrl}/db/export", dbFile)
@@ -204,6 +206,7 @@ class BackupFileManager(private val context: Context) {
      * 恢复数据库
      */
     private suspend fun restoreDatabase(backupDir: File) {
+        LocalServerManager.awaitReady(context)
         val dbFile = File(backupDir, "auto.db")
         // 上传前在 App 侧瘦身：日志是可再生数据，无需跨进程传输。
         // 旧备份的 auto.db 可能高达数百 MB（几乎全是日志），直接经 HTTP 上传会撑爆 server 端内存导致 OOM。
@@ -211,6 +214,16 @@ class BackupFileManager(private val context: Context) {
         val requestUtils = RequestsUtils()
         val result = requestUtils.put("${LocalNetwork.baseUrl}/db/import", dbFile)
         Logger.d("数据库导入结果: $result")
+        if (result.isFailure) {
+            val exception = result.exceptionOrNull()
+            exception?.let { Logger.e(it) }
+            throw RestoreBackupException(
+                context.getString(
+                    R.string.restore_error_unknown,
+                    exception?.message ?: context.getString(R.string.unknown_error)
+                )
+            )
+        }
     }
 
     /**
@@ -248,8 +261,9 @@ class BackupFileManager(private val context: Context) {
      */
     private fun backupDataDirectory(backupDir: File) {
         try {
+            PrefManager.flushForBackup()
             val copied = PreferencesSnapshot.backup(File(context.applicationInfo.dataDir), backupDir)
-            if (copied) Logger.d("配置备份完成") else Logger.w("shared_prefs 不存在，跳过配置备份")
+            if (copied) Logger.d("配置备份完成") else Logger.w("配置目录不存在，跳过配置备份")
         } catch (e: Exception) {
             Logger.w("配置备份失败: ${e.message}")
         }

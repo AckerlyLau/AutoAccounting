@@ -29,6 +29,8 @@ object RecordingPrefs {
         fun pickBaseCurrency()
         fun pickCurrencies()
         fun openRemarkFormat()
+        /** 全局自动记账开关切换时批量同步所有规则的 autoRecord 标记 */
+        fun onAutoRecordBillChanged(enabled: Boolean) {}
     }
 
     private fun b(get: () -> Boolean, set: (Boolean) -> Unit) = get to set
@@ -94,7 +96,9 @@ object RecordingPrefs {
                 },
             )),
             PrefSection(R.string.setting_category_recording_mode, listOf(
-                sw("autoRecordBill", R.drawable.setting_icon_auto, R.string.setting_auto_record_bill, R.string.setting_auto_record_bill_summary),
+                sw("autoRecordBill", R.drawable.setting_icon_auto, R.string.setting_auto_record_bill, R.string.setting_auto_record_bill_summary) {
+                    fx.onAutoRecordBillChanged(it)
+                },
                 sw("landscapeDnd", R.drawable.setting_landscape_dnd, R.string.setting_landscape_dnd, R.string.setting_landscape_dnd_summary),
             )),
             PrefSection(R.string.setting_category_bill_recognition, listOf(

@@ -39,6 +39,7 @@ import net.ankio.auto.ui.screen.ruleedit.RuleEditV3Screen
 import net.ankio.auto.ui.screen.ruleedit.RuleEditV3ViewModel
 import net.ankio.auto.ui.screen.ruleedit.RuleJsBuilder
 import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.tools.DataConvert
@@ -58,7 +59,10 @@ class RuleEditV3Page : ComposePage() {
         args.getString("rule")?.let { return Gson().fromJson(it, RuleModel::class.java) }
         args.getString("data")?.let {
             val appData = Gson().fromJson(it, AppDataModel::class.java)
-            return RuleJsBuilder.newRule(appData, DataConvert.convert(appData.data))
+            return RuleJsBuilder.newRule(appData, DataConvert.convert(appData.data)).apply {
+                // 新建规则默认跟随全局开关
+                autoRecord = PrefManager.autoRecordBill
+            }
         }
         return null
     }

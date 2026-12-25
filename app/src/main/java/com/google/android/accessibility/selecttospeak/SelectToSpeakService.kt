@@ -88,8 +88,10 @@ class SelectToSpeakService : AccessibilityService() {
             return false
         }
 
-        // 2. 过滤常见的厂商系统/设置组件
-        if (p.contains("systemui") || p.contains("settings")) {
+        // 2. 过滤常见的厂商系统/设置/安全弹窗组件
+        if (p.contains("systemui") || p.contains("settings") ||
+            p.contains("safecenter") || p.contains("permissioncontroller")
+        ) {
             Logger.d("Filter out system/settings package: $pkg")
             return false
         }
@@ -193,10 +195,11 @@ class SelectToSpeakService : AccessibilityService() {
     private fun processContentChange() {
         val pkg = topPackage ?: return
         val activity = topActivity ?: ""
-        // 收集视图结构指纹用于精确匹配页面
-        val structFp = collectStructureFingerprint()
-        if (!PageSignatureManager.matches(pkg, activity, structFp)) {
-            Logger.d("Page not matched: pkg=$pkg, activity=$activity, structFp=$structFp")
+        // 收集视图结构指纹用于精确匹配页面，并同步到伴生对象供手动 OCR 记住页面复用
+        val currentStructFp = collectStructureFingerprint()
+        structFp = currentStructFp
+        if (!PageSignatureManager.matches(pkg, activity, currentStructFp)) {
+            Logger.d("Page not matched: pkg=$pkg, activity=$activity, structFp=$currentStructFp")
             return
         }
 

@@ -2,11 +2,14 @@ package net.ankio.auto.service
 
 import android.app.Notification
 import android.content.Context
+import android.content.Intent
 import android.os.Process
+import android.provider.Telephony
 import android.service.notification.StatusBarNotification
 import android.text.SpannableString
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
 import net.ankio.auto.http.LocalNetwork
 import net.ankio.auto.service.overlay.OverlayHostContext
 import net.ankio.auto.service.overlay.OverlayLifecycleOwner
@@ -45,6 +48,7 @@ class CustomKeepAliveTest {
     @After
     fun tearDown() {
         PrefManager.useForTest(null)
+        LocalNetwork.beforeRequest = null
         LocalNetwork.baseUrl = defaultBase
         mock.shutdown()
     }
@@ -104,5 +108,24 @@ class CustomKeepAliveTest {
         }
         assertTrue("expected js/analysis call, got $reqPath", reqPath?.contains("js/analysis") == true)
         assertTrue("expected spannable text in body, got $reqBody", reqBody?.contains("12.34") == true)
+    }
+
+    @Test
+    fun smsReceiverIgnoresMalformedOrEmptyPduIntentWithoutCrashing() {
+        val emptyIntent = Intent(Telephony.Sms.Intents.SMS_RECEIVED_ACTION)
+        SmsReceiver().onReceive(app, emptyIntent)
+        val badIntent = Intent(Telephony.Sms.Intents.SMS_RECEIVED_ACTION).apply {
+            putExtra("pdus", arrayOf<ByteArray>())
+        }
+        SmsReceiver().onReceive(app, badIntent)
+    }
+
+    @Test
+    fun localNetworkInvokesBeforeRequestHookBeforeGetAndPost() = runBlocking {
+        var hookCalls = 0
+        LocalNetwork.beforeRequest = { hookCalls++ }
+        assertTrue(LocalNetwork.get<String>("ping").isSuccess)
+        assertTrue(LocalNetwork.post<String>("ping", "{}").isSuccess)
+        assertEquals(2, hookCalls)
     }
 }

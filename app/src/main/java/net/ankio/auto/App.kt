@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.LicenseNetwork
+import net.ankio.auto.http.LocalNetwork
 import net.ankio.auto.export.BillExportScheduler
 import net.ankio.auto.service.LocalServerManager
 import net.ankio.auto.service.overlay.InProcessBillOverlayHost
@@ -86,6 +87,7 @@ open class App : Application() {
         MMKV.initialize(this)
         ClientLogger.delegate = Logger
         ClientConfig.versionCode = BuildConfig.VERSION_CODE
+        LocalNetwork.beforeRequest = { LocalServerManager.awaitReady(this) }
         // 初始化核心组件（优先初始化PrefManager以获取用户设置）
         initSystemComponents()
         initBuglyIfRelease()

@@ -22,10 +22,7 @@ import android.content.pm.PackageManager
 import android.Manifest
 import android.app.Activity
 import android.net.Uri
-import android.os.Build
-import android.os.Bundle
 import android.provider.Settings
-import android.telephony.SmsMessage
 import android.provider.Telephony
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -51,73 +48,67 @@ class SmsReceiver : BroadcastReceiver() {
             return
         }
 
-        val bundle: Bundle? = intent.extras
-        if (bundle != null) {
-            val pdus = when {
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-                    bundle.getSerializable("pdus", Array::class.java) as Array<*>
-                }
+        val messages = runCatching {
+            Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        }.onFailure {
+            Logger.e("SMS parse failed: ${it.message}", it)
+        }.getOrNull()
+        if (messages.isNullOrEmpty()) {
+            return
+        }
 
-                else -> {
-                    @Suppress("DEPRECATION")
-                    bundle.getSerializable("pdus") as Array<*>
-                }
+        val sender = messages.lastOrNull { !it.displayOriginatingAddress.isNullOrBlank() }
+            ?.displayOriginatingAddress.orEmpty()
+        val messageBody = buildString {
+            for (smsMessage in messages) {
+                smsMessage?.messageBody?.let(::append)
             }
+        }
+        if (messageBody.isBlank()) {
+            Logger.d("SMS skipped: body empty")
+            return
+        }
+        if (!IntakeDedup.shared.firstSms(messageBody)) {
+            Logger.d("SMS skipped: duplicate delivery, sender=$sender")
+            return
+        }
+        if (!AnalysisUtils.inWhitelist(messageBody)) {
+            Logger.d("SMS skipped: no keyword matched, sender=$sender")
+            return
+        }
+        if (AnalysisUtils.inBlackList(messageBody)) {
+            Logger.d("SMS skipped: blacklist matched, sender=$sender")
+            return
+        }
+        val json = JsonObject().apply {
+            addProperty("sender", sender)
+            addProperty("body", messageBody)
+            addProperty("t", System.currentTimeMillis())
+        }
 
-            var sender = ""
-            var messageBody = ""
-            for (pdu in pdus) {
-                val smsMessage =
-                    SmsMessage.createFromPdu(pdu as ByteArray?, bundle.getString("format"))
-                sender = smsMessage.displayOriginatingAddress
-                messageBody += smsMessage.messageBody
+        // 申请异步广播窗口，避免无前台服务模式下在等待本地服务/AI 响应期间被系统提前冻结；
+        // 同时用 8 秒兜底结束广播防止 ANR，不取消后台分析协程本身。
+        val pendingResult = runCatching { goAsync() }.getOrNull()
+        val finished = AtomicBoolean(false)
+        fun finishBroadcast() {
+            if (finished.compareAndSet(false, true)) {
+                runCatching { pendingResult?.finish() }
             }
-            if (messageBody.isBlank()) {
-                Logger.d("SMS skipped: body empty")
-                return
-            }
-            if (!IntakeDedup.shared.firstSms(messageBody)) {
-                Logger.d("SMS skipped: duplicate delivery, sender=$sender")
-                return
-            }
-            if (!AnalysisUtils.inWhitelist(messageBody)) {
-                Logger.d("SMS skipped: no keyword matched, sender=$sender")
-                return
-            }
-            if (AnalysisUtils.inBlackList(messageBody)) {
-                Logger.d("SMS skipped: blacklist matched, sender=$sender")
-                return
-            }
-            val json = JsonObject().apply {
-                addProperty("sender", sender)
-                addProperty("body", messageBody)
-                addProperty("t", System.currentTimeMillis())
-            }
+        }
 
-            // 申请异步广播窗口，避免无前台服务模式下在等待本地服务/AI 响应期间被系统提前冻结；
-            // 同时用 8 秒兜底结束广播防止 ANR，不取消后台分析协程本身。
-            val pendingResult = runCatching { goAsync() }.getOrNull()
-            val finished = AtomicBoolean(false)
-            fun finishBroadcast() {
-                if (finished.compareAndSet(false, true)) {
-                    runCatching { pendingResult?.finish() }
-                }
+        App.launch {
+            val guard = launch {
+                delay(8_000L)
+                finishBroadcast()
             }
-
-            App.launch {
-                val guard = launch {
-                    delay(8_000L)
-                    finishBroadcast()
-                }
-                try {
-                    LocalServerManager.awaitReady()
-                    val result =
-                        JsAPI.analysis(DataType.DATA, Gson().toJson(json), "com.android.phone")
-                    Logger.d("SMS analysis result: sender=$sender, bill=${result.data?.billInfoModel}")
-                } finally {
-                    guard.cancel()
-                    finishBroadcast()
-                }
+            try {
+                LocalServerManager.awaitReady()
+                val result =
+                    JsAPI.analysis(DataType.DATA, Gson().toJson(json), "com.android.phone")
+                Logger.d("SMS analysis result: sender=$sender, bill=${result.data?.billInfoModel}")
+            } finally {
+                guard.cancel()
+                finishBroadcast()
             }
         }
     }

@@ -180,8 +180,9 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
                 }
             }
         }
-        BillTool.saveBill(bill)
-        onConfirmClick?.invoke(bill)
+        BillTool.saveBill(bill) {
+            onConfirmClick?.invoke(bill)
+        }
         dismiss()
     }
 

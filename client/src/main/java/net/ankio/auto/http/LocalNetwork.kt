@@ -39,6 +39,10 @@ object LocalNetwork {
     @Volatile
     var baseUrl = "http://127.0.0.1:52045"
 
+    /** 请求前钩子：由宿主 App 注册，用于在发起本地请求前等待 52045 服务就绪 */
+    @Volatile
+    var beforeRequest: (suspend () -> Unit)? = null
+
 
     /**
      * 发起 POST 请求，返回 Result<String>
@@ -48,6 +52,7 @@ object LocalNetwork {
         path: String,
         payload: Any? = null,
     ): Result<ResultModel<T>> = withContext(Dispatchers.IO) {
+        beforeRequest?.invoke()
         val url = "${baseUrl}/${path.trimStart('/')}"
         client.noProxy().addHeader("Authorize", "")
         val data = when (payload) {
@@ -74,6 +79,7 @@ object LocalNetwork {
     suspend inline fun <reified T> get(
         path: String,
     ): Result<ResultModel<T>> = withContext(Dispatchers.IO) {
+        beforeRequest?.invoke()
         val url = "${baseUrl}/${path.trimStart('/')}"
         client.noProxy().addHeader("Authorize", "")
         val data = client.get(url)
@@ -110,6 +116,7 @@ object LocalNetwork {
         payload: String,
         onEvent: (String, String) -> Unit
     ) = withContext(Dispatchers.IO) {
+        beforeRequest?.invoke()
         val url = "${baseUrl}/${path.trimStart('/')}"
 
         // 创建专用的OkHttpClient用于流式请求

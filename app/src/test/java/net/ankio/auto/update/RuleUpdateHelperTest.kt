@@ -95,7 +95,9 @@ class RuleUpdateHelperTest : AppServerTestBase() {
         assertEquals(existing.id, wx.id)
         assertEquals("return 'wx';", wx.js)
         assertFalse("user's enabled flag kept", wx.enabled)
-        assertTrue(wx.autoRecord)
+        // #1396: 规则更新遵循全局 autoRecordBill 开关（默认 false）
+        assertFalse(wx.autoRecord)
+        assertFalse(rules.getValue("ali_pay").autoRecord)
         assertEquals(DataType.DATA.name, rules.getValue("ali_pay").type)
         assertEquals("var common=1;", db.settingDao().query(Setting.JS_COMMON)?.value)
         assertEquals(listOf("交通", "餐饮"), db.categoryMapDao().loadWithoutLimit().map { it.name }.sorted())

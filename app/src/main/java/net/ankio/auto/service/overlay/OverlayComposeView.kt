@@ -16,6 +16,7 @@ package net.ankio.auto.service.overlay
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
@@ -29,6 +30,9 @@ import androidx.savedstate.SavedStateRegistryOwner
 import net.ankio.auto.ui.api.attachComposeOwners
 import net.ankio.auto.utils.toThemeCtx
 import net.ankio.theme.AutoTheme
+import net.ankio.theme.LocalUiMode
+import net.ankio.theme.ThemeSettings
+import net.ankio.theme.UiMode
 
 /**
  * Service 悬浮窗中承载 Compose 的视图。
@@ -43,7 +47,13 @@ class OverlayComposeView(context: Context, content: @Composable () -> Unit) {
     val view: ComposeView = ComposeView(context.toThemeCtx()).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
         attachComposeOwners(listOf(this), owner, owner, owner)
-        setContent { AutoTheme { content() } }
+        setContent {
+            CompositionLocalProvider(
+                LocalUiMode provides UiMode.fromValue(ThemeSettings.uiMode),
+            ) {
+                AutoTheme { content() }
+            }
+        }
     }
 
     val lifecycleState: Lifecycle.State get() = owner.lifecycle.currentState

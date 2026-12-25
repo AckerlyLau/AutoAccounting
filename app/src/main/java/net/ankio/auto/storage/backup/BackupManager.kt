@@ -108,6 +108,7 @@ class BackupManager(private val context: Context) {
             // 清理旧备份，保持用户配置的文件数量
             cleanupLocalBackups()
 
+            PrefManager.lastBackupTime = System.currentTimeMillis()
             Logger.i("本地备份完成: $filename")
             BackupResult.Success(filename)
 
@@ -173,6 +174,7 @@ class BackupManager(private val context: Context) {
 
             getWebDAVManager().upload(backupFile, filename).getOrThrow()
 
+            PrefManager.lastBackupTime = System.currentTimeMillis()
             Logger.i("WebDAV备份完成: $filename")
             BackupResult.Success(filename)
 

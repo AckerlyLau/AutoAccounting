@@ -171,7 +171,9 @@ class BillWindowManager(
                         processNextBill()
                     } else {
                         hashTable.put(bill.id.toString())
-                        if (bill.auto || PrefManager.autoRecordBill) {
+                        // bill.auto 来自规则的 autoRecord 标记：
+                        // 标记为自动的规则直记，其余弹窗确认；全局开关（autoRecordBill）只负责批量打标。
+                        if (bill.auto) {
                             val saveProgress = if (PrefManager.keepAliveOverlay) {
                                 SaveProgressView().also { it.show(host, SaveProgressView.DEFAULT_TIMEOUT_MS) }
                             } else {

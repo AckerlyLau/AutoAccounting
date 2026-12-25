@@ -69,10 +69,9 @@ fun Route.aiApiRoutes() {
             call.respond(HttpStatusCode.OK, ResultModel.ok(list))
         }
 
-        // 获取当前 Provider 信息（apiUri、apiModel）；可选 provider 参数
+        // 获取指定 Provider 的默认信息（只读，不修改已保存的全局 Provider 配置）
         get("/info") {
             val providerName = call.request.queryParameters["provider"].orEmpty()
-            SettingUtils.setApiProvider(providerName)
             val info = AiManager.getInstance().getProviderInfo(providerName)
             call.respond(HttpStatusCode.OK, ResultModel.ok(info))
         }

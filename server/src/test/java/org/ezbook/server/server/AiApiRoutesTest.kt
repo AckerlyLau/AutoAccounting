@@ -29,7 +29,8 @@ class AiApiRoutesTest : RouteTestBase() {
         val names = get("/ai/providers").ok().getAsJsonArray("data").map { it.asString }
         assertTrue(names.toString(), names.contains("ChatGPT") && names.contains("Gemini"))
         val info = get("/ai/info?provider=DeepSeek").ok().getAsJsonObject("data")
-        assertEquals("DeepSeek", setting(Setting.API_PROVIDER))
+        // GET /ai/info 应为只读查询，不应修改已保存的全局 Provider 配置
+        assertEquals(null, setting(Setting.API_PROVIDER))
         assertTrue(info.toString(), info.has("apiUri"))
     }
 

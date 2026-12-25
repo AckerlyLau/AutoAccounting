@@ -33,15 +33,32 @@ class PreferencesSnapshotTest {
         File(this, path).apply { parentFile?.mkdirs(); writeText(text) }
 
     @Test
-    fun backup_copiesOnlySharedPrefs() {
+    fun backup_copiesSharedPrefsAndMmkvOnly() {
         val dataDir = tmp.newFolder("data")
         dataDir.write("shared_prefs/settings.xml", "<map/>")
+        dataDir.write("shared_prefs/theme_prefs.xml", "<map><string name=\"ui_mode\">miuix</string></map>")
+        dataDir.write("files/mmkv/settings", "mmkv-bin")
+        dataDir.write("files/mmkv/settings.crc", "mmkv-crc")
+        dataDir.write("files/other.txt", "skip")
         dataDir.write("cache/big.bin", "x")
         val backupDir = tmp.newFolder("backup")
 
         assertTrue(PreferencesSnapshot.backup(dataDir, backupDir))
         assertEquals("<map/>", File(backupDir, "data_dir/shared_prefs/settings.xml").readText())
+        assertEquals("mmkv-bin", File(backupDir, "data_dir/files/mmkv/settings").readText())
+        assertEquals("mmkv-crc", File(backupDir, "data_dir/files/mmkv/settings.crc").readText())
         assertFalse(File(backupDir, "data_dir/cache").exists())
+        assertFalse(File(backupDir, "data_dir/files/other.txt").exists())
+    }
+
+    @Test
+    fun backup_withOnlyMmkvReturnsTrue() {
+        val dataDir = tmp.newFolder("data")
+        dataDir.write("files/mmkv/settings", "mmkv-only")
+        val backupDir = tmp.newFolder("backup")
+
+        assertTrue(PreferencesSnapshot.backup(dataDir, backupDir))
+        assertEquals("mmkv-only", File(backupDir, "data_dir/files/mmkv/settings").readText())
     }
 
     @Test
@@ -50,28 +67,57 @@ class PreferencesSnapshotTest {
     }
 
     @Test
-    fun restore_snapshotOverwritesPrefsAndKeepsRuntimeData() {
+    fun restore_legacySharedPrefsSnapshotClearsMmkvAndBakFiles() {
         val backupDir = tmp.newFolder("backup")
         backupDir.write("data_dir/shared_prefs/settings.xml", "new")
         val dataDir = tmp.newFolder("data")
         dataDir.write("shared_prefs/settings.xml", "old")
+        dataDir.write("shared_prefs/settings.xml.bak", "stale-bak")
         dataDir.write("shared_prefs/other.xml", "keep")
+        dataDir.write("files/mmkv/settings", "stale-mmkv")
+        dataDir.write("files/mmkv/settings.crc", "stale-crc")
         dataDir.write("files/runtime.txt", "keep")
 
         assertEquals(PreferencesSnapshot.RestoreResult.Snapshot, PreferencesSnapshot.restore(backupDir, dataDir))
         assertEquals("new", File(dataDir, "shared_prefs/settings.xml").readText())
+        assertFalse(File(dataDir, "shared_prefs/settings.xml.bak").exists())
         assertEquals("keep", File(dataDir, "shared_prefs/other.xml").readText())
+        assertFalse("legacy XML restore must clear MMKV so migration reruns", File(dataDir, "files/mmkv").exists())
         assertEquals("keep", File(dataDir, "files/runtime.txt").readText())
     }
 
     @Test
-    fun restore_legacyBackupRestoresSettingsXml() {
+    fun restore_mmkvSnapshotRestoresMmkvAndSharedPrefsAndRemovesStaleMmkvFiles() {
+        val backupDir = tmp.newFolder("backup")
+        backupDir.write("data_dir/shared_prefs/theme_prefs.xml", "theme-new")
+        backupDir.write("data_dir/files/mmkv/settings", "mmkv-new")
+        backupDir.write("data_dir/files/mmkv/settings.crc", "crc-new")
+        val dataDir = tmp.newFolder("data")
+        dataDir.write("shared_prefs/theme_prefs.xml", "theme-old")
+        dataDir.write("files/mmkv/settings", "mmkv-old")
+        dataDir.write("files/mmkv/stale_id", "should-be-removed")
+        dataDir.write("files/runtime.txt", "keep")
+
+        assertEquals(PreferencesSnapshot.RestoreResult.Snapshot, PreferencesSnapshot.restore(backupDir, dataDir))
+        assertEquals("theme-new", File(dataDir, "shared_prefs/theme_prefs.xml").readText())
+        assertEquals("mmkv-new", File(dataDir, "files/mmkv/settings").readText())
+        assertEquals("crc-new", File(dataDir, "files/mmkv/settings.crc").readText())
+        assertFalse(File(dataDir, "files/mmkv/stale_id").exists())
+        assertEquals("keep", File(dataDir, "files/runtime.txt").readText())
+    }
+
+    @Test
+    fun restore_legacyBackupRestoresSettingsXmlAndClearsMmkv() {
         val backupDir = tmp.newFolder("backup")
         backupDir.write("settings.xml", "legacy")
         val dataDir = tmp.newFolder("data")
+        dataDir.write("shared_prefs/settings.xml.bak", "stale-bak")
+        dataDir.write("files/mmkv/settings", "stale-mmkv")
 
         assertEquals(PreferencesSnapshot.RestoreResult.Legacy, PreferencesSnapshot.restore(backupDir, dataDir))
         assertEquals("legacy", File(dataDir, "shared_prefs/settings.xml").readText())
+        assertFalse(File(dataDir, "shared_prefs/settings.xml.bak").exists())
+        assertFalse(File(dataDir, "files/mmkv").exists())
         assertFalse(File(backupDir, "settings.xml").exists())
     }
 
@@ -85,15 +131,21 @@ class PreferencesSnapshotTest {
     @Test
     fun backupThenRestore_roundTrip() {
         val src = tmp.newFolder("src")
-        src.write("shared_prefs/settings.xml", "<map><string name=\"k\">v</string></map>")
+        src.write("shared_prefs/theme_prefs.xml", "<map><string name=\"ui_mode\">material</string></map>")
+        src.write("files/mmkv/settings", "mmkv-roundtrip")
+        src.write("files/mmkv/settings.crc", "crc-roundtrip")
         val backupDir = tmp.newFolder("backup")
         PreferencesSnapshot.backup(src, backupDir)
 
         val dst = tmp.newFolder("dst")
         PreferencesSnapshot.restore(backupDir, dst)
         assertEquals(
-            File(src, "shared_prefs/settings.xml").readText(),
-            File(dst, "shared_prefs/settings.xml").readText()
+            File(src, "shared_prefs/theme_prefs.xml").readText(),
+            File(dst, "shared_prefs/theme_prefs.xml").readText()
+        )
+        assertEquals(
+            File(src, "files/mmkv/settings").readText(),
+            File(dst, "files/mmkv/settings").readText()
         )
     }
 }
