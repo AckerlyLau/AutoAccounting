@@ -3,8 +3,6 @@ package org.ezbook.server.ai
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import org.ezbook.server.ai.providers.BigModelProvider
-import org.ezbook.server.ai.providers.GeminiProvider
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.SettingModel
 import org.ezbook.server.server.RouteTestBase
@@ -88,7 +86,7 @@ class AiProvidersTest : RouteTestBase() {
     }
 
     @Test fun gemini() = runBlocking {
-        val p = GeminiProvider()
+        val p = ai.getProvider("Gemini")
         mock.enqueue(MockResponse().setBody("""{"candidates":[{"content":{"parts":[{"text":"答案"}]}}]}"""))
         assertEquals("答案", ai.request("s", "u", p, image = "data:image/jpeg;base64,QUJD").getOrThrow())
         val req = mock.takeRequest()
@@ -114,7 +112,7 @@ class AiProvidersTest : RouteTestBase() {
     }
 
     @Test fun bigModel() = runBlocking {
-        val p = BigModelProvider()
+        val p = ai.getProvider("智谱清言")
         assertFalse(p.getAvailableModels().isEmpty())
         mock.enqueue(openAiOk("智谱"))
         assertEquals("智谱", ai.request("s", "u", p, image = "AAAA").getOrThrow())

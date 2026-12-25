@@ -15,16 +15,14 @@
 
 package org.ezbook.server.ai
 
-import android.content.Context
 import net.ankio.ai.AiConfigSource
 import net.ankio.ai.AiEnv
-import net.ankio.ai.LOCAL_PROVIDER_NAME
 import net.ankio.ai.providers.BaseAIProvider
 import org.ezbook.server.Server
 import org.ezbook.server.tools.SettingUtils
 
-/** 本地模型 provider 展示名（转发 :ai 模块常量，供宿主 UI 复用）。 */
-const val LOCAL_PROVIDER_NAME = net.ankio.ai.LOCAL_PROVIDER_NAME
+/** 本地模型 provider 展示名（保留常量供宿主 UI 兼容）。 */
+const val LOCAL_PROVIDER_NAME = "本地模型"
 
 /**
  * AI 管理器（server 门面）。
@@ -92,6 +90,5 @@ private object SettingAiConfigSource : AiConfigSource {
     override suspend fun apiKey(): String = SettingUtils.apiKey("")
     override suspend fun apiUri(fallback: String): String = SettingUtils.apiUri(fallback)
     override suspend fun apiModel(fallback: String): String = SettingUtils.apiModel(fallback)
-    override suspend fun localModelPath(): String = SettingUtils.aiLocalModelPath()
-    override val context: Context get() = Server.application
+    override suspend fun thinkingOff(): Boolean = false
 }

@@ -1,6 +1,9 @@
 
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.androidApplication)
+    alias(libs.plugins.kotlinAndroid)
     alias(libs.plugins.composeCompiler)
     // alias(libs.plugins.autoresconfig) // AGP 9.x compat
 }
@@ -29,7 +32,11 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
     namespace = "net.ankio.auto"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
 
     defaultConfig {
@@ -53,6 +60,35 @@ android {
         compose = true
     }
 
+    signingConfigs {
+        val keystorePropsFile = rootProject.file("keystore.properties")
+        val keystoreProps = Properties().apply {
+            if (keystorePropsFile.isFile) {
+                keystorePropsFile.inputStream().use { load(it) }
+            }
+        }
+        val storePath = System.getenv("SIGN_STORE_FILE")?.takeIf { it.isNotBlank() }
+            ?: keystoreProps.getProperty("storeFile")?.takeIf { it.isNotBlank() }
+        val storePass = System.getenv("SIGN_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+            ?: keystoreProps.getProperty("storePassword")?.takeIf { it.isNotBlank() }
+        val alias = System.getenv("SIGN_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+            ?: keystoreProps.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
+        val keyPass = System.getenv("SIGN_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+            ?: keystoreProps.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
+
+        if (storePath != null && storePass != null && alias != null && keyPass != null) {
+            create("release") {
+                storeFile = rootProject.file(storePath)
+                storePassword = storePass
+                keyAlias = alias
+                keyPassword = keyPass
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         getByName("debug") {
             ndk {
@@ -73,13 +109,18 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
+    }
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        }
     }
     packaging {
         // 普通资源（非 .so）放这里

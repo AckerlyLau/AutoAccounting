@@ -16,12 +16,16 @@ tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }
 
-// 版本号：App 与 :hook（BuildConfig）共用
-val appVersionName by extra("4.0.2")
+// 版本号：App 与 :hook（BuildConfig）共用；CI 可通过 -PversionName=... / -PversionCode=... 覆盖
+val appVersionName by extra(
+    providers.gradleProperty("versionName").orElse("4.0.2-custom").get()
+)
 val appVersionCode by extra(
-    java.util.Calendar.getInstance().let {
-        it.get(java.util.Calendar.YEAR) * 10000 + (it.get(java.util.Calendar.MONTH) + 1) * 100 + it.get(java.util.Calendar.DAY_OF_MONTH)
-    }
+    providers.gradleProperty("versionCode").map { it.toInt() }.orElse(
+        java.util.Calendar.getInstance().let {
+            it.get(java.util.Calendar.YEAR) * 10000 + (it.get(java.util.Calendar.MONTH) + 1) * 100 + it.get(java.util.Calendar.DAY_OF_MONTH)
+        }
+    ).get()
 )
 val appApplicationId by extra("net.ankio.auto")
 

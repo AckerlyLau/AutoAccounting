@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.androidLibrary)
+    alias(libs.plugins.kotlinAndroid)
 }
     val appVersionCode: Int by rootProject.extra
 val appVersionName: String by rootProject.extra
@@ -11,7 +12,11 @@ val appApplicationId: String by rootProject.extra
  */
 android {
     namespace = "net.ankio.auto.hook"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
     defaultConfig {
         minSdk = 29
         consumerProguardFiles("consumer-rules.pro")
@@ -26,6 +31,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        }
+    }
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
@@ -36,7 +46,7 @@ dependencies {
     implementation(project(":client"))
     implementation(project(":server"))
     implementation(project(":theme"))
-    implementation(project(":xposedlib"))
+    implementation(project(":xposed"))
     compileOnly(libs.xposed)
     implementation(libs.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
