@@ -150,10 +150,12 @@ jobs:
               - 新增「隐藏后台」（在最近任务中隐藏卡片，即时生效）
               - 新增「无前台服务保活模式」（进程级本地 52045 服务 + 同进程 Compose 浮窗宿主，可随时切回前台服务）
             - **上游修复与隐私加固**：
-              - 修复 `NotificationService` 断线重连类名错误与 `CharSequence` 富文本提取
-              - `SmsReceiver` 补齐带超时防 ANR 保护的 `goAsync()` 与本地服务就绪等待
+              - 修复 MMKV 配置未纳入 `.pk` 备份及恢复旧版 `.pk` 静默丢失配置的问题，并校验数据库导入结果、同步手动备份时间
+              - 修复无前台服务冷启动时首页与后端配置同步竞态（`LocalNetwork.beforeRequest`）
+              - 默认开启 AI 关思考模式（`thinkingOff`）提速识账；修复 `GET /ai/info` 误改后端配置
+              - 修复 `NotificationService` 断线重连类名错误与 `CharSequence` 富文本提取、`SmsReceiver` 空安全解析与 `goAsync()` 超时保护、OCR `structFp` 遮蔽与 `topActivity` 晚采
               - 修复 Bugly 忽略「发送错误报告」开关的问题（默认关闭错误报告与官方应用更新检查）
-              - 同步 `master` 修复：多渠道合并手续费（#1392）、汇率备用 CDN 地址、Xposed 去重键修复（#1399）
+              - 同步 `master` 修复与特性：多渠道合并手续费（#1392）、全自动记账批量打标（#1396）、汇率备用地址、Xposed 去重修复（#1399）、AMOLED 纯黑深色模式与 `stable/preview` 渠道迁移
 
             ### 构建信息
             - Package ID: `net.ankio.auto`
