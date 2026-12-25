@@ -19,9 +19,11 @@ import android.os.Bundle
 import androidx.compose.runtime.Composable
 import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.service.CoreService
+import net.ankio.auto.service.LocalServerManager
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.api.BaseComposeActivity
 import net.ankio.auto.ui.screen.intro.IntroScreen
+import net.ankio.auto.utils.PrefManager
 
 /**
  * 应用主入口 Activity。
@@ -34,7 +36,13 @@ class MainActivity : BaseComposeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (WorkMode.isOcrOrLSPatch()) CoreService.start(this, intent)
+        if (WorkMode.isOcrOrLSPatch()) {
+            if (PrefManager.noForegroundService) {
+                LocalServerManager.ensureStarted(this)
+            } else {
+                CoreService.start(this, intent)
+            }
+        }
     }
 
     @Composable

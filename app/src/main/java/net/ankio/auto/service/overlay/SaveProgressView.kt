@@ -57,12 +57,27 @@ class SaveProgressView {
      * - 之后的调用仅增加引用计数，不重复添加视图
      * - 启动安全超时（兜底回收），避免异常情况下泄漏
      */
-    fun show(service: ICoreService) {
-        // 始终在主线程执行窗口操作
+    fun show(service: ICoreService, timeoutMs: Long = if (WorkMode.isXposed()) DEFAULT_TIMEOUT_MS else 0L) {
+        show(
+            object : BillOverlayHost {
+                override val hostContext: Context get() = service.context()
+                override fun launch(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = service.launch(block)
+            },
+            timeoutMs = timeoutMs
+        )
+    }
+
+    /**
+     * 显示保活悬浮窗。
+     *
+     * @param host 宿主上下文与协程域
+     * @param timeoutMs 大于 0 时在超时后强制清理，防止异常泄漏；等于 0 时常驻直到显式 [destroy]
+     */
+    fun show(host: BillOverlayHost, timeoutMs: Long = DEFAULT_TIMEOUT_MS) {
         // 初始化 WindowManager（使用 Application Context，避免持有短生命周期引用）
         if (windowManager == null) {
             windowManager =
-                service.context().applicationContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                host.hostContext.applicationContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         }
 
         // 首次展示时创建并添加 1px 透明窗口
@@ -79,29 +94,33 @@ class SaveProgressView {
                 gravity = Gravity.TOP or Gravity.START
             }
 
-            floatView = View(service.context()).apply { alpha = 0f }
+            floatView = View(host.hostContext).apply { alpha = 0f }
 
             runCatching {
                 windowManager?.addView(floatView, layoutParams)
                 Logger.d("保活悬浮窗已创建并显示")
             }.onFailure {
                 Logger.e("添加保活悬浮窗失败: ${it.message}")
-                // 创建失败不增加引用计数，直接返回
                 floatView = null
                 windowManager = null
                 return
             }
         }
 
-        if (WorkMode.isXposed()) {
-            service.launch {
-                delay(10_000)
-                Logger.w("保活悬浮窗安全超时到期，强制清理")
-                forceCloseInternal()
+        if (timeoutMs > 0L) {
+            host.launch {
+                delay(timeoutMs)
+                if (floatView != null) {
+                    Logger.w("保活悬浮窗安全超时到期，强制清理")
+                    forceCloseInternal()
+                }
             }
-            }
-
         }
+    }
+
+    companion object {
+        const val DEFAULT_TIMEOUT_MS = 10_000L
+    }
 
     /**
      * 强制销毁：清零计数并移除视图，取消超时任务。

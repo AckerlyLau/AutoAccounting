@@ -29,12 +29,18 @@ object SystemPrefs {
     interface Effects {
         fun applyLocale(tag: String)
         fun clearDatabase()
+        fun applyHideFromRecents(enabled: Boolean) {}
+        fun applyKeepAliveOverlay(enabled: Boolean) {}
+        fun applyNoForegroundService(enabled: Boolean) {}
     }
 
     fun store(): PrefStore = TablePrefStore(
         bools = mapOf(
             "autoCheckAppUpdate" to ({ PrefManager.autoCheckAppUpdate } to { v: Boolean -> PrefManager.autoCheckAppUpdate = v }),
             "autoCheckRuleUpdate" to ({ PrefManager.autoCheckRuleUpdate } to { v: Boolean -> PrefManager.autoCheckRuleUpdate = v }),
+            "hideFromRecents" to ({ PrefManager.hideFromRecents } to { v: Boolean -> PrefManager.hideFromRecents = v }),
+            "keepAliveOverlay" to ({ PrefManager.keepAliveOverlay } to { v: Boolean -> PrefManager.keepAliveOverlay = v }),
+            "noForegroundService" to ({ PrefManager.noForegroundService } to { v: Boolean -> PrefManager.noForegroundService = v }),
             "debugMode" to ({ PrefManager.debugMode } to { v: Boolean -> PrefManager.debugMode = v }),
             "sendErrorReport" to ({ PrefManager.sendErrorReport } to { v: Boolean -> PrefManager.sendErrorReport = v }),
         ),
@@ -63,6 +69,11 @@ object SystemPrefs {
             PrefSection(R.string.setting_category_appearance, listOf(
                 ChoicePref("language", R.drawable.setting2_icon_language, R.string.settings_language, languages,
                     { store.str("language") }, { v -> if (v != store.str("language")) { store.setStr("language", v); fx.applyLocale(v) } }),
+            )),
+            PrefSection(R.string.setting_category_background_keep_alive, listOf(
+                sw("hideFromRecents", R.drawable.setting2_icon_anonymous, R.string.setting_hide_from_recents, R.string.setting_hide_from_recents_summary, fx::applyHideFromRecents),
+                sw("keepAliveOverlay", R.drawable.ic_notifications, R.string.setting_keep_alive_overlay, R.string.setting_keep_alive_overlay_summary, fx::applyKeepAliveOverlay),
+                sw("noForegroundService", R.drawable.setting2_icon_debug, R.string.setting_no_foreground_service, R.string.setting_no_foreground_service_summary, fx::applyNoForegroundService),
             )),
             PrefSection(R.string.setting_category_update, listOf(
                 sw("autoCheckAppUpdate", R.drawable.setting2_icon_update, R.string.setting_auto_check_app_update, R.string.setting_auto_check_app_update_summary),

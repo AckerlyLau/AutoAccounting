@@ -20,6 +20,7 @@ import android.content.Intent
 import android.provider.Settings
 import net.ankio.auto.R
 import net.ankio.auto.autoApp
+import net.ankio.auto.service.overlay.BillOverlayHost
 import net.ankio.auto.service.overlay.BillWindowManager
 import net.ankio.auto.service.overlay.SaveProgressView
 import net.ankio.auto.storage.Logger
@@ -47,7 +48,10 @@ import kotlin.LazyThreadSafetyMode
  * - 依赖系统悬浮窗权限（SYSTEM_ALERT_WINDOW）。
  * - 本服务不主动申请权限，由 [hasPermission] 与 [startPermissionActivity] 提供检测与跳转。
  */
-class OverlayService : ICoreService() {
+class OverlayService : ICoreService(), BillOverlayHost {
+
+    override val hostContext: Context
+        get() = coreService
 
     /**
      * 悬浮窗窗口控制器，负责具体的视图生命周期与渲染。

@@ -28,6 +28,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import net.ankio.auto.service.overlay.OverlayLifecycleOwner
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils.findLifecycleOwner
@@ -50,7 +51,8 @@ import kotlin.coroutines.cancellation.CancellationException
 abstract class BaseSheetDialog(context: Context) : LifecycleOwner, DefaultLifecycleObserver {
 
     private val hostLifecycleOwner: LifecycleOwner = context.findLifecycleOwner()
-    private val isOverlay: Boolean = hostLifecycleOwner is LifecycleService
+    private val isOverlay: Boolean =
+        hostLifecycleOwner is LifecycleService || hostLifecycleOwner is OverlayLifecycleOwner
     private val hostObservation = HostObservation(hostLifecycleOwner, this)
 
     /** 带主题的上下文 */

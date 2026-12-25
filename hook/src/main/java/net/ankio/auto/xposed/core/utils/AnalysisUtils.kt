@@ -33,8 +33,7 @@ object AnalysisUtils {
 
     fun analysisData(manifestAppPackage: String, type: DataType, data: String) {
         CoroutineUtils.withIO {
-            val hash = MD5HashTable.md5(data)
-            if (mD5HashTable.contains(hash)) {
+            if (mD5HashTable.contains(data)) {
                 XposedLogger.d("AnalysisUtils: duplicate skip, pkg=$manifestAppPackage, type=$type")
                 return@withIO
             }

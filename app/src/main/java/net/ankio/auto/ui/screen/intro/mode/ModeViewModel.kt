@@ -20,6 +20,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.ViewModel
 import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.service.CoreService
+import net.ankio.auto.service.LocalServerManager
+import net.ankio.auto.service.overlay.InProcessBillOverlayHost
 import net.ankio.auto.utils.PrefManager
 
 /** 工作模式顺序，与原版 XML 一致 */
@@ -36,6 +38,10 @@ class ModeViewModel : ViewModel() {
     fun onModeSelect(context: Context, index: Int) {
         selectMode(index)
         CoreService.stop(context)
+        if (WorkMode.isXposed()) {
+            LocalServerManager.stop()
+            InProcessBillOverlayHost.destroy()
+        }
     }
 
     fun selectMode(index: Int) {

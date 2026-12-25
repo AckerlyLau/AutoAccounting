@@ -48,6 +48,15 @@ object CurrencyService {
 
     private val gson = Gson()
 
+    /**
+     * 汇率接口地址，按顺序尝试，第一个解析成功的结果即返回。
+     */
+    private val RATE_API_URLS = listOf(
+        "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/{base}.json",
+        "https://latest.currency-api.pages.dev/v1/currencies/{base}.json",
+        "https://allratestoday.com/api/compat/currency-api/latest/v1/currencies/{base}.json"
+    )
+
     /** 缓存：币种代码(大写) → CurrencyModel（rate 含义：1 单位该币种 = rate 单位本位币） */
     private var cachedModels: Map<String, CurrencyModel>? = null
 
@@ -179,20 +188,26 @@ object CurrencyService {
     }
 
     /**
-     * 从 CDN API 获取原始汇率数据
+     * 从 CDN API 获取原始汇率数据，依次尝试 [RATE_API_URLS]
      */
     private fun fetchRatesFromApi(baseCurrency: String): Map<String, Double> {
         val base = baseCurrency.lowercase()
-        val url =
-            "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/$base.json"
+        for (template in RATE_API_URLS) {
+            val rates = fetchRatesFromUrl(template.replace("{base}", base), base)
+            if (rates.isNotEmpty()) return rates
+        }
+        ServerLog.e("CurrencyService all rate APIs failed | base=$base")
+        return emptyMap()
+    }
 
+    private fun fetchRatesFromUrl(url: String, base: String): Map<String, Double> {
         ServerLog.d("CurrencyService fetching: $url")
 
         return runCatching {
             val request = Request.Builder().url(url).get().build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    ServerLog.e("CurrencyService API failed: HTTP ${response.code}")
+                    ServerLog.e("CurrencyService API failed: HTTP ${response.code} | $url")
                     return@runCatching emptyMap()
                 }
 
@@ -210,11 +225,11 @@ object CurrencyService {
                     }
                 }
 
-                ServerLog.d("CurrencyService API success: ${result.size} rates parsed")
+                ServerLog.d("CurrencyService API success: ${result.size} rates parsed | $url")
                 result
             }
         }.onFailure {
-            ServerLog.e("CurrencyService fetch error: ${it.message}", it)
+            ServerLog.e("CurrencyService fetch error: ${it.message} | $url", it)
         }.getOrDefault(emptyMap())
     }
 

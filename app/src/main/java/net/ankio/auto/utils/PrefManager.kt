@@ -671,6 +671,22 @@ object PrefManager {
         get() = getBoolean(Setting.SEND_ERROR_REPORT, DefaultData.SEND_ERROR_REPORT)
         set(value) = putBoolean(Setting.SEND_ERROR_REPORT, value)
 
+    // -------- 后台与保活 --------
+    /** 常驻 1px 透明保活悬浮窗开关 - 关闭可消除系统「正在其他应用上方显示」常驻提醒 */
+    var keepAliveOverlay: Boolean
+        get() = getBoolean(Setting.KEEP_ALIVE_OVERLAY, DefaultData.KEEP_ALIVE_OVERLAY)
+        set(value) = putBoolean(Setting.KEEP_ALIVE_OVERLAY, value)
+
+    /** 隐藏后台开关 - 在系统最近任务（多任务卡片）中隐藏本应用 */
+    var hideFromRecents: Boolean
+        get() = getBoolean(Setting.HIDE_FROM_RECENTS, DefaultData.HIDE_FROM_RECENTS)
+        set(value) = putBoolean(Setting.HIDE_FROM_RECENTS, value)
+
+    /** 无前台服务保活模式 - 不常驻 CoreService 前台服务，依靠通知监听、静态短信广播与进程级本地服务运行 */
+    var noForegroundService: Boolean
+        get() = getBoolean(Setting.NO_FOREGROUND_SERVICE, DefaultData.NO_FOREGROUND_SERVICE)
+        set(value) = putBoolean(Setting.NO_FOREGROUND_SERVICE, value)
+
     // ===================================================================
     // 其他设置（不在设置页面显示，但需要保留）
     // ===================================================================

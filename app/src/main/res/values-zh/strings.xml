@@ -1177,4 +1177,11 @@
     <string name="backup_status_now">立即备份</string>
     <string name="asset_picker_title">选择资产</string>
     <string name="ai_test_vision_unsupported">已连通，但模型未能识别测试图片（可能不支持视觉）。回复：%s</string>
+    <string name="setting_category_background_keep_alive">后台与保活</string>
+    <string name="setting_hide_from_recents">隐藏后台</string>
+    <string name="setting_hide_from_recents_summary">在系统最近任务（多任务卡片）中隐藏本应用；请保持系统允许后台运行与自启动</string>
+    <string name="setting_keep_alive_overlay">常驻透明悬浮窗保活</string>
+    <string name="setting_keep_alive_overlay_summary">在屏幕左上角常驻 1px 透明窗防杀后台；关闭可消除系统「正在其他应用上方显示」常驻提示，不影响正常记账弹窗与同步</string>
+    <string name="setting_no_foreground_service">无前台服务保活模式</string>
+    <string name="setting_no_foreground_service_summary">不启动常驻前台服务与通知，仅靠通知使用权、静态短信广播与进程级本地服务运行（不支持背部双击常驻监听）</string>
 </resources>

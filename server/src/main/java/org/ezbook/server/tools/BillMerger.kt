@@ -58,6 +58,7 @@ object BillMerger {
             mergeShopInfo(sourceBill, targetBill)
         }
         mergeChannelInfo(sourceBill, targetBill)
+        mergeFeeInfo(sourceBill, targetBill)
     }
 
     /** 用户已编辑（Edited）或已同步（Synced）的账单视为锁定，合并不得覆盖其字段 */
@@ -121,15 +122,12 @@ object BillMerger {
     }
 
     /**
-     * 获取已知资产列表（缓存）
+     * 获取已知资产列表。
+     *
+     * 不做常驻缓存：用户新增或改名资产后可立即生效，避免选错账户直到重启进程。
      */
-    private var cachedAssets: List<AssetsModel>? = null
-
     private suspend fun getKnownAssets(): List<AssetsModel> {
-        if (cachedAssets == null) {
-            cachedAssets = Db.get().assetsDao().load()
-        }
-        return cachedAssets ?: emptyList()
+        return Db.get().assetsDao().load()
     }
 
     /**
@@ -198,6 +196,24 @@ object BillMerger {
     fun mergeChannelInfo(source: BillInfoModel, target: BillInfoModel) {
         target.channel = mergeStringField(target.channel, source.channel)
         target.ruleName = mergeStringField(target.ruleName, source.ruleName)
+    }
+
+    /**
+     * 合并手续费/优惠金额（#1392）：
+     * 1. 目标为 0 时直接补齐来源的值；
+     * 2. 两边都非 0 且不一致时保留目标的，仅记录日志。
+     */
+    fun mergeFeeInfo(source: BillInfoModel, target: BillInfoModel) {
+        if (target.fee != 0.0) {
+            if (source.fee != 0.0 && source.fee != target.fee) {
+                ServerLog.d("手续费合并：两边均非0且不一致，保留目标 fee=${target.fee}，忽略来源 fee=${source.fee}")
+            }
+            return
+        }
+        if (source.fee != 0.0) {
+            target.fee = source.fee
+            ServerLog.d("手续费合并：目标为0，采用来源 fee=${source.fee}")
+        }
     }
 
     /**

@@ -24,13 +24,18 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.autoApp
+import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.api.DatabaseAPI
+import net.ankio.auto.service.CoreService
+import net.ankio.auto.service.LocalServerManager
+import net.ankio.auto.service.overlay.InProcessBillOverlayHost
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.api.PrefsPage
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.prefs.SystemPrefs
 import net.ankio.auto.ui.utils.LoadingUtils
 import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.utils.RecentsUtils
 import net.ankio.auto.utils.SystemUtils
 
 /** 系统设置 */
@@ -49,6 +54,24 @@ class SystemPreferencePage : PrefsPage() {
             requireActivity().recreate()
         }
         override fun clearDatabase() { confirmClear = true }
+        override fun applyHideFromRecents(enabled: Boolean) {
+            RecentsUtils.apply(requireActivity(), enabled)
+        }
+        override fun applyKeepAliveOverlay(enabled: Boolean) {
+            if (WorkMode.isOcrOrLSPatch() && CoreService.isRunning(requireContext())) {
+                CoreService.restart(requireActivity())
+            }
+        }
+        override fun applyNoForegroundService(enabled: Boolean) {
+            if (!WorkMode.isOcrOrLSPatch()) return
+            if (enabled) {
+                LocalServerManager.ensureStarted(autoApp)
+                CoreService.stop(requireContext())
+            } else {
+                InProcessBillOverlayHost.destroy()
+                CoreService.start(requireActivity())
+            }
+        }
     }
 
     override fun createController() = SystemPrefs.controller(SystemPrefs.store(), effects)

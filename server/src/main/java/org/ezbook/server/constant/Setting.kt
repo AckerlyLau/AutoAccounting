@@ -171,6 +171,11 @@ object Setting {
     const val DEBUG_MODE = "setting_debug_mode"                    // 调试模式
     const val SEND_ERROR_REPORT = "setting_send_error_report"      // 错误报告
 
+    // -------- 后台与保活 --------
+    const val KEEP_ALIVE_OVERLAY = "setting_keep_alive_overlay"    // 常驻1px透明保活悬浮窗
+    const val HIDE_FROM_RECENTS = "setting_hide_from_recents"      // 在最近任务中隐藏卡片
+    const val NO_FOREGROUND_SERVICE = "setting_no_foreground_service" // 无前台服务保活模式
+
     // ===================================================================
     // 其他设置（不在设置页面显示，但需要保留）
     // ===================================================================

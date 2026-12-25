@@ -67,9 +67,9 @@ class OcrService : ICoreService() {
         serverStarted = true
         Logger.i("OCR service initialized")
 
-        if (WorkMode.isOcrOrLSPatch()) {
+        if (WorkMode.isOcrOrLSPatch() && PrefManager.keepAliveOverlay) {
             saveProgressView = SaveProgressView()
-            saveProgressView?.show(this)
+            saveProgressView?.show(this, timeoutMs = 0L)
         }
 
 
@@ -90,13 +90,14 @@ class OcrService : ICoreService() {
      * 服务销毁时的清理工作
      */
     override fun onDestroy() {
+        serverStarted = false
         // 释放 OCR 引擎资源，确保跟随服务生命周期关闭。
         ocrProcessor.close()
         // 确保状态横幅被清理
         ocrView.dismiss()
 
         saveProgressView?.destroy()
-
+        saveProgressView = null
     }
 
     /* -------------------------------- 业务逻辑 ------------------------------- */

@@ -25,6 +25,9 @@ class SystemPrefsTest {
     private val fx = object : SystemPrefs.Effects {
         override fun applyLocale(tag: String) { log += "locale:$tag" }
         override fun clearDatabase() { log += "clear" }
+        override fun applyHideFromRecents(enabled: Boolean) { log += "recents:$enabled" }
+        override fun applyKeepAliveOverlay(enabled: Boolean) { log += "overlay:$enabled" }
+        override fun applyNoForegroundService(enabled: Boolean) { log += "nofgs:$enabled" }
     }
     private val store = MapPrefStore(mutableMapOf("language" to "SYSTEM"))
     private val c = SystemPrefs.controller(store, fx, languages = { listOf("System" to "SYSTEM", "English" to "en") })
@@ -35,6 +38,16 @@ class SystemPrefsTest {
         assertTrue(log.isEmpty())
         c.choose(p, "en")
         assertEquals(listOf("locale:en"), log)
+    }
+
+    @Test fun backgroundAndKeepAliveSwitchesTriggerEffects() {
+        c.toggle(c.find("hideFromRecents") as SwitchPref, true)
+        c.toggle(c.find("keepAliveOverlay") as SwitchPref, true)
+        c.toggle(c.find("noForegroundService") as SwitchPref, true)
+        assertTrue(store.bool("hideFromRecents"))
+        assertTrue(store.bool("keepAliveOverlay"))
+        assertTrue(store.bool("noForegroundService"))
+        assertEquals(listOf("recents:true", "overlay:true", "nofgs:true"), log)
     }
 
     @Test fun oldThemePrefsRemovedAndClear() {

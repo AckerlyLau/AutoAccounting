@@ -24,6 +24,7 @@ import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.service.CoreService
+import net.ankio.auto.service.LocalServerManager
 import net.ankio.auto.service.OcrService
 import net.ankio.auto.App
 import net.ankio.auto.storage.backup.BackupManager
@@ -105,9 +106,10 @@ class HomeActivityVm : ViewModel() {
 
     /** 刷新状态卡数据，供 StatusCardComponent 观察 */
     fun refreshStatus(context: Context) {
+        val noFgs = PrefManager.noForegroundService
         val isActive = when (PrefManager.workMode) {
-            WorkMode.Ocr -> OcrService.serverStarted
-            WorkMode.LSPatch -> CoreService.isRunning(context)
+            WorkMode.Ocr -> if (noFgs) LocalServerManager.isRunning() else OcrService.serverStarted
+            WorkMode.LSPatch -> if (noFgs) LocalServerManager.isRunning() else CoreService.isRunning(context)
             WorkMode.Xposed -> ModuleProbe.active()
         }
         val channelValue = PrefManager.appChannel.lowercase(Locale.getDefault())

@@ -622,13 +622,18 @@ Category Data: 餐饮,交通
     val UI_PURE_BLACK: Boolean = false                              // 纯黑暗色默认关闭
 
     // -------- 更新设置 --------
-    val CHECK_APP_UPDATE = true                                     // 应用更新默认开启
+    val CHECK_APP_UPDATE = false                                    // 自编译版默认关闭官方应用更新检查（避免签名冲突）
     val CHECK_RULE_UPDATE = true                                    // 规则更新默认开启
     val UPDATE_CHANNEL: String = "Stable"                          // 更新渠道默认稳定版
 
     // -------- 高级功能 --------
     val DEBUG_MODE = false                                          // 调试模式默认关闭
-    val SEND_ERROR_REPORT = true                                    // 错误报告默认开启
+    val SEND_ERROR_REPORT = false                                   // 错误报告默认关闭（遵循隐私设置）
+
+    // -------- 后台与保活 --------
+    val KEEP_ALIVE_OVERLAY = false                                  // 默认关闭常驻1px保活悬浮窗，避免系统常驻悬浮窗提示
+    val HIDE_FROM_RECENTS = false                                   // 默认在最近任务显示，开启后隐藏后台卡片
+    val NO_FOREGROUND_SERVICE = false                               // 默认使用前台服务，开启后改走无前台服务模式
 
     // ===================================================================
     // 其他设置（不在设置页面显示，但需要保留）

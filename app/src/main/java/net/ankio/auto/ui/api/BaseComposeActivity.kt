@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.CompositionLocalProvider
 import net.ankio.auto.storage.Logger
+import net.ankio.auto.utils.RecentsUtils
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.LocalUiMode
 import net.ankio.theme.UiMode
@@ -54,6 +55,7 @@ abstract class BaseComposeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        RecentsUtils.apply(this)
 
         setContent {
             CompositionLocalProvider(
@@ -69,6 +71,11 @@ abstract class BaseComposeActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        RecentsUtils.apply(this)
     }
 
     /** 子类实现此方法提供页面内容，已被 AutoTheme + ThemeSurface 包裹 */

@@ -6,9 +6,13 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.WindowManager
 import net.ankio.auto.R
+import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.service.CoreService
+import net.ankio.auto.service.overlay.InProcessBillOverlayHost
 import net.ankio.auto.storage.Constants
 import net.ankio.auto.storage.Logger
+import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.intent.BillInfoIntent
 import androidx.activity.ComponentActivity
 
 class FloatingWindowTriggerActivity : ComponentActivity() {
@@ -58,6 +62,22 @@ class FloatingWindowTriggerActivity : ComponentActivity() {
         // https://stackoverflow.com/questions/46173460/why-does-settings-candrawoverlays-method-in-android-8-returns-false-when-use
         // 应该是安卓的历史遗留问题
         // 取消悬浮窗权限检查，直接在服务里面catch权限异常进行跳转
+
+        // 无前台服务模式下，账单类 Intent 直接走同进程浮窗宿主，避免意外拉起前台服务
+        if (WorkMode.isOcrOrLSPatch() && PrefManager.noForegroundService) {
+            val billIntent = BillInfoIntent.parse(intent)
+            if (billIntent != null) {
+                Logger.i("无前台服务模式：交由同进程宿主处理账单 Intent")
+                try {
+                    InProcessBillOverlayHost.handleBillIntent(billIntent)
+                } catch (e: Exception) {
+                    Logger.e("同进程处理账单失败: ${e.message}", e)
+                } finally {
+                    exitActivity()
+                }
+                return
+            }
+        }
 
         // 3. 确保服务就绪后启动服务
         Logger.i("服务就绪，启动CoreService")

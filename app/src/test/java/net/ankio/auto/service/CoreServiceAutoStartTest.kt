@@ -22,16 +22,29 @@ class CoreServiceAutoStartTest {
         assertTrue(CoreService.shouldAutoStart(ocrOrLsp = true, running = false))
         assertFalse(CoreService.shouldAutoStart(ocrOrLsp = true, running = true))
         assertFalse(CoreService.shouldAutoStart(ocrOrLsp = false, running = false))
+        assertFalse(CoreService.shouldAutoStart(ocrOrLsp = true, running = false, noForegroundService = true))
     }
 
     @Test fun startsCoreServiceInOcrMode() {
-        assertTrue(CoreService.startFromBackground(app, "test", ocrOrLsp = true))
+        assertTrue(CoreService.startFromBackground(app, "test", ocrOrLsp = true, noForegroundService = false))
         val started = shadowOf(app).nextStartedService
         assertEquals(CoreService::class.java.name, started.component?.className)
     }
 
+    @Test fun skipsCoreServiceInNoForegroundMode() {
+        val origLauncher = BackgroundHttpService.launcher
+        try {
+            BackgroundHttpService.launcher = { /* no-op in unit test */ }
+            assertFalse(CoreService.startFromBackground(app, "test", ocrOrLsp = true, noForegroundService = true))
+            assertNull(shadowOf(app).nextStartedService)
+        } finally {
+            BackgroundHttpService.launcher = origLauncher
+            LocalServerManager.stop()
+        }
+    }
+
     @Test fun doesNothingInXposedMode() {
-        assertFalse(CoreService.startFromBackground(app, "test", ocrOrLsp = false))
+        assertFalse(CoreService.startFromBackground(app, "test", ocrOrLsp = false, noForegroundService = false))
         assertNull(shadowOf(app).nextStartedService)
     }
 }

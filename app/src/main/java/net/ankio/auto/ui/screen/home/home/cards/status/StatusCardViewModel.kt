@@ -24,6 +24,7 @@ import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.service.CoreService
+import net.ankio.auto.service.LocalServerManager
 import net.ankio.auto.service.OcrService
 import net.ankio.auto.update.AppUpdateHelper
 import net.ankio.auto.update.RuleUpdateHelper
@@ -45,10 +46,16 @@ class StatusCardViewModel : ViewModel() {
 
     fun refresh(context: Context) {
         val latestChannel = PrefManager.appChannel.lowercase(Locale.getDefault())
+        val noFgs = PrefManager.noForegroundService
         isActive.value = when (PrefManager.workMode) {
-            WorkMode.Ocr -> OcrService.serverStarted
-            WorkMode.LSPatch -> CoreService.isRunning(context)
+            WorkMode.Ocr -> if (noFgs) LocalServerManager.isRunning() else OcrService.serverStarted
+            WorkMode.LSPatch -> if (noFgs) LocalServerManager.isRunning() else CoreService.isRunning(context)
             WorkMode.Xposed -> ModuleProbe.active()
+        }
+        if (WorkMode.isOcrOrLSPatch() && noFgs && !isActive.value) {
+            viewModelScope.launch {
+                isActive.value = LocalServerManager.awaitReady(context, timeoutMs = 5_000L)
+            }
         }
         missingOverlay.value = !android.provider.Settings.canDrawOverlays(context)
         versionName.value = BuildConfig.VERSION_NAME

@@ -25,8 +25,11 @@ import com.tencent.mmkv.MMKV
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.LicenseNetwork
 import net.ankio.auto.export.BillExportScheduler
+import net.ankio.auto.service.LocalServerManager
+import net.ankio.auto.service.overlay.InProcessBillOverlayHost
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.CoroutineUtils
@@ -35,6 +38,7 @@ import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.ThemeSettings
 import net.ankio.auto.utils.SystemUtils
 import org.ezbook.server.tools.BillExportSignal
+import org.ezbook.server.tools.BillService
 import net.ankio.auto.utils.NightMode
 import java.util.Locale
 import kotlin.coroutines.CoroutineContext
@@ -89,6 +93,17 @@ open class App : Application() {
         initNetwork()
         BillExportSignal.register { BillExportScheduler.enqueueImmediate(this) }
         BillExportScheduler.configure(this)
+        BillService.inProcessIntentHandler = { billIntent ->
+            if (WorkMode.isOcrOrLSPatch() && PrefManager.noForegroundService) {
+                InProcessBillOverlayHost.handleBillIntent(billIntent)
+                true
+            } else {
+                false
+            }
+        }
+        if (WorkMode.isOcrOrLSPatch() && PrefManager.noForegroundService) {
+            LocalServerManager.ensureStarted(this)
+        }
     }
 
     /**
@@ -101,11 +116,11 @@ open class App : Application() {
 
 
     /**
-     * 非调试模式下初始化Bugly
+     * 非调试模式且用户允许发送错误报告时才初始化 Bugly
      */
     private fun initBuglyIfRelease() {
         ExceptionHandler.init(this)
-        if (!PrefManager.debugMode) {
+        if (!PrefManager.debugMode && PrefManager.sendErrorReport) {
             initBugly()
         }
     }

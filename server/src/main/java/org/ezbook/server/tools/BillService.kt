@@ -681,16 +681,30 @@ class BillService(
         private val floatingIntentScope =
             CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
 
+        /**
+         * 同进程账单意图回调：在非 Xposed 无前台服务模式下由 App 注册，
+         * 返回 true 表示已由同进程浮窗宿主直接处理，无需拉起中转 Activity 和前台服务。
+         */
+        @Volatile
+        var inProcessIntentHandler: ((BillInfoIntent) -> Boolean)? = null
+
         private var lastStart = 0L
         init {
             // 在主线程上顺序消费队列，保证顺序与 UI 线程安全
             floatingIntentScope.launch {
                 for (intent in floatingIntentChannel) {
-
-                    runCatchingExceptCancel {
-                        Server.application.startActivity(intent.toIntent())
+                    val handled = runCatchingExceptCancel {
+                        inProcessIntentHandler?.invoke(intent) == true
                     }.onFailure { throwable ->
-                        ServerLog.e("Floating window failed: $throwable", throwable)
+                        ServerLog.e("In-process bill dispatch failed: $throwable", throwable)
+                    }.getOrDefault(false)
+
+                    if (!handled) {
+                        runCatchingExceptCancel {
+                            Server.application.startActivity(intent.toIntent())
+                        }.onFailure { throwable ->
+                            ServerLog.e("Floating window failed: $throwable", throwable)
+                        }
                     }
                     if (System.currentTimeMillis() - lastStart <= 300) {
                         delay(300)

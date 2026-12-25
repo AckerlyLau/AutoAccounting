@@ -27,7 +27,6 @@ import kotlinx.coroutines.channels.Channel
 import net.ankio.auto.R
 import net.ankio.auto.constant.FloatEvent
 import net.ankio.auto.http.api.BillAPI
-import net.ankio.auto.service.OverlayService
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.dialog.BillEditorDialog
@@ -58,18 +57,18 @@ import org.ezbook.server.tools.MD5HashTable
  */
 @OptIn(DelicateCoroutinesApi::class)
 class BillWindowManager(
-    private val service: OverlayService
+    private val host: BillOverlayHost
 ) {
     // ============ 核心状态管理 ============
 
     /** 浮动窗口超时时间（秒） */
 
     /** 主题化的上下文，用于UI创建 */
-    private val themedContext: Context = service.service().toThemeCtx()
+    private val themedContext: Context = host.hostContext.toThemeCtx()
 
     /** 系统窗口管理器，用于添加和移除浮动窗口 */
     private val windowManager: WindowManager =
-        service.service().getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        host.hostContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
     /** 账单通道，用于异步接收和处理账单（无限容量） */
     private val billChannel: Channel<BillInfoModel> = Channel(Channel.UNLIMITED)
@@ -90,7 +89,7 @@ class BillWindowManager(
     }
 
     protected fun launch(block: suspend CoroutineScope.() -> Unit) {
-        service.launch {
+        host.launch {
             block()
         }
     }
@@ -173,11 +172,14 @@ class BillWindowManager(
                     } else {
                         hashTable.put(bill.id.toString())
                         if (bill.auto || PrefManager.autoRecordBill) {
-                            val saveProgress = SaveProgressView()
-                            saveProgress.show(service)
+                            val saveProgress = if (PrefManager.keepAliveOverlay) {
+                                SaveProgressView().also { it.show(host, SaveProgressView.DEFAULT_TIMEOUT_MS) }
+                            } else {
+                                null
+                            }
 
                             BillTool.saveBill(bill) {
-                                saveProgress.destroy()
+                                saveProgress?.destroy()
                                 processNextBill()
                             }
                         } else {
@@ -290,7 +292,7 @@ class BillWindowManager(
             return
         }
 
-        currentDialog = BaseSheetDialog.create<BillEditorDialog>(service.service())
+        currentDialog = BaseSheetDialog.create<BillEditorDialog>(host.hostContext)
         currentDialog?.setBillInfo(bill)
             ?.setOnCancel { deleteBill() }
             ?.setOnConfirm { processNextBill() }
@@ -316,7 +318,7 @@ class BillWindowManager(
             return
         }
 
-        BaseSheetDialog.create<BottomSheetDialogBuilder>(service.service())
+        BaseSheetDialog.create<BottomSheetDialogBuilder>(host.hostContext)
             .setTitleInt(R.string.delete_title)
             .setMessage(R.string.delete_bill_message)
             .setPositiveButton(R.string.sure_msg) { _, _ ->

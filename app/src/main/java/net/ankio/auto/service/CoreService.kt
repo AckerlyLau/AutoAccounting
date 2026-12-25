@@ -265,19 +265,33 @@ class CoreService : LifecycleService() {
             }
         }
 
-        /** 是否需要在后台自动拉起核心服务：仅 OCR/LSPatch 模式且尚未运行 */
-        internal fun shouldAutoStart(ocrOrLsp: Boolean, running: Boolean) = ocrOrLsp && !running
+        /** 是否需要在后台自动拉起核心服务：仅 OCR/LSPatch 模式且尚未运行（且未开启无前台服务模式） */
+        internal fun shouldAutoStart(
+            ocrOrLsp: Boolean,
+            running: Boolean,
+            noForegroundService: Boolean = false
+        ) = ocrOrLsp && !running && !noForegroundService
 
         /**
-         * 无界面场景（开机、应用更新、通知监听连接）拉起核心服务，
-         * 否则重启后在用户打开应用前，本地服务未启动，期间的通知/短信会全部丢失。
+         * 无界面场景（开机、应用更新、通知监听连接）拉起后台能力：
+         * - 普通模式：拉起 [CoreService] 前台服务；
+         * - 无前台服务模式：仅确保进程级 [LocalServerManager] 已启动，不挂前台通知。
          */
         fun startFromBackground(
             context: Context,
             reason: String,
-            ocrOrLsp: Boolean = WorkMode.isOcrOrLSPatch()
+            ocrOrLsp: Boolean = WorkMode.isOcrOrLSPatch(),
+            noForegroundService: Boolean = runCatching { PrefManager.noForegroundService }.getOrDefault(false)
         ): Boolean {
-            if (!shouldAutoStart(ocrOrLsp, isRunning(context))) return false
+            if (!ocrOrLsp) return false
+            if (noForegroundService) {
+                LocalServerManager.ensureStarted(context)
+                Logger.i("LocalServerManager ensured from background (no-FGS mode): $reason")
+                return false
+            }
+            if (!shouldAutoStart(ocrOrLsp = true, running = isRunning(context), noForegroundService = false)) {
+                return false
+            }
             return try {
                 context.startForegroundService(Intent(context, CoreService::class.java))
                 Logger.i("CoreService started from background: $reason")

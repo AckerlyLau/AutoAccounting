@@ -48,11 +48,11 @@ class NotificationService : NotificationListenerService() {
             val notification = sbn?.notification!!
             val app = sbn.packageName
             val title = runCatching {
-                notification.extras.getString(Notification.EXTRA_TITLE) ?: ""
+                notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
             }.getOrElse { "" }
             val text = runCatching {
-                notification.extras.getString(Notification.EXTRA_BIG_TEXT)  // 首先尝试获取大文本
-                    ?: notification.extras.getString(Notification.EXTRA_TEXT)  // 如果没有大文本，则获取普通文本
+                notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()  // 首先尝试获取大文本
+                    ?: notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()  // 如果没有大文本，则获取普通文本
                     ?: ""  // 如果都没有，返回空字符串
             }.getOrElse { "" }
 
@@ -74,11 +74,11 @@ class NotificationService : NotificationListenerService() {
      */
     override fun onListenerDisconnected() {
         if (WorkMode.isXposed()) return
-        // 通知侦听器断开连接 - 请求重新绑定
+        // 通知侦听器断开连接 - 请求重新绑定本服务实现类
         requestRebind(
             ComponentName(
                 this,
-                NotificationListenerService::class.java
+                NotificationService::class.java
             )
         )
     }
@@ -126,6 +126,7 @@ class NotificationService : NotificationListenerService() {
                 addProperty("t", System.currentTimeMillis())
             }
             App.launch {
+                LocalServerManager.awaitReady()
                 val result = JsAPI.analysis(DataType.DATA, Gson().toJson(json), "com.android.phone")
                 Logger.d("SMS analysis result: ${result.data?.billInfoModel}")
             }
@@ -136,6 +137,7 @@ class NotificationService : NotificationListenerService() {
             json.addProperty("text", text)
             json.addProperty("t", System.currentTimeMillis())
             App.launch {
+                LocalServerManager.awaitReady()
                 val result = JsAPI.analysis(DataType.NOTICE, Gson().toJson(json), pkg)
                 Logger.d("Notice analysis result: pkg=$pkg, bill=${result.data?.billInfoModel}")
             }

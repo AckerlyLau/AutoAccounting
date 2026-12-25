@@ -45,6 +45,8 @@ import net.ankio.auto.autoApp
 import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.LocalNetwork
 import net.ankio.auto.service.CoreService
+import net.ankio.auto.service.LocalServerManager
+import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.service.NotificationService
 import net.ankio.auto.service.OverlayService
 import net.ankio.auto.service.SmsReceiver
@@ -205,8 +207,12 @@ class PermissionViewModel : ViewModel() {
         if (missingOptional > 0) {
             ToastUtils.info(autoApp.getString(R.string.perm_optional_missing_hint, missingOptional))
         }
-        if (WorkMode.isOcrOrLSPatch() && context is Activity) {
-            CoreService.start(context, null)
+        if (WorkMode.isOcrOrLSPatch()) {
+            if (PrefManager.noForegroundService) {
+                LocalServerManager.ensureStarted(context)
+            } else if (context is Activity) {
+                CoreService.start(context, null)
+            }
         }
         onNext()
     }
