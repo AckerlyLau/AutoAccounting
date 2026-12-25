@@ -29,6 +29,15 @@ class CatalogApiIntegrationTest : LocalServerTestBase() {
         assertNotNull(HomeAPI.index())
     }
 
+    @Test fun batchSettingsRoundTrip() = runBlocking<Unit> {
+        val settings = mapOf("key" to "a&b=中文", "multiline" to "a\nb", "empty" to "")
+        assertTrue(SettingAPI.setBatch(settings))
+        assertTrue(SettingAPI.setBatch(mapOf("key" to "replaced")))
+        assertEquals("replaced", SettingAPI.get("key", "missing"))
+        assertEquals("a\nb", SettingAPI.get("multiline", "missing"))
+        assertEquals("", SettingAPI.get("empty", "missing"))
+    }
+
     @Test fun assetsAndMaps() = runBlocking<Unit> {
         AssetsAPI.put(arrayListOf(AssetsModel().apply { name = "微信" }, AssetsModel().apply { name = "A&B 银行" }), "m")
         assertEquals(2, AssetsAPI.list().size)

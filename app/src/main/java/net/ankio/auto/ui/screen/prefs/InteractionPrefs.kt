@@ -27,7 +27,6 @@ object InteractionPrefs {
     fun store(): PrefStore = TablePrefStore(
         bools = mapOf(
             "showSuccessPopup" to b({ PrefManager.showSuccessPopup }, { PrefManager.showSuccessPopup = it }),
-            "loadSuccess" to b({ PrefManager.loadSuccess }, { PrefManager.loadSuccess = it }),
             "showDuplicatedPopup" to b({ PrefManager.showDuplicatedPopup }, { PrefManager.showDuplicatedPopup = it }),
             "ocrBackTapTrigger" to b({ PrefManager.ocrBackTapTrigger }, { PrefManager.ocrBackTapTrigger = it }),
             "ocrAccessibilityAutoTrigger" to b({ PrefManager.ocrAccessibilityAutoTrigger }, { PrefManager.ocrAccessibilityAutoTrigger = it }),
@@ -62,7 +61,6 @@ object InteractionPrefs {
             PrefSection(R.string.setting_category_notification_settings, listOf(
                 choice("toastPosition", R.drawable.ic_notifications, R.string.setting_toast_position, R.array.toast_position_texts, R.array.toast_position_values),
                 sw("showSuccessPopup", R.drawable.ic_notifications, R.string.setting_bill_auto_record, R.string.setting_bill_auto_record_summary),
-                sw("loadSuccess", R.drawable.ic_notifications, R.string.setting_load_success, R.string.setting_load_success_summary),
                 sw("showDuplicatedPopup", R.drawable.ic_notifications, R.string.setting_duplicated, R.string.setting_duplicated_summary),
             )),
             PrefSection(R.string.setting_category_ocr, listOf(

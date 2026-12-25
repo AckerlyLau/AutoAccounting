@@ -143,8 +143,8 @@ class BackupFileManager(private val context: Context) {
      * 下载数据库文件
      */
     private suspend fun downloadDatabase(backupDir: File) {
-        LocalServerManager.awaitReady(context)
-        val requestUtils = RequestsUtils()
+        check(LocalServerManager.awaitReady(context)) { "Local server unavailable" }
+        val requestUtils = RequestsUtils().noProxy().addHeader("Authorize", LocalNetwork.authToken)
         val dbFile = File(backupDir, "auto.db")
         val result = requestUtils.download("${LocalNetwork.baseUrl}/db/export", dbFile)
 
@@ -206,12 +206,12 @@ class BackupFileManager(private val context: Context) {
      * 恢复数据库
      */
     private suspend fun restoreDatabase(backupDir: File) {
-        LocalServerManager.awaitReady(context)
+        check(LocalServerManager.awaitReady(context)) { "Local server unavailable" }
         val dbFile = File(backupDir, "auto.db")
         // 上传前在 App 侧瘦身：日志是可再生数据，无需跨进程传输。
         // 旧备份的 auto.db 可能高达数百 MB（几乎全是日志），直接经 HTTP 上传会撑爆 server 端内存导致 OOM。
         shrinkDatabaseForImport(dbFile)
-        val requestUtils = RequestsUtils()
+        val requestUtils = RequestsUtils().noProxy().addHeader("Authorize", LocalNetwork.authToken)
         val result = requestUtils.put("${LocalNetwork.baseUrl}/db/import", dbFile)
         Logger.d("数据库导入结果: $result")
         if (result.isFailure) {

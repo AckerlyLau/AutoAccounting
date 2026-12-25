@@ -9,7 +9,7 @@ import android.util.Log
 import org.ezbook.server.log.ILogger
 
 /**
- * 客户端日志：默认写 logcat，宿主（App / Xposed）启动时注入自己的实现。
+ * 客户端日志：默认写 logcat，宿主 App 启动时注入自己的实现。
  * 不能直接依赖 App 的 Logger——它本身通过 LogAPI 上报，会形成循环依赖。
  */
 object ClientLogger : ILogger {

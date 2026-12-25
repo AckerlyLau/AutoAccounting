@@ -50,7 +50,6 @@ class YiMuAdapter : IAppAdapter {
         get() = "一木记账"
 
     override fun supportSyncAssets(): Boolean {
-        // Xposed版本可能考虑支持
         return false
     }
 
@@ -126,10 +125,13 @@ class YiMuAdapter : IAppAdapter {
      * - Transfer：默认 type=transfer；目标账户为信用卡时改为 repayment
      * - ExpendRepayment：固定 type=repayment
      */
-    private fun buildTransferRepaymentUri(billInfoModel: BillInfoModel): Uri {
+    internal fun buildTransferRepaymentUri(
+        billInfoModel: BillInfoModel,
+        isCredit: (String) -> Boolean = AppAdapterManager::isCreditAccount,
+    ): Uri {
         val type = when {
             billInfoModel.type == BillType.ExpendRepayment -> "repayment"
-            AppAdapterManager.isCreditAccount(billInfoModel.accountNameTo) -> "repayment"
+            isCredit(billInfoModel.accountNameTo) -> "repayment"
             else -> "transfer"
         }
 
@@ -142,6 +144,8 @@ class YiMuAdapter : IAppAdapter {
             .apply {
                 appendIfNotBlank("fromAsset", billInfoModel.accountNameFrom)
                 appendIfNotBlank("toAsset", billInfoModel.accountNameTo)
+                appendIfNotBlank("bookName", billInfoModel.bookName)
+                appendIfNotBlank("tags", billInfoModel.tags.trim(',', ' '))
                 appendIfNotBlank("time", formatTimeOrEmpty(billInfoModel.time))
                 appendIfNotBlank("remark", billInfoModel.remark)
             }

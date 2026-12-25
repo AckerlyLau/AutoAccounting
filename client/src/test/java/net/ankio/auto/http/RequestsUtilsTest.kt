@@ -1,13 +1,16 @@
 package net.ankio.auto.http
 
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import net.ankio.auto.http.api.DatabaseAPI
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -21,6 +24,8 @@ class RequestsUtilsTest {
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
+                "/local" -> MockResponse().setBody("""{"code":200,"data":"ok"}""")
+                "/stream" -> MockResponse().setBody("data: hello\n\ndata: [DONE]\n\n")
                 "/fail" -> MockResponse().setResponseCode(500).setBody("boom")
                 "/empty-fail" -> MockResponse().setResponseCode(404)
                 else -> MockResponse().setBody("ok:${request.method}")
@@ -32,6 +37,83 @@ class RequestsUtilsTest {
     @After fun stop() = runCatching { server.shutdown() }.let { }
 
     private fun client() = RequestsUtils().noProxy().apply { addHeader("Authorize", "k") }
+
+    @Test fun localRequestsIncludeTheCurrentTokenAndFailClosedWhenStartupFails() = runBlocking {
+        val oldUrl = LocalNetwork.baseUrl
+        val oldToken = LocalNetwork.authToken
+        val oldHook = LocalNetwork.beforeRequest
+        try {
+            LocalNetwork.baseUrl = base
+            LocalNetwork.authToken = "process-token"
+            LocalNetwork.beforeRequest = null
+            assertEquals("ok", LocalNetwork.get<String>("local").getOrThrow().data)
+            assertEquals("ok", LocalNetwork.post<String>("local", "{}").getOrThrow().data)
+            val events = mutableListOf<Pair<String, String>>()
+            LocalNetwork.postStream("stream", "{}") { event, data -> events += event to data }
+            repeat(3) { assertEquals("process-token", server.takeRequest().getHeader("Authorize")) }
+
+            LocalNetwork.authToken = "next-token"
+            LocalNetwork.postStream("stream", "{}") { event, data -> events += event to data }
+            assertEquals("next-token", server.takeRequest().getHeader("Authorize"))
+            assertEquals(listOf("message" to "hello", "message" to "hello"), events)
+
+            LocalNetwork.beforeRequest = { error("unavailable") }
+            assertTrue(LocalNetwork.get<String>("local").isFailure)
+            assertTrue(LocalNetwork.post<String>("local", "{}").isFailure)
+            LocalNetwork.postStream("stream", "{}") { event, data -> events += event to data }
+            assertEquals("error" to "unavailable", events.last())
+            assertEquals(4, server.requestCount)
+        } finally {
+            LocalNetwork.beforeRequest = oldHook
+            LocalNetwork.baseUrl = oldUrl
+            LocalNetwork.authToken = oldToken
+        }
+    }
+
+    @Test fun databaseFileRequestsUseTheLocalToken() = runBlocking {
+        val file = File.createTempFile("database", ".db")
+        val oldUrl = LocalNetwork.baseUrl
+        val oldToken = LocalNetwork.authToken
+        try {
+            LocalNetwork.baseUrl = base
+            LocalNetwork.authToken = "db-token"
+            assertTrue(DatabaseAPI.export(file))
+            assertEquals("ok:GET", file.readText())
+            assertTrue(DatabaseAPI.import(file))
+            for (path in listOf("/db/export", "/db/import")) {
+                val request = server.takeRequest()
+                assertEquals(path, request.path)
+                assertEquals("db-token", request.getHeader("Authorize"))
+            }
+        } finally {
+            LocalNetwork.baseUrl = oldUrl
+            LocalNetwork.authToken = oldToken
+            file.delete()
+        }
+    }
+
+    @Test fun databaseRequestsReturnFalseOnStartupFailureAndPropagateCancellation() = runBlocking {
+        val file = File.createTempFile("database", ".db")
+        val oldUrl = LocalNetwork.baseUrl
+        val oldHook = LocalNetwork.beforeRequest
+        try {
+            file.writeText("original")
+            LocalNetwork.baseUrl = base
+            LocalNetwork.beforeRequest = { error("unavailable") }
+            assertFalse(DatabaseAPI.export(file))
+            assertFalse(DatabaseAPI.import(file))
+
+            LocalNetwork.beforeRequest = { throw CancellationException("cancelled") }
+            assertTrue(runCatching { DatabaseAPI.export(file) }.exceptionOrNull() is CancellationException)
+            assertTrue(runCatching { DatabaseAPI.import(file) }.exceptionOrNull() is CancellationException)
+            assertEquals(0, server.requestCount)
+            assertEquals("original", file.readText())
+        } finally {
+            LocalNetwork.beforeRequest = oldHook
+            LocalNetwork.baseUrl = oldUrl
+            file.delete()
+        }
+    }
 
     @Test fun getWithQueryAndHeader() = runBlocking {
         assertEquals("ok:GET", client().get("$base/a", mapOf("x" to "1 2")).getOrThrow())

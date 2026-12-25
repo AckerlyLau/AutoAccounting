@@ -22,11 +22,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.api.BookNameAPI
-import net.ankio.auto.utils.PrefManager
 
 /** 同步状态 */
 enum class SyncState { NOT_SYNCED, SYNCED }
@@ -39,13 +36,6 @@ class SyncViewModel : ViewModel() {
 
     /** 当前记账应用名称（不支持同步时用于提示） */
     val appName: String = AppAdapterManager.adapter().name
-
-    /** 当前工作模式字符串资源 ID（不支持同步时用于提示） */
-    val workModeResId: Int = when (PrefManager.workMode) {
-        WorkMode.Xposed -> R.string.xposed_mode_title
-        WorkMode.LSPatch -> R.string.lspatch_mode_title
-        WorkMode.Ocr -> R.string.ocr_mode_title
-    }
 
     /** 同步状态：未同步 / 已同步 */
     val syncState = mutableStateOf(SyncState.NOT_SYNCED)

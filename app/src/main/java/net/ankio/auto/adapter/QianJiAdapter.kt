@@ -17,24 +17,13 @@ package net.ankio.auto.adapter
 
 import android.content.Intent
 import android.net.Uri
-import kotlinx.coroutines.runBlocking
-import net.ankio.auto.autoApp
 import net.ankio.auto.constant.BookFeatures
-import net.ankio.auto.http.api.AssetsAPI
-import net.ankio.auto.http.api.SettingAPI
-import org.ezbook.server.constant.AssetsType
 import org.ezbook.server.constant.BillType
-import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.BillInfoModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.core.net.toUri
-import net.ankio.auto.App
-import net.ankio.auto.adapter.AppAdapterManager.bookSize
-import net.ankio.auto.constant.WorkMode
-import net.ankio.auto.http.api.BillAPI
-import net.ankio.auto.http.api.BookNameAPI
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils
 import net.ankio.auto.storage.Logger
@@ -57,59 +46,18 @@ class QianJiAdapter : IAppAdapter {
         get() = "钱迹"
 
 
-    override fun features(): List<BookFeatures> {
-        return if (WorkMode.isXposedOrLSPatch()) {
-            listOf(
-                BookFeatures.MULTI_BOOK,
-                BookFeatures.FEE,
-                BookFeatures.TAG,
-                BookFeatures.DEBT,
-                BookFeatures.ASSET_MANAGE,
-                BookFeatures.MULTI_CURRENCY,
-                BookFeatures.REIMBURSEMENT,
+    override fun features(): List<BookFeatures> = listOf(
+        BookFeatures.MULTI_BOOK,
+        BookFeatures.FEE,
+        BookFeatures.ASSET_MANAGE,
+        BookFeatures.REIMBURSEMENT
+    )
 
-            )
-        } else {
-            listOf(
-                BookFeatures.MULTI_BOOK,
-                BookFeatures.FEE,
-                //   BookFeatures.TAG,
-                //   BookFeatures.LEADING,
-                BookFeatures.ASSET_MANAGE,
-                //  BookFeatures.MULTI_CURRENCY,
-                BookFeatures.REIMBURSEMENT
-            )
-        }
-    }
+    override fun supportSyncAssets() = false
 
+    override fun syncAssets() = Unit
 
-    override fun syncAssets() {
-        if (WorkMode.isOcr()) {
-            return
-        }
-        // Xposed模式下对该接口进行了Hook,支持数据同步功能
-        val uriBuilder = StringBuilder("qianji://publicapi/addbill")
-        uriBuilder.append("?action=").append(BillAction.SYNC_BOOK_CATEGORY_ASSET) //同步资产、账单等数据
-        val intent = Intent(Intent.ACTION_VIEW, uriBuilder.toString().toUri()).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        SystemUtils.startActivityIfResolvable(intent, name)
-    }
-
-
-    override fun syncWaitBills(billAction: BillAction, bookName: String) {
-        if (WorkMode.isOcr()) {
-            return
-        }
-        // Xposed模式下对该接口进行了Hook,支持数据同步功能
-        val uriBuilder = StringBuilder("qianji://publicapi/addbill")
-        uriBuilder.append("?action=").append(billAction) // 同步需要报销和退款的账单
-        uriBuilder.append("&bookName=").append(bookName)
-        val intent = Intent(Intent.ACTION_VIEW, uriBuilder.toString().toUri()).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        SystemUtils.startActivityIfResolvable(intent, name)
-    }
+    override fun syncWaitBills(billAction: BillAction, bookName: String) = Unit
 
     override fun syncBill(billInfoModel: BillInfoModel) {
         // 通过钱迹提供的 Uri-Scheme 完成自动化记账。
@@ -120,13 +68,12 @@ class QianJiAdapter : IAppAdapter {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         Logger.i("目标应用uri：${uriBuilder}")
-        // Xposed 下由 Hook 在钱迹写库成功后标已同步；非 Xposed 没有回执，只能拉起成功即标记
+        // 公开接口没有写入回执，成功拉起钱迹即标记同步。
         SystemUtils.startActivityIfResolvable(intent, name) {
-            if (!WorkMode.isXposedOrLSPatch()) {
-                AppAdapterManager.markSynced(billInfoModel)
-            }
+            AppAdapterManager.markSynced(billInfoModel)
         }
     }
+
     /** 构建钱迹 addbill URI（纯逻辑，便于测试）；负手续费时会把手续费并入 money，与原逻辑一致 */
     internal fun buildSyncUri(billInfoModel: BillInfoModel, qjType: Int, o: QianJiSyncOptions): StringBuilder {
         // 1) 映射账单类型到钱迹类型编码
@@ -238,47 +185,16 @@ class QianJiAdapter : IAppAdapter {
         return uriBuilder
     }
 
-    override fun supportSyncAssets(): Boolean {
-        if (WorkMode.isXposedOrLSPatch()) return true
-        //TODO 初始化钱迹默认资产，只有没有账本和分类的时候才初始化
-
-
-        return false
-    }
-
-    /**
-     * 将内部账单类型映射到钱迹类型编码。
-     * 钱迹支持的类型：
-     * 0 支出、1 收入、2 转账、3 信用卡还款、5 报销
-     * 15-20 为扩展类型（Xposed模式下支持）
-     */
+    /** 仅使用钱迹公开协议支持的类型编码。 */
     internal fun toQianJiType(
         billInfoModel: BillInfoModel,
-        xposed: Boolean = WorkMode.isXposedOrLSPatch(),
         isCredit: (String) -> Boolean = AppAdapterManager::isCreditAccount,
-    ): Int {
-        return when (billInfoModel.type) {
-            BillType.Expend -> 0
-            BillType.Income -> 1
-            BillType.Transfer -> {
-                // 根据目标账户类型判断是否为信用卡还款
-                if (isCredit(billInfoModel.accountNameTo)) {
-                    3 // 信用卡还款
-                } else {
-                    2 // 普通转账
-                }
-            }
-
-            BillType.ExpendReimbursement -> 5
-            BillType.IncomeReimbursement -> if (xposed) 19 else 1
-
-            // Xposed模式下支持的扩展类型
-            BillType.ExpendLending -> if (xposed) 15 else 0
-            BillType.ExpendRepayment -> if (xposed) 16 else 0
-            BillType.IncomeLending -> if (xposed) 17 else 1
-            BillType.IncomeRepayment -> if (xposed) 18 else 1
-            BillType.IncomeRefund -> if (xposed) 20 else 1
-        }
+    ): Int = when (billInfoModel.type) {
+        BillType.Expend, BillType.ExpendLending, BillType.ExpendRepayment -> 0
+        BillType.Income, BillType.IncomeReimbursement, BillType.IncomeLending,
+        BillType.IncomeRepayment, BillType.IncomeRefund -> 1
+        BillType.Transfer -> if (isCredit(billInfoModel.accountNameTo)) 3 else 2
+        BillType.ExpendReimbursement -> 5
     }
 
     /**
@@ -301,7 +217,7 @@ class QianJiAdapter : IAppAdapter {
         return sdf.format(date)
     }
     override fun sleep(): Long {
-        return if (WorkMode.isXposedOrLSPatch()) 200L else 3000L
+        return 3000L
     }
 
 }

@@ -7,7 +7,6 @@ package net.ankio.tap
 
 import android.content.Context
 import android.os.Build
-import android.util.DisplayMetrics
 import android.view.WindowManager
 import kotlin.math.abs
 
@@ -19,7 +18,7 @@ import kotlin.math.abs
 object TapDeviceModelResolver {
 
     /**
-     * @param context 用于读取 [DisplayMetrics] 估计机身高度
+     * @param context 用于读取 屏幕尺寸和像素密度 估计机身高度
      */
     fun resolve(context: Context): TapBuiltinModel {
         val manufacturer = Build.MANUFACTURER.lowercase()
@@ -94,11 +93,9 @@ object TapDeviceModelResolver {
      */
     private fun estimateBodyHeightMm(context: Context): Double {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val dm = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        wm.defaultDisplay.getRealMetrics(dm)
-        val longPx = dm.heightPixels.coerceAtLeast(dm.widthPixels).toDouble()
-        val ydpi = dm.ydpi.toDouble().coerceAtLeast(1.0)
+        val bounds = wm.maximumWindowMetrics.bounds
+        val longPx = maxOf(bounds.height(), bounds.width()).toDouble()
+        val ydpi = context.resources.displayMetrics.ydpi.toDouble().coerceAtLeast(1.0)
         val inches = longPx / ydpi
         return inches * 25.4
     }

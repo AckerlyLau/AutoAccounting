@@ -23,7 +23,7 @@ object AppUtils {
     fun get(pkg: String): AppInfo? {
         try {
             val pm = autoApp.packageManager
-            val applicationInfo = pm.getApplicationInfo(pkg, 0)
+            val applicationInfo = pm.getApplicationInfo(pkg, android.content.pm.PackageManager.ApplicationInfoFlags.of(0))
             return AppInfo(
                 appName = pm.getApplicationLabel(applicationInfo).toString(),
                 packageName = pkg,

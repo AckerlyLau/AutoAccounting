@@ -81,7 +81,6 @@ fun SyncScreen(
         syncSupported = syncVm.syncSupported,
         syncState = syncState,
         appName = syncVm.appName,
-        workModeResId = syncVm.workModeResId,
         onBack = onBack,
         onNext = onNext,
         onTriggerSync = { syncVm.triggerSync() }
@@ -94,7 +93,6 @@ private fun SyncScreenContent(
     syncSupported: Boolean,
     syncState: SyncState,
     appName: String,
-    workModeResId: Int,
     onBack: () -> Unit,
     onNext: () -> Unit,
     onTriggerSync: () -> Unit
@@ -189,7 +187,7 @@ private fun SyncScreenContent(
                             text = stringResource(
                                 R.string.sync_not_supported,
                                 appName,
-                                stringResource(workModeResId)
+                                stringResource(R.string.local_mode_title)
                             ),
                             style = AnkioTheme.textStyles.body1,
                             color = AnkioTheme.colorScheme.onSurface.copy(alpha = 0.72f)
@@ -246,7 +244,6 @@ private fun SyncScreenPreview(
             syncSupported = false,
             syncState = SyncState.NOT_SYNCED,
             appName = "随手记",
-            workModeResId = R.string.ocr_mode_title,
             onBack = {},
             onNext = {},
             onTriggerSync = {}

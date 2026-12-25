@@ -15,6 +15,7 @@
 
 package org.ezbook.server.server
 
+import com.google.gson.JsonParser
 import io.ktor.application.call
 import io.ktor.request.receiveText
 import io.ktor.response.respond
@@ -65,6 +66,25 @@ fun Route.settingRoutes() {
 
             val value = call.receiveText()
             setByInner(key, value)
+            call.respond(ResultModel.ok("OK"))
+        }
+
+        // 校验完整快照后再由 Room 在同一事务中写入，空字符串也是有效设置。
+        post("/setBatch") {
+            val body = call.receiveText()
+            val settings = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
+            if (settings == null || settings.entrySet().any { (key, value) ->
+                    key.isBlank() || !value.isJsonPrimitive || !value.asJsonPrimitive.isString
+                }) {
+                call.respond(ResultModel.error(400, "Expected a map of string settings"))
+                return@post
+            }
+            Db.get().settingDao().insertAll(settings.entrySet().map { (name, item) ->
+                SettingModel().apply {
+                    key = name
+                    value = item.asString
+                }
+            })
             call.respond(ResultModel.ok("OK"))
         }
 

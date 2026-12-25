@@ -29,12 +29,8 @@ class FakeHomeEnv(
     override val appVersion: String = "1.0",
     override var lastCanaryWarningVersion: String = "",
     override var helpDocumentationOpened: Boolean = true,
-    override val skipServerCheck: Boolean = true,
-    var server: List<Result<String?>> = emptyList(),
 ) : HomeEnv {
     override var debugMode = false
-    var calls = 0
-    override suspend fun serverVersion(): Result<String?> = server.getOrElse(calls++) { server.last() }
 }
 
 class HomeViewModelTest {
@@ -70,14 +66,9 @@ class HomeViewModelTest {
         assertNull(vm.notice)
     }
 
-    @Test fun serverChecks() {
-        val mismatch = HomeViewModel(FakeHomeEnv(skipServerCheck = false, server = listOf(Result.success("0.9"))), listOf(0))
-        assertEquals(HomeNotice.ServerMismatch("0.9", "1.0"), mismatch.notice)
-        val ok = HomeViewModel(FakeHomeEnv(skipServerCheck = false, server = listOf(Result.failure(Exception()), Result.success("1.0"))), listOf(0))
-        assertNull(ok.notice)
-        val env = FakeHomeEnv(skipServerCheck = false, server = listOf(Result.failure(Exception())))
-        val down = HomeViewModel(env, listOf(0, 0))
-        assertEquals(HomeNotice.ServerUnreachable, down.notice)
-        assertEquals(3, env.calls)
+    @Test fun localStartupHasNoRemoteVersionPrompt() {
+        val vm = HomeViewModel(FakeHomeEnv())
+        vm.onResume()
+        assertNull(vm.notice)
     }
 }

@@ -23,13 +23,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
-import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.screen.intro.ai.AiScreen
 import net.ankio.auto.ui.screen.intro.app.AppScreen
 import net.ankio.auto.ui.screen.intro.feature.FeatureScreen
 import net.ankio.auto.ui.screen.intro.home.HomeScreen
 import net.ankio.auto.ui.screen.intro.keep.KeepScreen
-import net.ankio.auto.ui.screen.intro.mode.ModeScreen
 import net.ankio.auto.ui.screen.intro.permission.PermissionScreen
 import net.ankio.auto.ui.screen.intro.success.SuccessScreen
 import net.ankio.auto.ui.screen.intro.sync.SyncScreen
@@ -71,16 +69,11 @@ fun IntroScreen(
         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) {
         when (page) {
             IntroPage.HOME -> HomeScreen(
-                onStart = { vm.navigateTo(IntroPage.MODE) }
-            )
-
-            IntroPage.MODE -> ModeScreen(
-                onBack = { vm.navigateTo(IntroPage.HOME) },
-                onNext = { vm.navigateTo(IntroPage.PERMISSION) }
+                onStart = { vm.navigateTo(IntroPage.PERMISSION) }
             )
 
             IntroPage.PERMISSION -> PermissionScreen(
-                onBack = { vm.navigateTo(IntroPage.MODE) },
+                onBack = { vm.navigateTo(IntroPage.HOME) },
                 onNext = { vm.navigateTo(IntroPage.KEEP) }
             )
 
@@ -124,11 +117,7 @@ fun IntroScreen(
 
 @androidx.compose.runtime.Composable
 private fun introSummaryText(): String {
-    val mode = androidx.compose.ui.res.stringResource(when (net.ankio.auto.utils.PrefManager.workMode) {
-        net.ankio.auto.constant.WorkMode.Xposed -> net.ankio.auto.R.string.xposed_mode_title
-        net.ankio.auto.constant.WorkMode.LSPatch -> net.ankio.auto.R.string.lspatch_mode_title
-        else -> net.ankio.auto.R.string.ocr_mode_title
-    })
+    val mode = androidx.compose.ui.res.stringResource(net.ankio.auto.R.string.local_mode_title)
     val app = net.ankio.auto.adapter.AppAdapterManager.adapterList()
         .firstOrNull { it.pkg == net.ankio.auto.utils.PrefManager.bookApp }?.name
     val ai = androidx.compose.ui.res.stringResource(

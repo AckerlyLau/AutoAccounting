@@ -27,6 +27,9 @@ interface SettingDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(setting: SettingModel)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(list: List<SettingModel>)
+
     @Update
     suspend fun update(setting: SettingModel)
 

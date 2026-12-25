@@ -3,9 +3,7 @@ package net.ankio.auto.utils
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import com.tencent.bugly.crashreport.CrashReport
 import net.ankio.auto.BuildConfig
-import net.ankio.auto.autoApp
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.activity.ErrorActivity
 import java.io.File
@@ -83,9 +81,6 @@ class ExceptionHandler private constructor(private val context: Context) :
         val msg = buildExceptionLog(e, "主线程未捕获异常")
         Logger.e("Handler UncaughtException", e)
         saveLogToLocal(context, msg)
-        // Bugly 上报（尊重用户「发送错误报告」开关）
-        if (!PrefManager.debugMode && PrefManager.sendErrorReport)
-            CrashReport.postCatchedException(e)
 
         // 跳转错误界面
         try {

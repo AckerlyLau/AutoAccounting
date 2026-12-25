@@ -23,6 +23,7 @@ import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.db.Db
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.tools.SettingUtils
+import org.ezbook.server.tools.removeMarkdown
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 class AssetTool {
@@ -90,7 +91,7 @@ Input:
 
         // 解析 AI 响应为 JSON，如失败则记录错误并返回空
         return runCatchingExceptCancel {
-            val resp = AiManager.getInstance().request(prompt, user).getOrThrow()
+            val resp = AiManager.getInstance().request(prompt, user).getOrThrow().removeMarkdown()
             // 打印原始响应（严格JSON预期），便于快速定位问题
             ServerLog.d("AI资产匹配原始响应：$resp")
             Gson().fromJson(resp, JsonObject::class.java)

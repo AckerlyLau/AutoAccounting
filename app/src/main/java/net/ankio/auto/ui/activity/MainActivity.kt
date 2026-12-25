@@ -17,7 +17,6 @@ package net.ankio.auto.ui.activity
 
 import android.os.Bundle
 import androidx.compose.runtime.Composable
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.service.CoreService
 import net.ankio.auto.service.LocalServerManager
 import net.ankio.auto.storage.Logger
@@ -29,19 +28,17 @@ import net.ankio.auto.utils.PrefManager
  * 应用主入口 Activity。
  *
  * 负责：
- * - 在非 Xposed 工作模式下启动核心服务 CoreService。
+ * - 按保活设置启动本地服务。
  * - 展示引导流程，引导完成后跳转到 HomeActivity。
  */
 class MainActivity : BaseComposeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (WorkMode.isOcrOrLSPatch()) {
-            if (PrefManager.noForegroundService) {
-                LocalServerManager.ensureStarted(this)
-            } else {
-                CoreService.start(this, intent)
-            }
+        if (PrefManager.noForegroundService) {
+            LocalServerManager.ensureStarted(this)
+        } else {
+            CoreService.start(this, intent)
         }
     }
 

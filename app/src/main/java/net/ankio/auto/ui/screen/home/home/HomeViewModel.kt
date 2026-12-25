@@ -19,16 +19,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** 首页启动时可能弹出的提示（按优先级排队，一次只显示一个） */
 sealed interface HomeNotice {
     data object Canary : HomeNotice
     data object HelpDoc : HomeNotice
-    data class ServerMismatch(val serverVersion: String, val appVersion: String) : HomeNotice
-    data object ServerUnreachable : HomeNotice
 }
 
 /** 首页依赖的偏好与环境，便于测试替换 */
@@ -37,19 +32,12 @@ interface HomeEnv {
     var lastCanaryWarningVersion: String
     var helpDocumentationOpened: Boolean
     var debugMode: Boolean
-    /** OCR / LSPatch 模式不检查本地服务 */
-    val skipServerCheck: Boolean
-    /** 本地服务版本，失败返回 failure */
-    suspend fun serverVersion(): Result<String?>
 }
 
 fun shouldWarnCanary(appVersion: String, lastWarned: String) =
     appVersion.contains("Canary") && lastWarned != appVersion
 
-class HomeViewModel(
-    private val env: HomeEnv,
-    private val retryDelays: List<Long> = listOf(3000L, 10000L, 30000L),
-) : ViewModel() {
+class HomeViewModel(private val env: HomeEnv) : ViewModel() {
     private val queue = ArrayDeque<HomeNotice>()
     var notice by mutableStateOf<HomeNotice?>(null); private set
 
@@ -58,20 +46,6 @@ class HomeViewModel(
             env.lastCanaryWarningVersion = env.appVersion
             enqueue(HomeNotice.Canary)
         }
-        if (!env.skipServerCheck) viewModelScope.launch { checkServer() }
-    }
-
-    private suspend fun checkServer() {
-        for (attempt in 0..retryDelays.size) {
-            val r = env.serverVersion()
-            if (r.isSuccess) {
-                val v = r.getOrNull().orEmpty()
-                if (v != env.appVersion) enqueue(HomeNotice.ServerMismatch(v, env.appVersion))
-                return
-            }
-            if (attempt < retryDelays.size) delay(retryDelays[attempt])
-        }
-        enqueue(HomeNotice.ServerUnreachable)
     }
 
     /** 每次回到首页：未读过帮助文档则提醒 */

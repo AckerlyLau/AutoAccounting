@@ -24,22 +24,13 @@
 -keepclassmembers class kotlin.Metadata {    public <methods>;}
 
 
-#bugly
--dontwarn com.tencent.bugly.**
--keep public class com.tencent.bugly.**{*;}
 # ===== Release R8：仅压缩/优化，不混淆 =====
 -dontobfuscate
 -keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable
 
-# 本项目代码：Xposed 入口（assets/xposed_init）与 Hook 经反射加载，服务端模型经 Gson 反射，
-# ModuleProbe.active() 被 Hook 替换返回值 —— 整体保留，仅对三方库做 tree-shaking
+# 服务端模型及应用内反射入口
 -keep class net.ankio.** { *; }
 -keep class org.ezbook.** { *; }
-
-# Xposed API 为 compileOnly，运行时由框架提供
--keep class de.robv.android.xposed.** { *; }
--dontwarn de.robv.android.xposed.**
--dontwarn android.app.AndroidAppHelper
 
 # QuickJS：JNI 回调 Java（FindClass/GetMethodID）
 -keep class com.shiqi.quickjs.** { *; }
@@ -82,7 +73,7 @@
 -dontwarn java.lang.management.**
 -dontwarn io.micrometer.**
 
-# MMKV / Toaster / zip4j / xmltojson
+# MMKV / Toaster / zip4j
 -keep class com.tencent.mmkv.** { *; }
 -keep class com.hjq.toast.** { *; }
 -dontwarn net.lingala.zip4j.**

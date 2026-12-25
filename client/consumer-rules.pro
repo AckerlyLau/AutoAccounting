@@ -1,1 +1,0 @@
--keep class net.ankio.auto.http.ModuleProbe { *; }

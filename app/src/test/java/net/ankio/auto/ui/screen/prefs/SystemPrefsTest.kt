@@ -51,7 +51,7 @@ class SystemPrefsTest {
     }
 
     @Test fun oldThemePrefsRemovedAndClear() {
-        listOf("themeColor", "followSystemAccent", "darkTheme", "blackDarkTheme").forEach { k ->
+        listOf("themeColor", "followSystemAccent", "darkTheme", "blackDarkTheme", "sendErrorReport").forEach { k ->
             assertTrue(k, runCatching { c.find(k) }.isFailure)
         }
         c.click(c.find("clearDatabase"))

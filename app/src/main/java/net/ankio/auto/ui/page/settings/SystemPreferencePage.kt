@@ -24,7 +24,6 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.autoApp
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.api.DatabaseAPI
 import net.ankio.auto.service.CoreService
 import net.ankio.auto.service.LocalServerManager
@@ -58,12 +57,11 @@ class SystemPreferencePage : PrefsPage() {
             RecentsUtils.apply(requireActivity(), enabled)
         }
         override fun applyKeepAliveOverlay(enabled: Boolean) {
-            if (WorkMode.isOcrOrLSPatch() && CoreService.isRunning(requireContext())) {
+            if (CoreService.isRunning(requireContext())) {
                 CoreService.restart(requireActivity())
             }
         }
         override fun applyNoForegroundService(enabled: Boolean) {
-            if (!WorkMode.isOcrOrLSPatch()) return
             if (enabled) {
                 LocalServerManager.ensureStarted(autoApp)
                 CoreService.stop(requireContext())

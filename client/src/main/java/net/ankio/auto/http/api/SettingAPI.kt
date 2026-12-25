@@ -50,6 +50,17 @@ object SettingAPI {
         }
     }
 
+    suspend fun setBatch(settings: Map<String, String>): Boolean = withContext(Dispatchers.IO) {
+        runCatchingExceptCancel {
+            val response = LocalNetwork.post<String>("setting/setBatch", Gson().toJson(settings)).getOrThrow()
+            check(response.code == 200) { response.msg }
+            true
+        }.getOrElse {
+            Logger.e("setBatch error: ${it.message}", it)
+            false
+        }
+    }
+
     suspend fun clearDatabase() = withContext(Dispatchers.IO) {
 
         runCatchingExceptCancel {

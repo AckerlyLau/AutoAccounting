@@ -19,25 +19,30 @@ import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.service.CoreService
 import net.ankio.auto.service.LocalServerManager
-import net.ankio.auto.service.OcrService
 import net.ankio.auto.update.AppUpdateHelper
 import net.ankio.auto.update.RuleUpdateHelper
 import net.ankio.auto.utils.PrefManager
-import net.ankio.auto.http.ModuleProbe
 import java.util.Locale
 
-class StatusCardViewModel : ViewModel() {
+class StatusCardViewModel(
+    private val isCoreRunning: (Context) -> Boolean = { CoreService.isRunning(it) },
+    private val isLocalRunning: () -> Boolean = LocalServerManager::isRunning,
+    private val awaitLocalReady: suspend (Context, Long) -> Boolean = LocalServerManager::awaitReady,
+) : ViewModel() {
+    private var refreshJob: Job? = null
+
     val isActive = mutableStateOf(false)
-    /** 悬浮窗权限缺失（各模式记账弹窗都依赖） */
+    /** 悬浮窗权限缺失 */
     val missingOverlay = mutableStateOf(false)
     val versionName = mutableStateOf(BuildConfig.VERSION_NAME)
-    val workMode = mutableStateOf(PrefManager.workMode)
     val debugMode = mutableStateOf(PrefManager.debugMode)
     val ruleVersion = mutableStateOf(PrefManager.ruleVersion)
     val ruleUpdate = mutableStateOf(PrefManager.ruleUpdate)
@@ -45,26 +50,39 @@ class StatusCardViewModel : ViewModel() {
     val channelText = mutableStateOf("")
 
     fun refresh(context: Context) {
+        refreshServiceStatus(context.applicationContext)
         val latestChannel = PrefManager.appChannel.lowercase(Locale.getDefault())
-        val noFgs = PrefManager.noForegroundService
-        isActive.value = when (PrefManager.workMode) {
-            WorkMode.Ocr -> if (noFgs) LocalServerManager.isRunning() else OcrService.serverStarted
-            WorkMode.LSPatch -> if (noFgs) LocalServerManager.isRunning() else CoreService.isRunning(context)
-            WorkMode.Xposed -> ModuleProbe.active()
-        }
-        if (WorkMode.isOcrOrLSPatch() && noFgs && !isActive.value) {
-            viewModelScope.launch {
-                isActive.value = LocalServerManager.awaitReady(context, timeoutMs = 5_000L)
-            }
-        }
         missingOverlay.value = !android.provider.Settings.canDrawOverlays(context)
         versionName.value = BuildConfig.VERSION_NAME
-        workMode.value = PrefManager.workMode
         debugMode.value = PrefManager.debugMode
         ruleVersion.value = PrefManager.ruleVersion
         ruleUpdate.value = PrefManager.ruleUpdate
         channelValue.value = latestChannel
         channelText.value = resolveChannelText(context, latestChannel)
+    }
+
+    private fun refreshServiceStatus(context: Context) {
+        refreshJob?.cancel()
+        val noForegroundService = PrefManager.noForegroundService
+        val serviceActive = noForegroundService || isCoreRunning(context)
+        isActive.value = serviceActive && isLocalRunning()
+        if (isActive.value) return
+
+        refreshJob = viewModelScope.launch {
+            // awaitReady 会按需启动本地服务，前台模式必须先等 CoreService 启动。
+            if (!serviceActive && !awaitCoreService(context)) return@launch
+            val ready = awaitLocalReady(context, 5_000L)
+            ensureActive()
+            isActive.value = ready && (noForegroundService || isCoreRunning(context))
+        }
+    }
+
+    private suspend fun awaitCoreService(context: Context): Boolean {
+        repeat(20) {
+            delay(150L)
+            if (isCoreRunning(context)) return true
+        }
+        return false
     }
 
     fun checkAppUpdate(context: Context, fromUser: Boolean) {

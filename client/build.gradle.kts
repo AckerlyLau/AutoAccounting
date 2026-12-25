@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.kotlinAndroid)
 }
 
-/** 本地服务（127.0.0.1:52045）的 HTTP 客户端：App 与 Xposed 钩子共用 */
+/** 本地服务（127.0.0.1:52045）的 HTTP 客户端：供应用进程内各组件使用 */
 android {
     namespace = "net.ankio.auto.client"
     compileSdk {
@@ -12,8 +12,7 @@ android {
         }
     }
     defaultConfig {
-        minSdk = 29
-        consumerProguardFiles("consumer-rules.pro")
+        minSdk = 35
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21

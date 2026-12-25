@@ -57,7 +57,7 @@ abstract class BaseLogger : ILogger {
         }
 
         logcatFormater(priority, file, line, msg, tr)?.let {
-            // 如果设置了扩展打印器（如 XposedBridge.log），则只使用扩展打印器
+            // 如果设置了扩展打印器，则只使用扩展打印器
             // 避免重复输出到系统日志
             if (extendLoggerPrinter != null) {
                 extendLoggerPrinter?.invoke(it)

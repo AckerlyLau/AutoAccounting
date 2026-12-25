@@ -53,9 +53,7 @@ class PrefManagerTest {
     }
 
     @Test fun everySettingRoundTripsAndUsesItsOwnKey() {
-        // 已废弃、固定返回常量的设置项
-        val intentionallyConstant = setOf("OcrAuthMode")
-        val all = props().filter { it.name !in intentionallyConstant }
+        val all = props()
         assertTrue("应发现大量设置项，实际 ${all.size}", all.size > 40)
         val mismatched = mutableListOf<String>()
         val keyOwners = mutableMapOf<String, MutableList<String>>()

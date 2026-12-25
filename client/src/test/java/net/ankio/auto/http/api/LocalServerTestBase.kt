@@ -29,12 +29,16 @@ abstract class LocalServerTestBase {
     protected lateinit var db: AppDatabase
     private lateinit var engine: ApplicationEngine
     private val defaultBase = LocalNetwork.baseUrl
+    private val serverToken = Server.authToken
+    private val clientToken = LocalNetwork.authToken
 
     @Before fun startServer() {
         app = ApplicationProvider.getApplicationContext()
         Server.application = app
         db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
         Db.useForTest(db)
+        Server.authToken = "integration-token"
+        LocalNetwork.authToken = Server.authToken
         val port = ServerSocket(0).use { it.localPort }
         engine = embeddedServer(Netty, port = port, host = "127.0.0.1") { module(app) }.start(wait = false)
         LocalNetwork.baseUrl = "http://127.0.0.1:$port"
@@ -43,6 +47,8 @@ abstract class LocalServerTestBase {
     @After fun stopServer() {
         engine.stop(0, 500)
         LocalNetwork.baseUrl = defaultBase
+        Server.authToken = serverToken
+        LocalNetwork.authToken = clientToken
         db.close()
     }
 }

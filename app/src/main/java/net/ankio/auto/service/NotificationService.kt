@@ -27,13 +27,11 @@ import com.google.gson.JsonObject
 import net.ankio.auto.App
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.autoApp
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.api.JsAPI
 import net.ankio.auto.service.api.IService
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.DataType
-import org.ezbook.server.tools.MD5HashTable
 
 class NotificationService : NotificationListenerService() {
 
@@ -65,7 +63,6 @@ class NotificationService : NotificationListenerService() {
     /** 系统绑定通知监听（如开机后）时确保核心服务已启动，否则通知无法被本地服务处理 */
     override fun onListenerConnected() {
         super.onListenerConnected()
-        if (WorkMode.isXposed()) return
         CoreService.startFromBackground(this, "listener connected")
     }
 
@@ -73,7 +70,6 @@ class NotificationService : NotificationListenerService() {
      * 监听断开
      */
     override fun onListenerDisconnected() {
-        if (WorkMode.isXposed()) return
         // 通知侦听器断开连接 - 请求重新绑定本服务实现类
         requestRebind(
             ComponentName(
@@ -126,22 +122,18 @@ class NotificationService : NotificationListenerService() {
                 addProperty("t", System.currentTimeMillis())
             }
             App.launch {
-                LocalServerManager.awaitReady()
                 val result = JsAPI.analysis(DataType.DATA, Gson().toJson(json), "com.android.phone")
                 Logger.d("SMS analysis result: ${result.data?.billInfoModel}")
             }
-            // Analyze.start(DataType.DATA, Gson().toJson(json), "com.android.phone")
         } else {
             val json = JsonObject()
             json.addProperty("title", title)
             json.addProperty("text", text)
             json.addProperty("t", System.currentTimeMillis())
             App.launch {
-                LocalServerManager.awaitReady()
                 val result = JsAPI.analysis(DataType.NOTICE, Gson().toJson(json), pkg)
                 Logger.d("Notice analysis result: pkg=$pkg, bill=${result.data?.billInfoModel}")
             }
-            //  Analyze.start(DataType.NOTICE, Gson().toJson(json), pkg)
         }
 
     }

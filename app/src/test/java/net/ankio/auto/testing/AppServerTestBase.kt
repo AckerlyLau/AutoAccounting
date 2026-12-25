@@ -37,6 +37,8 @@ abstract class AppServerTestBase {
         CacheManager.clear()
         net.ankio.theme.ThemeSettings.init(app)
         Server.application = app
+        Server.authToken = "app-integration-token"
+        LocalNetwork.authToken = Server.authToken
         net.ankio.auto.utils.SystemUtils.init(app)
         db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
         Db.useForTest(db)
@@ -56,6 +58,8 @@ abstract class AppServerTestBase {
         engine.stop(0, 500)
         license.shutdown()
         LocalNetwork.baseUrl = defaultLocal
+        LocalNetwork.authToken = ""
+        Server.authToken = ""
         LicenseNetwork.url = defaultLicense
         db.close()
     }

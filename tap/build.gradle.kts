@@ -15,7 +15,7 @@ android {
     }
 
     defaultConfig {
-        minSdk = 29
+        minSdk = 35
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")

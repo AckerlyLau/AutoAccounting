@@ -1,14 +1,6 @@
-[submodule "shell"]
-	path = shell
-	url = https://github.com/android-kotlin-ui/shell.git
-	branch = main
 [submodule "theme"]
 	path = theme
 	url = https://github.com/android-kotlin-ui/theme.git
-	branch = main
-[submodule "XposedLib"]
-	path = xposed
-	url = https://github.com/android-kotlin-ui/xposed.git
 	branch = main
 [submodule "ai"]
 	path = ai

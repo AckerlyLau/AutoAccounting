@@ -15,13 +15,10 @@
 
 package net.ankio.auto.ui.utils
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Point
-import android.os.Build
 import android.util.TypedValue
-import android.view.Display
 import android.view.WindowInsets
 import android.view.WindowManager
 import net.ankio.auto.autoApp
@@ -37,73 +34,14 @@ import net.ankio.auto.autoApp
  */
 object DisplayUtils {
 
-    // 使用 @Volatile 确保多线程安全
-    @Volatile
-    private var navHeight: Int = -1
+    private fun windowMetrics(context: Context) =
+        (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics
 
-    @Volatile
-    private var statusHeight: Int = -1
+    fun getNavigationBarHeight(context: Context): Int =
+        windowMetrics(context).windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
 
-    /**
-     * 获取导航栏高度
-     * @param context 上下文对象
-     * @return 导航栏高度（像素）
-     */
-    fun getNavigationBarHeight(context: Context): Int {
-        if (navHeight < 0) {
-            synchronized(this) {
-                if (navHeight < 0) {  // 双重检查锁定
-                    navHeight = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        val windowManager =
-                            context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                        windowManager.currentWindowMetrics.windowInsets
-                            .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
-                    } else {
-                        getApi29NavigationBarHeight(context)
-                    }
-                }
-            }
-        }
-        return navHeight
-    }
-
-    /**
-     * 获取状态栏高度
-     * @param context 上下文对象
-     * @return 状态栏高度（像素）
-     */
-    fun getStatusBarHeight(context: Context): Int {
-        if (statusHeight < 0) {
-            synchronized(this) {
-                if (statusHeight < 0) {  // 双重检查锁定
-                    statusHeight = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        val windowManager =
-                            context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                        windowManager.currentWindowMetrics.windowInsets
-                            .getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
-                    } else {
-                        getApi29StatusBarHeight(context)
-                    }
-                }
-            }
-        }
-        return statusHeight
-    }
-
-    // API 29 has no supported Context-only WindowMetrics inset API.
-    @SuppressLint("DiscouragedApi", "InternalInsetResource")
-    private fun getApi29NavigationBarHeight(context: Context): Int {
-        val resourceId =
-            context.resources.getIdentifier("navigation_bar_height", "dimen", "android")
-        return if (resourceId > 0) context.resources.getDimensionPixelSize(resourceId) else 0
-    }
-
-    // API 29 has no supported Context-only WindowMetrics inset API.
-    @SuppressLint("DiscouragedApi", "InternalInsetResource")
-    private fun getApi29StatusBarHeight(context: Context): Int {
-        val resourceId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (resourceId > 0) context.resources.getDimensionPixelSize(resourceId) else 0
-    }
+    fun getStatusBarHeight(context: Context): Int =
+        windowMetrics(context).windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
 
     /**
      * 判断当前窗口是否为横屏模式
@@ -156,29 +94,12 @@ object DisplayUtils {
      * 获取真实屏幕尺寸（包括状态栏和导航栏）
      *
      * 此方法会返回设备屏幕的完整尺寸，包括系统装饰（状态栏、导航栏等）。
-     * 对于不同的Android版本，使用不同的API来确保兼容性。
      *
      * @param context 上下文对象
      * @return Point对象，包含屏幕的宽度(x)和高度(y)，单位为像素
      */
     fun getRealScreenSize(context: Context): Point {
-        val screenSize = Point()
-        val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-
-        @Suppress("DEPRECATION")
-        windowManager?.let { wm ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                // Android 11 (API 30) 及以上版本使用新的 API
-                val bounds = wm.currentWindowMetrics.bounds
-                screenSize.x = bounds.width()
-                screenSize.y = bounds.height()
-            } else {
-                // 低版本使用已弃用但仍可用的 API
-                val display = wm.defaultDisplay
-                display.getRealSize(screenSize)
-            }
-        }
-
-        return screenSize
+        val bounds = windowMetrics(context).bounds
+        return Point(bounds.width(), bounds.height())
     }
 }

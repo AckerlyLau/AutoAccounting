@@ -19,14 +19,13 @@ class CoreServiceAutoStartTest {
     private val app: Application = ApplicationProvider.getApplicationContext()
 
     @Test fun decision() {
-        assertTrue(CoreService.shouldAutoStart(ocrOrLsp = true, running = false))
-        assertFalse(CoreService.shouldAutoStart(ocrOrLsp = true, running = true))
-        assertFalse(CoreService.shouldAutoStart(ocrOrLsp = false, running = false))
-        assertFalse(CoreService.shouldAutoStart(ocrOrLsp = true, running = false, noForegroundService = true))
+        assertTrue(CoreService.shouldAutoStart(running = false))
+        assertFalse(CoreService.shouldAutoStart(running = true))
+        assertFalse(CoreService.shouldAutoStart(running = false, noForegroundService = true))
     }
 
-    @Test fun startsCoreServiceInOcrMode() {
-        assertTrue(CoreService.startFromBackground(app, "test", ocrOrLsp = true, noForegroundService = false))
+    @Test fun startsCoreServiceByDefault() {
+        assertTrue(CoreService.startFromBackground(app, "test", noForegroundService = false))
         val started = shadowOf(app).nextStartedService
         assertEquals(CoreService::class.java.name, started.component?.className)
     }
@@ -34,8 +33,9 @@ class CoreServiceAutoStartTest {
     @Test fun skipsCoreServiceInNoForegroundMode() {
         val origLauncher = BackgroundHttpService.launcher
         try {
-            BackgroundHttpService.launcher = { /* no-op in unit test */ }
-            assertFalse(CoreService.startFromBackground(app, "test", ocrOrLsp = true, noForegroundService = true))
+            BackgroundHttpService.launcher = { /* 启动请求保持待处理，避免真实绑定端口 */ }
+            assertFalse(CoreService.startFromBackground(app, "test", noForegroundService = true))
+            assertTrue(LocalServerManager.isActiveOrStarting())
             assertNull(shadowOf(app).nextStartedService)
         } finally {
             BackgroundHttpService.launcher = origLauncher
@@ -43,8 +43,5 @@ class CoreServiceAutoStartTest {
         }
     }
 
-    @Test fun doesNothingInXposedMode() {
-        assertFalse(CoreService.startFromBackground(app, "test", ocrOrLsp = false, noForegroundService = false))
-        assertNull(shadowOf(app).nextStartedService)
-    }
+
 }

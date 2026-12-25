@@ -17,7 +17,6 @@ package net.ankio.auto.adapter
 
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.App
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.api.AssetsAPI
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.BookNameAPI
@@ -30,7 +29,6 @@ import org.ezbook.server.db.model.BillInfoModel
  * 记账应用适配器管理器。
  *
  * 职责：
- * - 根据当前工作模式（OCR / Xposed）提供便捷判断方法。
  * - 提供受支持的记账应用适配器列表。
  * - 根据用户在偏好设置中选择的记账应用，返回对应的适配器实例；若未匹配到则回退为仅记录到本应用的 `AutoAdapter`。
  */

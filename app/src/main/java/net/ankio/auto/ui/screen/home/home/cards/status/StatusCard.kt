@@ -45,7 +45,6 @@ import net.ankio.theme.PreviewAllThemes
 import net.ankio.theme.ThemePreviewConfig
 import net.ankio.theme.ThemePreviewParameterProvider
 import net.ankio.theme.compat.ThemeText
-import java.util.Locale
 
 object StatusCardTags {
     const val STATUS = "status:row"
@@ -63,7 +62,6 @@ fun StatusCardContent(
     val missingOverlay by vm.missingOverlay
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val versionName by vm.versionName
-    val workMode by vm.workMode
     val debugMode by vm.debugMode
     val ruleVersion by vm.ruleVersion
     val ruleUpdate by vm.ruleUpdate
@@ -72,7 +70,6 @@ fun StatusCardContent(
     StatusCardContent(
         isActive = isActive,
         versionName = versionName,
-        workModeName = workMode.name,
         debugMode = debugMode,
         ruleVersion = ruleVersion,
         ruleUpdate = ruleUpdate,
@@ -106,7 +103,6 @@ internal fun homeStatus(isActive: Boolean, missingOverlay: Boolean): HomeStatus 
 internal fun StatusCardContent(
     isActive: Boolean,
     versionName: String,
-    workModeName: String,
     debugMode: Boolean,
     ruleVersion: String,
     ruleUpdate: String,
@@ -118,7 +114,6 @@ internal fun StatusCardContent(
 ) {
     val d = AnkioTheme.design
     val status = homeStatus(isActive, missingOverlay)
-    val mode = workModeName.uppercase(Locale.getDefault())
     DesignCard {
         Row(
             Modifier.fillMaxWidth().testTag(StatusCardTags.STATUS)
@@ -139,9 +134,9 @@ internal fun StatusCardContent(
                 )
                 ThemeText(
                     when (status) {
-                        HomeStatus.RUNNING -> stringResource(R.string.home_status_running_desc, mode)
+                        HomeStatus.RUNNING -> stringResource(R.string.home_status_running_desc)
                         HomeStatus.MISSING_PERMISSION -> stringResource(R.string.home_status_missing_overlay_desc)
-                        HomeStatus.INACTIVE -> stringResource(R.string.home_status_inactive_desc, mode)
+                        HomeStatus.INACTIVE -> stringResource(R.string.home_status_inactive_desc)
                     },
                     d.type.rowSub, d.colors.muted,
                 )
@@ -176,7 +171,6 @@ private fun StatusCardPreview(
         StatusCardContent(
             isActive = true,
             versionName = "2.6.0",
-            workModeName = "OCR",
             debugMode = true,
             ruleVersion = "v2026.03",
             ruleUpdate = "2026-03-16",

@@ -5,15 +5,15 @@
 
 package net.ankio.auto.service
 
+import android.app.Application
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.autoApp
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.LocalNetwork
 import net.ankio.auto.storage.Logger
-import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.Server
 import org.ezbook.server.engine.JsNativeLoader
 
@@ -40,7 +40,7 @@ object LocalServerManager {
     @Volatile
     private var readyDeferred: CompletableDeferred<Boolean> = CompletableDeferred()
 
-    /** 本地服务是否已启动（或正在后台初始化中） */
+    /** 本进程是否已经成功绑定端口 */
     fun isRunning(): Boolean = started
 
     /** 是否正在启动或已运行 */
@@ -50,11 +50,6 @@ object LocalServerManager {
      * 确保本地 52045 服务在后台线程启动（幂等）。
      */
     fun ensureStarted(context: Context = autoApp) {
-        if (!WorkMode.isOcrOrLSPatch()) {
-            Logger.d("LocalServerManager: skipped for workMode=${PrefManager.workMode}")
-            return
-        }
-
         val deferredToComplete: CompletableDeferred<Boolean>
         synchronized(lock) {
             if (started || starting) return
@@ -65,28 +60,18 @@ object LocalServerManager {
             deferredToComplete = readyDeferred
         }
 
-        val appCtx = context.applicationContext
+        val appCtx = context.applicationContext as Application
         BackgroundHttpService.launcher {
             startOnWorker(appCtx, deferredToComplete)
         }
     }
 
-    private fun startOnWorker(context: Context, deferred: CompletableDeferred<Boolean>) {
+    private fun startOnWorker(context: Application, deferred: CompletableDeferred<Boolean>) {
         try {
-            if (Server.isPortOccupied()) {
-                Logger.d("LocalServerManager: port ${Server.PORT} already occupied, marking ready")
-                synchronized(lock) {
-                    started = true
-                    starting = false
-                }
-                deferred.complete(true)
-                return
-            }
-
-            Logger.d("LocalServerManager: starting local server in app process")
-            val apkPath = context.packageManager
-                .getApplicationInfo(BuildConfig.APPLICATION_ID, 0)
-                .sourceDir
+            // 以本进程实际绑定成功为准，端口已被占用时不可向其他进程发送令牌或账单。
+            // 启动期间只写 Logcat，避免应用日志通过尚未就绪的 HTTP 服务写入数据库。
+            Log.d("LocalServerManager", "Starting local server in app process")
+            val apkPath = context.applicationInfo.sourceDir
 
             Server.packageName = BuildConfig.APPLICATION_ID
             Server.versionName = BuildConfig.VERSION_NAME
@@ -94,10 +79,10 @@ object LocalServerManager {
             Server.debugPackage = BuildConfig.DEBUG
 
             JsNativeLoader.load(apkPath) { msg, tr ->
-                if (tr == null) Logger.d(msg) else Logger.e(msg, tr)
+                if (tr == null) Log.d("LocalServerManager", msg) else Log.e("LocalServerManager", msg, tr)
             }
 
-            val server = Server(autoApp)
+            val server = Server(context)
             server.startServer()
 
             val shouldStopImmediately: Boolean
@@ -120,7 +105,7 @@ object LocalServerManager {
                 deferred.complete(true)
             }
         } catch (e: Throwable) {
-            Logger.e("LocalServerManager: start failed: ${e.message}", e)
+            Log.e("LocalServerManager", "Start failed", e)
             synchronized(lock) {
                 starting = false
                 started = false
@@ -130,10 +115,9 @@ object LocalServerManager {
     }
 
     /**
-     * 等待本地服务就绪；若处于 Xposed 模式或测试覆盖了 [LocalNetwork.baseUrl] 则直接返回 true。
+     * 等待本地服务就绪；若测试覆盖了 [LocalNetwork.baseUrl] 则直接返回 true。
      */
     suspend fun awaitReady(context: Context = autoApp, timeoutMs: Long = 10_000L): Boolean {
-        if (!WorkMode.isOcrOrLSPatch()) return true
         if (LocalNetwork.baseUrl != "http://127.0.0.1:${Server.PORT}") return true
         if (started) return true
 
@@ -143,7 +127,7 @@ object LocalServerManager {
     }
 
     /**
-     * 停止本地服务（例如切换至 Xposed 模式时调用）。
+     * 停止本地服务。
      */
     fun stop() {
         val serverToStop: Server?

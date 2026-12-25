@@ -18,16 +18,14 @@ package net.ankio.auto.utils
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.os.Build
 
 /**
  * PackageManager 兼容性工具类
- * 统一处理不同 Android 版本的 API 差异，消除重复的版本判断代码
  */
 object PackageManagerCompat {
 
     /**
-     * 获取包信息，兼容不同API版本
+     * 获取包信息
      * @param packageManager PackageManager实例
      * @param packageName 包名
      * @param flags 标志位，默认为0
@@ -39,20 +37,12 @@ object PackageManagerCompat {
         flags: Long = 0
     ): PackageInfo? {
         return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                packageManager.getPackageInfo(
-                    packageName,
-                    PackageManager.PackageInfoFlags.of(flags)
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                packageManager.getPackageInfo(packageName, flags.toInt())
-            }
+            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags))
         }.getOrNull()
     }
 
     /**
-     * 获取应用信息，兼容不同API版本
+     * 获取应用信息
      * @param packageManager PackageManager实例
      * @param packageName 包名
      * @param flags 标志位，默认为0
@@ -64,15 +54,7 @@ object PackageManagerCompat {
         flags: Long = 0
     ): ApplicationInfo? {
         return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                packageManager.getApplicationInfo(
-                    packageName,
-                    PackageManager.ApplicationInfoFlags.of(flags)
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                packageManager.getApplicationInfo(packageName, flags.toInt())
-            }
+            packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(flags))
         }.getOrNull()
     }
 

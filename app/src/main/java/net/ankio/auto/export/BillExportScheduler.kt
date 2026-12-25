@@ -4,7 +4,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -56,7 +55,7 @@ object BillExportScheduler {
         if (!next.isAfter(now)) next = next.plusDays(1)
         val pending = alarmIntent(context, offset, requestCode)
         val millis = next.toInstant().toEpochMilli()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager.canScheduleExactAlarms()) {
+        if (manager.canScheduleExactAlarms()) {
             manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pending)
         } else {
             manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pending)

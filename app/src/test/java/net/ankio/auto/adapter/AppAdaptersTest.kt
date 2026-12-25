@@ -71,6 +71,32 @@ class AppAdaptersTest {
         assertEquals("收入", u.getQueryParameter("parentCategory")); assertEquals("餐饮", u.getQueryParameter("childCategory"))
     }
 
+    @Test fun yiMuTransferAndRepaymentIncludeBookAndTags() {
+        for ((type, expected) in listOf(BillType.Transfer to "transfer", BillType.ExpendRepayment to "repayment")) {
+            val bill = bill(type).apply { accountNameTo = "储蓄卡"; bookName = "家庭 & 日常" }
+            val uri = YiMuAdapter().buildTransferRepaymentUri(bill) { false }
+            assertEquals(expected, uri.getQueryParameter("type"))
+            assertEquals("家庭 & 日常", uri.getQueryParameter("bookName"))
+            assertEquals("a,b", uri.getQueryParameter("tags"))
+            assertEquals("微信", uri.getQueryParameter("fromAsset"))
+            assertEquals("储蓄卡", uri.getQueryParameter("toAsset"))
+        }
+    }
+
+    @Test fun yiMuTransferToCreditCardUsesRepayment() {
+        val transfer = bill(BillType.Transfer).apply { accountNameTo = "信用卡" }
+        val uri = YiMuAdapter().buildTransferRepaymentUri(transfer) { it == "信用卡" }
+        assertEquals("repayment", uri.getQueryParameter("type"))
+        assertEquals("家庭", uri.getQueryParameter("bookName"))
+        assertEquals("a,b", uri.getQueryParameter("tags"))
+    }
+
+    @Test fun yiMuBlankBookAndTagsAreOmitted() {
+        val uri = sync(YiMuAdapter(), bill(BillType.ExpendRepayment).apply { bookName = " "; tags = ", " })!!
+        assertNull(uri.getQueryParameter("bookName"))
+        assertNull(uri.getQueryParameter("tags"))
+    }
+
     @Test fun yiMuSkipsUnsupportedTypes() = assertNull(sync(YiMuAdapter(), bill(BillType.ExpendLending)))
 
     @Test fun yiYuExpendUri() {
@@ -152,10 +178,15 @@ class AppAdaptersTest {
 
     @Test fun qianJiTypeMapping() {
         val a = QianJiAdapter()
-        fun t(bt: BillType, x: Boolean, credit: Boolean = false) = a.toQianJiType(bill(bt), x) { credit }
-        assertEquals(2, t(BillType.Transfer, false)); assertEquals(3, t(BillType.Transfer, false, credit = true))
-        assertEquals(5, t(BillType.ExpendReimbursement, false))
-        assertEquals(15, t(BillType.ExpendLending, true)); assertEquals(0, t(BillType.ExpendLending, false))
-        assertEquals(20, t(BillType.IncomeRefund, true)); assertEquals(1, t(BillType.IncomeRefund, false))
+        fun t(bt: BillType, credit: Boolean = false) = a.toQianJiType(bill(bt)) { credit }
+        assertEquals(2, t(BillType.Transfer))
+        assertEquals(3, t(BillType.Transfer, credit = true))
+        assertEquals(5, t(BillType.ExpendReimbursement))
+        assertEquals(0, t(BillType.ExpendLending))
+        assertEquals(0, t(BillType.ExpendRepayment))
+        assertEquals(1, t(BillType.IncomeRefund))
+        assertEquals(1, t(BillType.IncomeReimbursement))
+        assertEquals(false, a.supportSyncAssets())
+        assertEquals(3000L, a.sleep())
     }
 }

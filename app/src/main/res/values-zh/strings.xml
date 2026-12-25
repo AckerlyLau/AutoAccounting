@@ -328,11 +328,6 @@
     <string name="clear_database_failed">数据库清除失败：%s</string>
     <string name="clear_success">清除成功</string>
 
-    <string name="server_error_restart_title">需要重新启动</string>
-    <string name="server_error_version_message">检测到版本不匹配：\n服务器版本：%1$s\n应用版本：%2$s\n\n请重启设备以确保功能正常运行。</string>
-    <string name="server_error_connection_message">无法连接到本地服务器（127.0.0.1:52045），请重启设备。</string>
-    <string name="server_error_btn_ok">我知道了</string>
-    <string name="setting_load_success">成功加载自动记账后显示通知</string>
     <string name="setting_title_ai_config">AI 配置</string>
     <string name="setting_ai_config">AI 配置</string>
     <string name="setting_ai_config_summary">配置 AI 模型和 API 设置</string>
@@ -416,29 +411,8 @@
     <string name="intro_subtitle">更快、更轻、更智能</string>
     <string name="get_started">立即开始</string>
 
-    <!-- Title and labels -->
-    <string name="select_work_mode">选择工作模式</string>
-    <string name="select_work_mode_subtitle">
-    选择最适合您设备设置的提取方法。
-</string>
-    <!-- Xposed Mode -->
-    <string name="xposed_mode_title">Xposed 模式</string>
-    <string name="lspatch_mode_title">LSPatch 模式</string>
-    <string name="lspatch_mode_description">
-        无需 Root，通过对目标 App 重新打包注入 Hook（打补丁）实现深度集成，效果接近 Xposed，适合无法 Root 的设备；需要重新安装已打补丁的应用。
-    </string>
-    <string name="xposed_mode_description">
-        需要 Root + LSPosed。直接 Hook 应用 API 和通知进行实时、高精度数据捕获——适合高级用户或具有完全设备控制权的企业环境。
-    </string>
-
-    <!-- OCR Mode -->
-    <string name="ocr_mode_title">OCR 模式</string>
-    <string name="ocr_mode_description">
-        无需 Root。捕获截图或通知并运行 OCR/AI 提取账单详情——易于在任何设备上部署，适合日常用户和广泛兼容性场景。
-    </string>
-
-    <!-- OCR Auth Mode Selection -->
-    <string name="ocr_auth_accessibility_description">使用无障碍服务获取前台应用和截图，无需Root，适合大多数用户</string>
+    <string name="local_mode_title">本地模式</string>
+    <string name="ocr_auth_accessibility_description">使用无障碍服务获取前台应用并截取屏幕，以识别账单。</string>
 
     <!-- OCR Tile -->
     <string name="ocr_tile_title">OCR识别</string>
@@ -467,15 +441,7 @@
     允许应用访问互联网进行 AI 分析和数据同步。
 </string>
 
-    <string name="perm_xposed_title">Xposed 模块激活</string>
-    <string name="perm_xposed_desc">
-    请打开 LSPosed 管理器，转到模块 > 自动记账，启用开关，然后重启设备以完成激活。
-</string>
 
-    <string name="perm_xposed_tip">打开 LSPosed 管理器，启用模块，然后返回此处。</string>
-    <string name="perm_xposed_reboot_title">重启手机以启动后台服务</string>
-    <string name="perm_xposed_reboot_desc">Xposed 模块在开机时加载。在 LSPosed 中启用模块后，请重启设备以激活后台服务。</string>
-    <string name="perm_xposed_reboot_tip">请重启手机后返回此处继续。</string>
     <string name="keepalive_title">保持自动记账运行</string>
     <string name="keepalive_subtitle">
         为确保持续后台运行，请配置这些设置：
@@ -496,7 +462,7 @@
         将应用从任务清理器中排除，防止被杀死。
     </string>
 
-    <string name="action_continue">继续</string><!-- Shell 能力（Root 或 Shizuku） -->
+    <string name="action_continue">继续</string>
 
     <!-- Battery optimization -->
     <string name="keepalive_battery_fail">
@@ -734,7 +700,6 @@
         <item quantity="other">前后 %d 秒内的相同金额收入和支出账单会被识别为转账</item>
     </plurals>
     <string name="setting_bill_auto_record_summary">自动记录账单时显示提醒</string>
-    <string name="setting_load_success_summary">成功加载时显示提醒（只在Xposed模式）</string>
     <string name="setting_default_book">默认账本</string>
     <string name="setting_default_book_summary">新账单的默认账本</string>
 
@@ -794,8 +759,6 @@
     <string name="setting_debug_mode">调试模式</string>
     <string name="setting_debug_mode_summary">启用调试日志和功能</string>
     <string name="debug_tag">调试</string>
-    <string name="setting_send_error_report">错误报告</string>
-    <string name="setting_send_error_report_summary">自动发送崩溃报告</string>
     <string name="setting_landscape_dnd_summary">当设备处于横屏状态时不会弹窗干扰</string><!-- AI Features -->
     <string name="setting_ai_bill_recognition">使用AI识别账单</string>
     <string name="setting_ai_bill_recognition_summary">从原始数据自动提取账单信息</string>
@@ -870,8 +833,8 @@
     <plurals name="perm_optional_missing_hint">
         <item quantity="other">%d 个可选权限未授予，可能影响部分功能</item>
     </plurals>
-    <string name="perm_notification_desc_optional">允许应用读取传入通知以捕获账单提醒。OCR 模式下为可选。</string>
-    <string name="perm_sms_desc_optional">允许应用读取短信以获取支付确认码。OCR 模式下为可选。</string>
+    <string name="perm_notification_desc_optional">允许应用从通知中识别账单。仅使用 OCR 时可跳过。</string>
+    <string name="perm_sms_desc_optional">允许应用从支付短信中识别账单。仅使用 OCR 时可跳过。</string>
 
     <!-- 通用提示与吐司 -->
     <string name="toast_target_app_not_installed">未安装目标应用"%1$s"，无法继续</string>
@@ -932,9 +895,9 @@
     <string name="setting_page_signatures_summary">管理自动触发 OCR 的页面（Activity + 内容特征）</string>
     <string name="page_signatures_empty">暂无已记住的页面。在账单页手动触发识别，成功后点击「记住」即可。</string>
     <string name="setting_ocr_back_tap_trigger">双击机身背部触发当前页面识别</string>
-    <string name="setting_ocr_back_tap_trigger_summary">非 Xposed 模式下可用；依赖加速度计与陀螺仪（Columbus Tap 模型）。请在白名单中配置应用以减少误触</string>
+    <string name="setting_ocr_back_tap_trigger_summary">双击手机背部触发 OCR，需要加速度计和陀螺仪。请配置应用白名单以减少误触。</string>
     <string name="setting_ocr_accessibility_auto_trigger">页面切换自动触发OCR</string>
-    <string name="setting_ocr_accessibility_auto_trigger_summary">OCR模式使用无障碍授权时，切换到已记住页面时自动触发识别</string>
+    <string name="setting_ocr_accessibility_auto_trigger_summary">开启无障碍服务后，进入已记住的页面时自动触发 OCR 识别</string>
 
     <!-- 资产与账单相关补全 -->
     <string name="expend_reimbursement">支出报销</string>
@@ -963,7 +926,7 @@
 
     <!-- 帮助文档提醒（与「关于 → 官网」同一链接） -->
     <string name="help_doc_reminder_title">阅读使用文档</string>
-    <string name="help_doc_reminder_message">建议先阅读官方用户手册，了解工作模式与记账配置后再使用本应用。</string>
+    <string name="help_doc_reminder_message">建议先阅读官方用户手册，了解账单识别与记账配置后再使用本应用。</string>
     <string name="help_doc_reminder_positive">查看文档</string>
     <string name="help_doc_reminder_negative">稍后</string>
 
@@ -1141,8 +1104,8 @@
     <string name="home_status_missing">缺少权限</string>
     <string name="home_status_missing_overlay_desc">缺少悬浮窗权限 · 点击修复</string>
     <string name="home_status_inactive">服务未运行</string>
-    <string name="home_status_running_desc">%1$s 模式 · 自动记账中</string>
-    <string name="home_status_inactive_desc">%1$s 模式 · 请检查模块或权限</string>
+    <string name="home_status_running_desc">本地模式 · 自动记账中</string>
+    <string name="home_status_inactive_desc">本地模式 · 请检查后台服务和权限</string>
     <string name="home_status_app_version">应用版本 v%1$s</string>
     <string name="home_status_rule_version">规则版本 %1$s</string>
     <string name="home_month_expense">本月支出</string>
@@ -1161,7 +1124,6 @@
     <string name="setting_group_app">应用</string>
     <string name="title_mapping">映射</string>
     <string name="recognition_desc_mapping">分类映射、资产映射与分类规则</string>
-    <string name="auth_mode_tag">%1$s 模式</string>
     <string name="auth_progress">已完成 %1$d / %2$d</string>
     <string name="perm_state_granted">已授权</string>
     <string name="perm_state_required">必需</string>

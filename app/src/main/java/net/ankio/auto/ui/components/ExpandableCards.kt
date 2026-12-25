@@ -185,7 +185,7 @@ fun CardGroupSpacer() {
 private fun ExpandableCardGroupPreview(
     @PreviewParameter(ThemePreviewParameterProvider::class) config: ThemePreviewConfig
 ) {
-    val titles = listOf("Xposed Mode", "LSPatch Mode", "OCR Mode")
+    val titles = listOf("Notifications", "SMS", "OCR")
     var expanded by remember { mutableIntStateOf(0) }
 
     PreviewAllThemes(config) {

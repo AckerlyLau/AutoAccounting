@@ -10,7 +10,7 @@ class CoverageConfigTest {
         val root = File("../build.gradle.kts").readText()
         assertTrue(root.contains("jacocoAggregateReport"))
         assertTrue(root.contains("isIncludeNoLocationClasses = true"))
-        listOf(":app", ":hook", ":client", ":server", ":theme").forEach { assertTrue(it, root.contains("\"$it\"")) }
+        listOf(":app", ":ocr", ":tap", ":client", ":server", ":theme").forEach { assertTrue(it, root.contains("\"$it\"")) }
         assertTrue(File("../scripts/coverage_by_module.py").exists())
     }
 }

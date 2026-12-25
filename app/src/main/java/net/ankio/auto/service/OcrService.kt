@@ -4,9 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.os.Build
 import android.os.VibrationEffect
-import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Base64
 import androidx.core.graphics.scale
@@ -16,7 +14,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.ankio.auto.R
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.api.JsAPI
 import net.ankio.auto.service.OcrService.Companion.OCR_MAX_SHORT_EDGE
 import net.ankio.auto.service.api.ICoreService
@@ -64,10 +61,9 @@ class OcrService : ICoreService() {
         // 未就绪时 startProcess 会自行等待加载完成。
         coreService.lifecycleScope.launch { ocrProcessor.attach(coreService) }
 
-        serverStarted = true
         Logger.i("OCR service initialized")
 
-        if (WorkMode.isOcrOrLSPatch() && PrefManager.keepAliveOverlay) {
+        if (PrefManager.keepAliveOverlay) {
             saveProgressView = SaveProgressView()
             saveProgressView?.show(this, timeoutMs = 0L)
         }
@@ -90,7 +86,6 @@ class OcrService : ICoreService() {
      * 服务销毁时的清理工作
      */
     override fun onDestroy() {
-        serverStarted = false
         // 释放 OCR 引擎资源，确保跟随服务生命周期关闭。
         ocrProcessor.close()
         // 确保状态横幅被清理
@@ -110,17 +105,8 @@ class OcrService : ICoreService() {
      */
     private fun triggerVibration() {
         try {
-            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                // Android 12+ 使用VibratorManager
-                val vibratorManager =
-                    coreService.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                vibratorManager.defaultVibrator
-            } else {
-                // Android 12以下使用传统Vibrator
-                @Suppress("DEPRECATION")
-                coreService.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-            }
-
+            val vibrator = coreService.getSystemService(VibratorManager::class.java)?.defaultVibrator
+                ?: return
             if (!vibrator.hasVibrator()) {
                 Logger.w("Device does not support vibration")
                 return
@@ -307,7 +293,7 @@ class OcrService : ICoreService() {
         val outFile = File(coreService.externalCacheDir, "screen.png")
         if (outFile.exists()) outFile.delete()
 
-        // 通过 OcrTools 执行截图（根据授权方式分别调用 Root/Shizuku/无障碍）
+        // 通过 OcrTools 执行截图（无障碍服务）
         runCatchingExceptCancel {
             val success = OcrTools.takeScreenshot(outFile)
             if (!success) throw IllegalStateException("Screenshot failed")
@@ -470,8 +456,6 @@ class OcrService : ICoreService() {
 
     companion object : IService {
 
-        /** 服务启动状态 */
-        var serverStarted = false
 
         /**
          * 检查是否有使用情况访问权限

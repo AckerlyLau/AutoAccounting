@@ -14,12 +14,13 @@
  */
 package net.ankio.auto.ui.activity
 
-import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.content.Intent
+import net.ankio.auto.service.CoreService
+import net.ankio.auto.utils.PrefManager
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,16 +32,20 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class FloatingWindowTriggerActivityTest {
-    @Test fun createShortcutReturnsOcrShortcut() {
-        val intent = Intent(ApplicationProvider.getApplicationContext(), FloatingWindowTriggerActivity::class.java)
-            .setAction(Intent.ACTION_CREATE_SHORTCUT)
-        val activity = Robolectric.buildActivity(FloatingWindowTriggerActivity::class.java, intent).setup().get()
-        val shadow = shadowOf(activity)
-        assertTrue(activity.isFinishing)
-        assertEquals(Activity.RESULT_OK, shadow.resultCode)
-        @Suppress("DEPRECATION")
-        val launch = shadow.resultIntent.getParcelableExtra<Intent>(Intent.EXTRA_SHORTCUT_INTENT)
-        assertNotNull(launch)
-        assertEquals("OCR", launch!!.getStringExtra("intentType"))
+    @Test fun ocrShortcutForwardsManualRequestAndFinishes() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        PrefManager.useForTest(app.getSharedPreferences("trigger", Context.MODE_PRIVATE))
+        try {
+            val intent = Intent(app, FloatingWindowTriggerActivity::class.java)
+                .putExtra("intentType", "OCR").putExtra("manual", true)
+            val activity = Robolectric.buildActivity(FloatingWindowTriggerActivity::class.java, intent).setup().get()
+            assertTrue(activity.isFinishing)
+            val launch = shadowOf(app).nextStartedService
+            assertEquals(CoreService::class.java.name, launch.component?.className)
+            assertEquals("OCR", launch.getStringExtra("intentType"))
+            assertTrue(launch.getBooleanExtra("manual", false))
+        } finally {
+            PrefManager.useForTest(null)
+        }
     }
 }

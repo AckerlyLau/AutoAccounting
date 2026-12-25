@@ -40,14 +40,35 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Install Android SDK 37.1 & Build-Tools 37.0.0
+      - name: Locate Android SDK
+        id: sdk
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f -print -quit)"
           fi
-          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          echo "root=$SDK_ROOT" >> "$GITHUB_OUTPUT"
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+
+      - name: Cache Android SDK 37.1 & Build-Tools 37.0.0
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.sdk.outputs.root }}/platforms/android-37.1
+            ${{ steps.sdk.outputs.root }}/build-tools/37.0.0
+          key: ${{ runner.os }}-${{ runner.arch }}-android-37.1-build-tools-37.0.0
+
+      - name: Accept Android SDK licenses
+        run: |
+          # sdkmanager may close its input early. Only its exit status matters.
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+
+      - name: Install Android SDK 37.1 & Build-Tools 37.0.0
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
           "$SDKMANAGER" --install "platforms;android-37.1" "build-tools;37.0.0"
 
       - name: Set up Gradle
@@ -76,7 +97,7 @@ jobs:
           echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
-        run: ./gradlew :server:testDebugUnitTest :hook:testDebugUnitTest :client:testDebugUnitTest :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :server:testDebugUnitTest :client:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest --no-daemon
 
       - name: Prepare release signing keystore
         id: sign
@@ -149,13 +170,9 @@ jobs:
               - 关闭常驻 1px 透明悬浮窗保活（默认关闭，消除系统「正在其他应用上方显示」常驻提醒）
               - 新增「隐藏后台」（在最近任务中隐藏卡片，即时生效）
               - 新增「无前台服务保活模式」（进程级本地 52045 服务 + 同进程 Compose 浮窗宿主，可随时切回前台服务）
-            - **上游修复与隐私加固**：
-              - 修复 MMKV 配置未纳入 `.pk` 备份及恢复旧版 `.pk` 静默丢失配置的问题，并校验数据库导入结果、同步手动备份时间
-              - 修复无前台服务冷启动时首页与后端配置同步竞态（`LocalNetwork.beforeRequest`）
-              - 默认开启 AI 关思考模式（`thinkingOff`）提速识账；修复 `GET /ai/info` 误改后端配置
-              - 修复 `NotificationService` 断线重连类名错误与 `CharSequence` 富文本提取、`SmsReceiver` 空安全解析与 `goAsync()` 超时保护、OCR `structFp` 遮蔽与 `topActivity` 晚采
-              - 修复 Bugly 忽略「发送错误报告」开关的问题（默认关闭错误报告与官方应用更新检查）
-              - 同步 `master` 修复与特性：多渠道合并手续费（#1392）、全自动记账批量打标（#1396）、汇率备用地址、Xposed 去重修复（#1399）、AMOLED 纯黑深色模式与 `stable/preview` 渠道迁移
+            - 最低支持 Android 15，使用通知、短信与无障碍截图识别，保留双击背部触发。
+            - 本地服务仅监听回环地址，使用进程级随机令牌。关闭系统备份与设备迁移，保留手动备份和本地异常日志。
+            - 批量同步配置，优先按卡尾号映射账户，兼容 AI 返回的 Markdown，补齐一木转账和还款的账本及标签。
 
             ### 构建信息
             - Package ID: `net.ankio.auto`

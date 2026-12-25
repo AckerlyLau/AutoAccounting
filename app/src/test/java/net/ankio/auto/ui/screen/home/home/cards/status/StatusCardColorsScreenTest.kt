@@ -41,7 +41,7 @@ class StatusCardColorsScreenTest {
         var fixed = 0
         compose.setContent {
             AutoTheme(AppSettings(ColorMode.LIGHT, 0)) {
-                StatusCardContent(true, "2.6.0", "ocr", false, "v2026.03", "2026-03-16", "Stable",
+                StatusCardContent(true, "2.6.0", false, "v2026.03", "2026-03-16", "Stable",
                     onCheckAppUpdate = {}, onCheckRuleUpdate = {}, missingOverlay = true, onFix = { fixed++ })
             }
         }
@@ -55,7 +55,7 @@ class StatusCardColorsScreenTest {
         val events = mutableListOf<String>()
         compose.setContent {
             AutoTheme(AppSettings(ColorMode.LIGHT, 0)) {
-                StatusCardContent(true, "2.6.0", "xposed", false, "v2026.03", "2026-03-16", "Stable",
+                StatusCardContent(true, "2.6.0", false, "v2026.03", "2026-03-16", "Stable",
                     onCheckAppUpdate = { events += "app" }, onCheckRuleUpdate = { events += "rule" })
             }
         }

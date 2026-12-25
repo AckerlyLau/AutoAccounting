@@ -2,7 +2,6 @@ package net.ankio.auto.service.ocr
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.utils.PrefManager
 import org.junit.Assert.assertEquals
@@ -45,12 +44,12 @@ class PageSignatureManagerTest {
         assertFalse(PageSignatureManager.matches("x", "y"))
     }
 
-    @Test fun workModePredicates() {
-        PrefManager.workMode = WorkMode.Ocr
-        assertTrue(WorkMode.isOcr() && WorkMode.isOcrOrLSPatch() && !WorkMode.isXposedOrLSPatch())
-        PrefManager.workMode = WorkMode.LSPatch
-        assertTrue(WorkMode.isLSPatch() && WorkMode.isOcrOrLSPatch() && WorkMode.isXposedOrLSPatch())
-        PrefManager.workMode = WorkMode.Xposed
-        assertTrue(WorkMode.isXposed() && !WorkMode.isOcrOrLSPatch())
+    @Test fun signaturesForDifferentStructuresOnSamePageAreIndependent() {
+        val first = PageSignature("app", "Pay", "one")
+        PageSignatureManager.add(first)
+        PageSignatureManager.add(PageSignature("app", "Pay", "two"))
+        PageSignatureManager.remove(first.key())
+        assertFalse(PageSignatureManager.matches("app", "Pay", "one"))
+        assertTrue(PageSignatureManager.matches("app", "Pay", "two"))
     }
 }

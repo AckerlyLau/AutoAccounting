@@ -23,6 +23,7 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.tools.SettingUtils
+import org.ezbook.server.tools.removeMarkdown
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 class CategoryTool {
@@ -82,7 +83,7 @@ Input:
         ServerLog.d("调用AI进行分类匹配...")
 
         val response = runCatchingExceptCancel {
-            val resp = AiManager.getInstance().request(prompt, user).getOrThrow()
+            val resp = AiManager.getInstance().request(prompt, user).getOrThrow().removeMarkdown()
             if (resp.isEmpty()) {
                 // AI 无返回
                 ServerLog.d("AI分类返回空响应")

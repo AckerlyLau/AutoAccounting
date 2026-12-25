@@ -78,12 +78,9 @@ object Setting {
     // -------- 提醒设置 --------
     const val TOAST_POSITION = "setting_toast_position"             // 提醒位置（top/center/bottom）
     const val SHOW_SUCCESS_POPUP = "setting_show_success_popup"     // 成功提示弹窗
-    const val LOAD_SUCCESS: String = "load_success"                 // 加载成功
     const val SHOW_DUPLICATED_POPUP: String = "show_duplicated_popup" // 重复提示弹窗
 
     // -------- OCR识别 --------
-    const val OCR_AUTH_MODE: String =
-        "ocr_auth_mode"              // OCR授权方式（root/shizuku/accessibility）
 
     /** prefs 键名仍为 `ocr_flip_trigger`，避免升级丢配置；语义为双击背部触发 OCR */
     const val OCR_BACK_TAP_TRIGGER: String = "ocr_flip_trigger"
@@ -169,7 +166,6 @@ object Setting {
 
     // -------- 高级功能 --------
     const val DEBUG_MODE = "setting_debug_mode"                    // 调试模式
-    const val SEND_ERROR_REPORT = "setting_send_error_report"      // 错误报告
 
     // -------- 后台与保活 --------
     const val KEEP_ALIVE_OVERLAY = "setting_keep_alive_overlay"    // 常驻1px透明保活悬浮窗
@@ -214,7 +210,6 @@ object Setting {
     const val IGNORE_ASSET: String = "ignore_asset"                 // 忽略资产
 
     // -------- 系统设置（其他） --------
-    const val KEY_FRAMEWORK: String = "framework"                  // 框架标识
     const val HIDE_ICON: String = "setting_hide_icon"               // 是否隐藏启动图标
     const val INTRO_INDEX: String = "setting_intro_index"           // 引导页索引/阶段
     const val LOCAL_ID: String = "setting_local_id"                // 本地实例ID

@@ -42,7 +42,6 @@ object SystemPrefs {
             "keepAliveOverlay" to ({ PrefManager.keepAliveOverlay } to { v: Boolean -> PrefManager.keepAliveOverlay = v }),
             "noForegroundService" to ({ PrefManager.noForegroundService } to { v: Boolean -> PrefManager.noForegroundService = v }),
             "debugMode" to ({ PrefManager.debugMode } to { v: Boolean -> PrefManager.debugMode = v }),
-            "sendErrorReport" to ({ PrefManager.sendErrorReport } to { v: Boolean -> PrefManager.sendErrorReport = v }),
         ),
         strs = mapOf(
             "language" to ({ PrefManager.language } to { v: String -> PrefManager.language = v }),
@@ -83,7 +82,6 @@ object SystemPrefs {
             )),
             PrefSection(R.string.setting_category_advanced_features_settings, listOf(
                 sw("debugMode", R.drawable.setting2_icon_debug, R.string.setting_debug_mode, R.string.setting_debug_mode_summary),
-                sw("sendErrorReport", R.drawable.setting2_icon_anonymous, R.string.setting_send_error_report, R.string.setting_send_error_report_summary),
                 ClickPref("clearDatabase", R.drawable.icon_delete, R.string.setting_clear_database,
                     { it.getString(R.string.clear_db_desc) }, fx::clearDatabase),
             )),

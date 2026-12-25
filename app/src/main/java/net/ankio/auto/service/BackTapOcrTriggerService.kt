@@ -20,7 +20,6 @@ import org.ezbook.server.intent.IntentType
  * 与 [OcrService] 解耦：仅负责传感器与 TapTap Columbus/三星管线，通过向 [CoreService] 投递
  * [IntentType.OCR] 启动与通知栏手动识别相同的 [OcrService.onStartCommand] 路径。
  *
- * 在 [CoreService] 的各工作模式列表中注册，**不限于纯 OCR 模式**（Xposed 下若已运行 CoreService 同样生效）。
  */
 class BackTapOcrTriggerService : ICoreService() {
 

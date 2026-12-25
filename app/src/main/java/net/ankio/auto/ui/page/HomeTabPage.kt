@@ -35,8 +35,6 @@ import com.google.gson.Gson
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
-import net.ankio.auto.constant.WorkMode
-import net.ankio.auto.http.LocalNetwork
 import net.ankio.auto.ui.activity.MainActivity
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
@@ -66,8 +64,6 @@ class HomeTabPage : ComposePage() {
         override var lastCanaryWarningVersion by PrefManager::lastCanaryWarningVersion
         override var helpDocumentationOpened by PrefManager::helpDocumentationOpened
         override var debugMode by PrefManager::debugMode
-        override val skipServerCheck get() = WorkMode.isOcrOrLSPatch()
-        override suspend fun serverVersion(): Result<String?> = LocalNetwork.get<String>("/").map { it.data }
     }
 
     override fun onResume() {

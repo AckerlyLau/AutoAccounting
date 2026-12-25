@@ -22,15 +22,9 @@ import androidx.lifecycle.ViewModel
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.PrefManager
 
-/**
- * 引导页枚举。
- *
- * 顺序与原 IntroPagerAdapter.IntroPage 完全一致，
- * ordinal 直接作为持久化索引，保证升级时用户进度不丢失。
- */
+/** 引导步骤按顺序存储，旧版的完成标记可能大于当前页数。 */
 enum class IntroPage {
     HOME,
-    MODE,
     PERMISSION,
     KEEP,
     APP,
@@ -59,7 +53,7 @@ class IntroViewModel : ViewModel() {
 
     /** 是否已完成全部引导（最后一页之后） */
     var introCompleted by mutableStateOf(
-        PrefManager.introIndex + 1 >= IntroPage.entries.size
+        PrefManager.introIndex >= IntroPage.entries.size
     )
         private set
 

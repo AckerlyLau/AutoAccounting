@@ -23,11 +23,9 @@ import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Accessibility
-import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,13 +35,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import net.ankio.auto.R
 import net.ankio.auto.autoApp
-import net.ankio.auto.constant.WorkMode
-import net.ankio.auto.http.LocalNetwork
 import net.ankio.auto.service.CoreService
 import net.ankio.auto.service.LocalServerManager
 import net.ankio.auto.utils.PrefManager
@@ -53,7 +47,6 @@ import net.ankio.auto.service.SmsReceiver
 import net.ankio.auto.service.ocr.OcrTools
 import net.ankio.auto.utils.SystemUtils
 import net.ankio.auto.ui.utils.ToastUtils
-import net.ankio.auto.http.ModuleProbe
 
 /** 权限卡片三种状态 */
 enum class PermState { GRANTED, MISSING_REQUIRED, MISSING_OPTIONAL }
@@ -74,99 +67,32 @@ class PermissionViewModel : ViewModel() {
     val ocrAccessibilityState = mutableStateOf(false)
     val smsState = mutableStateOf(false)
     val notificationState = mutableStateOf(false)
-    val xposedState = mutableStateOf(false)
-    val xposedRebootState = mutableStateOf(false)
     val networkState = mutableStateOf(false)
 
     val expandedIndexState = mutableIntStateOf(-1)
 
-    /** 根据 WorkMode 构建权限列表，Screen 仅负责展示 */
-    fun buildPerms(): List<PermItem> = buildList {
-        add(
-            PermItem(
-                overlayState,
-                Icons.Filled.Layers,
-                R.string.perm_overlay_title,
-                R.string.perm_overlay_desc,
-                true
-            )
-        )
-        if (WorkMode.isOcr()) {
-            add(
-                PermItem(
-                    ocrAccessibilityState,
-                    Icons.Filled.Accessibility,
-                    R.string.perm_ocr_perm_accessibility,
-                    R.string.ocr_auth_accessibility_description,
-                    false
-                )
-            )
-        }
-        if (!WorkMode.isXposed()) {
-            add(
-                PermItem(
-                    smsState,
-                    Icons.Filled.Sms,
-                    R.string.perm_sms_title,
-                    R.string.perm_sms_desc_optional,
-                    false
-                )
-            )
-            add(
-                PermItem(
-                    notificationState,
-                    Icons.Filled.Notifications,
-                    R.string.perm_notification_title,
-                    R.string.perm_notification_desc_optional,
-                    false
-                )
-            )
-        } else {
-            add(
-                PermItem(
-                    xposedState,
-                    Icons.Filled.Extension,
-                    R.string.perm_xposed_title,
-                    R.string.perm_xposed_desc,
-                    true
-                )
-            )
-            add(
-                PermItem(
-                    xposedRebootState,
-                    Icons.Filled.Refresh,
-                    R.string.perm_xposed_reboot_title,
-                    R.string.perm_xposed_reboot_desc,
-                    true
-                )
-            )
-        }
-        add(
-            PermItem(
-                networkState,
-                Icons.Filled.NetworkCheck,
-                R.string.perm_network_title,
-                R.string.perm_network_desc,
-                true
-            )
-        )
-    }
+    fun buildPerms(): List<PermItem> = listOf(
+        PermItem(overlayState, Icons.Filled.Layers, R.string.perm_overlay_title, R.string.perm_overlay_desc),
+        PermItem(
+            ocrAccessibilityState, Icons.Filled.Accessibility, R.string.perm_ocr_perm_accessibility,
+            R.string.ocr_auth_accessibility_description, isRequired = false
+        ),
+        PermItem(smsState, Icons.Filled.Sms, R.string.perm_sms_title, R.string.perm_sms_desc_optional, isRequired = false),
+        PermItem(
+            notificationState, Icons.Filled.Notifications, R.string.perm_notification_title,
+            R.string.perm_notification_desc_optional, isRequired = false
+        ),
+        PermItem(networkState, Icons.Filled.NetworkCheck, R.string.perm_network_title, R.string.perm_network_desc)
+    )
 
     /** 刷新所有权限状态 */
     fun refreshAll(context: Context) {
         viewModelScope.launch {
             overlayState.value = OverlayService.hasPermission()
-            if (WorkMode.isOcr()) {
-                ocrAccessibilityState.value =
-                    SystemUtils.isAccessibilityServiceEnabled(SelectToSpeakService::class.java)
-            }
-            if (!WorkMode.isXposed()) {
-                smsState.value = SmsReceiver.hasPermission()
-                notificationState.value = NotificationService.hasPermission()
-            } else {
-                xposedState.value = ModuleProbe.active()
-                xposedRebootState.value = withContext(Dispatchers.IO) { LocalNetwork.isReachable() }
-            }
+            ocrAccessibilityState.value =
+                SystemUtils.isAccessibilityServiceEnabled(SelectToSpeakService::class.java)
+            smsState.value = SmsReceiver.hasPermission()
+            notificationState.value = NotificationService.hasPermission()
             networkState.value = ContextCompat.checkSelfPermission(
                 context,
                 android.Manifest.permission.ACCESS_NETWORK_STATE
@@ -181,8 +107,6 @@ class PermissionViewModel : ViewModel() {
             ocrAccessibilityState -> viewModelScope.launch { OcrTools.requestPermission() }
             smsState -> (context as? Activity)?.let { SmsReceiver.startPermissionActivity(it) }
             notificationState -> NotificationService.startPermissionActivity(context)
-            xposedState -> ToastUtils.info(R.string.perm_xposed_tip)
-            xposedRebootState -> ToastUtils.info(R.string.perm_xposed_reboot_tip)
             networkState ->
                 context.startActivity(
                     Intent(
@@ -207,12 +131,10 @@ class PermissionViewModel : ViewModel() {
         if (missingOptional > 0) {
             ToastUtils.info(autoApp.getString(R.string.perm_optional_missing_hint, missingOptional))
         }
-        if (WorkMode.isOcrOrLSPatch()) {
-            if (PrefManager.noForegroundService) {
-                LocalServerManager.ensureStarted(context)
-            } else if (context is Activity) {
-                CoreService.start(context, null)
-            }
+        if (PrefManager.noForegroundService) {
+            LocalServerManager.ensureStarted(context)
+        } else if (context is Activity) {
+            CoreService.start(context)
         }
         onNext()
     }

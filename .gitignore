@@ -14,8 +14,6 @@ local.properties
 /app/lsposed/release/*
 /app/lsposed/base.apk
 /dex/bin/*
-/app/lspatch/release/*
-/app/lspatch/base.apk
 /.cursor
 keystore.properties
 *.jks

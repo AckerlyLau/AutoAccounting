@@ -59,6 +59,7 @@ class RequestsUtils {
          */
         private val noProxyClient: OkHttpClient = OkHttpClient.Builder()
             .proxy(java.net.Proxy.NO_PROXY)
+            .followRedirects(false)
             .connectTimeout(DEFAULT_TIMEOUT, TimeUnit.SECONDS)
             .readTimeout(DEFAULT_TIMEOUT, TimeUnit.SECONDS)
             .writeTimeout(DEFAULT_TIMEOUT, TimeUnit.SECONDS)
@@ -77,7 +78,7 @@ class RequestsUtils {
      */
     private var client: OkHttpClient = defaultClient
 
-    fun addHeader(key: String, value: String) {
+    fun addHeader(key: String, value: String) = apply {
         headers[key] = value
     }
 

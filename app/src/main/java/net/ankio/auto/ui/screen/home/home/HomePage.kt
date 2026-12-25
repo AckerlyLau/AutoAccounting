@@ -85,7 +85,7 @@ fun HomePage(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) { cards() }
     }
-    when (val n = vm.notice) {
+    when (vm.notice) {
         HomeNotice.Canary -> ConfirmSheet(
             stringResource(R.string.canary_warning_title), stringResource(R.string.canary_warning_message),
             onConfirm = { vm.confirm() }, onDismiss = vm::dismiss,
@@ -97,17 +97,6 @@ fun HomePage(
             onConfirm = { if (vm.confirm()) onOpenHelpDoc() }, onDismiss = vm::dismiss,
             confirmText = stringResource(R.string.help_doc_reminder_positive),
             cancelText = stringResource(R.string.help_doc_reminder_negative),
-        )
-        is HomeNotice.ServerMismatch -> ConfirmSheet(
-            stringResource(R.string.server_error_restart_title),
-            stringResource(R.string.server_error_version_message, n.serverVersion, n.appVersion),
-            onConfirm = { vm.confirm() }, onDismiss = vm::dismiss,
-            confirmText = stringResource(R.string.server_error_btn_ok),
-        )
-        HomeNotice.ServerUnreachable -> ConfirmSheet(
-            stringResource(R.string.server_error_restart_title), stringResource(R.string.server_error_connection_message),
-            onConfirm = { vm.confirm() }, onDismiss = vm::dismiss,
-            confirmText = stringResource(R.string.server_error_btn_ok),
         )
         null -> Unit
     }

@@ -16,7 +16,7 @@ tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }
 
-// 版本号：App 与 :hook（BuildConfig）共用；CI 可通过 -PversionName=... / -PversionCode=... 覆盖
+// 版本号：CI 可通过 -PversionName=... / -PversionCode=... 覆盖
 val appVersionName by extra(
     providers.gradleProperty("versionName").orElse("4.0.2-custom").get()
 )
@@ -37,7 +37,7 @@ val enableCoverage = providers.gradleProperty("coverage").isPresent ||
         it.contains("jacoco", ignoreCase = true) || it.contains("Coverage", ignoreCase = true)
     }
 
-val coverageModules = listOf(":app", ":hook", ":client", ":server", ":theme", ":ocr", ":shell", ":tap")
+val coverageModules = listOf(":app", ":client", ":server", ":theme", ":ocr", ":tap")
 subprojects {
     tasks.withType<Test>().configureEach {
         maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)

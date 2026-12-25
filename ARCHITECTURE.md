@@ -1,63 +1,36 @@
 # AutoAccounting 架构设计文档
 
-> 版本：4.0.2 | 最后更新：2026-11-16
-
----
+> 4.0.2-custom · Android 15+
 
 ## 1. 系统概述
 
-AutoAccounting 是一个基于 Xposed 的自动化记账模块，通过规则引擎 + AI 辅助从任意 App 捕获账单信息，并同步至第三方记账软件（钱迹、一羽记账等）。
-
-**三种工作模式：**
-
-| 模式 | 条件 | 能力 |
-|------|------|------|
-| LSPosed（Xposed） | Root + LSPosed | 系统级 Hook，直接获取应用原始数据，功能最完整 |
-| LSPatch | 未 Root，可接受修改应用 | 通过 LSPatch 修改应用，功能接近 Xposed |
-| OCR 模式（无 Root） | 无障碍 / Shizuku | 屏幕截图 + OCR / AI 解析任意 App |
-
----
+AutoAccounting 从通知、短信和无障碍截图中识别账单。应用进程内的服务负责处理规则、按需调用 AI、保存账单和触发浮窗。记账软件适配器负责将账单同步到用户选择的应用。
 
 ## 2. 模块架构
 
-```
-┌──────────────────────────────────────────────────────────────────┐
-│                         :app (APK)                               │
-│  UI (40+ Compose Screens) + 业务编排 + 服务管理                   │
-│  依赖: :server :client :hook :theme :shell :ocr :tap             │
-└────────────────────────┬─────────────────────────────────────────┘
-                         │ HTTP (127.0.0.1:52045)
-┌────────────────────────┴─────────────────────────────────────────┐
-│                     :server (Ktor Server)                        │
-│  Room DB + 规则引擎(QuickJS) + AI集成 + 本地 HTTP Server         │
-└──────┬───────────────────────┬───────────────────────────────────┘
-       │ api()                 │
-┌──────┴──────────┐   ┌────────┴───────────────────────────────────┐
-│  :client        │   │              :hook (Xposed)                 │
-│ HTTP Client     │   │ Xposed Hooks: 微信/支付宝/短信/通知/蓝牙    │
-│ 共享模型         │   │ 记账适配: 钱迹/一羽/一木/小星               │
-└─────────────────┘   └────────────────────────────────────────────┘
-                        ┌──────────────┐  ┌──────────────┐
-                        │     :ocr     │  │     :tap     │
-                        │ PaddleOCR   │  │ Columbus/    │
-                        │ Samsung 手势 │  │ Samsung      │
-                        └──────────────┘  └──────────────┘
+```mermaid
+flowchart LR
+    app[":app"] --> client[":client"]
+    app --> server[":server"]
+    app --> theme[":theme"]
+    app --> ocr[":ocr"]
+    app --> tap[":tap"]
+    client --> server
+    server --> ai[":ai"]
 ```
 
 ### 2.1 模块列表
 
 | 模块 | Namespace | 类型 | 最小 SDK | 职责 |
 |------|-----------|------|----------|------|
-| `:app` | net.ankio.auto | Application | 29 | UI + 业务编排 + 服务管理 |
-| `:server` | org.ezbook.server | Library | 24 | 核心数据层 + 规则引擎 + 本地 HTTP Server |
-| `:client` | net.ankio.auto.client | Library | 29 | HTTP Client + 共享数据模型 |
-| `:hook` | net.ankio.auto.hook | Library | 29 | Xposed 钩子 + 记账 App 适配 |
-| `:ocr` | net.ankio.ocr | Library | 29 | PaddleOCR 封装 |
-| `:tap` | net.ankio.tap | Library | 29 | 手势点击 (Columbus/Samsung) |
+| `:app` | net.ankio.auto | Application | 35 | UI + 业务编排 + 服务管理 |
+| `:server` | org.ezbook.server | Library | 35 | 核心数据层 + 规则引擎 + 本地 HTTP Server |
+| `:client` | net.ankio.auto.client | Library | 35 | HTTP Client + 共享数据模型 |
+| `:ocr` | net.ankio.ocr | Library | 35 | PaddleOCR 封装 |
+| `:tap` | net.ankio.tap | Library | 35 | 双击背部手势识别 |
 | `:test` | (java-library) | JVM Library | - | 纯 JVM 测试共享库 |
 | `:theme` | (Git 子模块) | Library | - | UI 主题封装 |
-| `:shell` | (Git 子模块) | Library | - | Shell 命令工具 |
-| `:xposedlib` | (Git 子模块) | Library | - | Dex 类查找 + Xposed 辅助能力 |
+| `:ai` | (Git 子模块) | Library | - | AI 服务接入 |
 
 ---
 
@@ -65,48 +38,19 @@ AutoAccounting 是一个基于 Xposed 的自动化记账模块，通过规则引
 
 ### 3.1 账单采集管道
 
-```
-┌─────────────┐    ┌─────────────┐    ┌─────────────┐
-│ Hook 原始数据 │    │  通知推送    │    │  短信 Intent  │
-│ (微信/支付宝) │    │ (系统通知)   │    │ (银行/支付)   │
-└──────┬──────┘    └──────┬──────┘    └──────┬──────┘
-       │                  │                  │
-       └──────────────────┼──────────────────┘
-                          ▼
-                  ┌─────────────┐
-                  │  :client API │
-                  │  HTTP POST   │
-                  └──────┬──────┘
-                         │
-                         ▼
-                  ┌─────────────┐
-                  │  :server    │
-                  │  /js/analysis│
-                  │  规则引擎匹配 │
-                  └──────┬──────┘
-                         │
-              ┌──────────┼──────────┐
-              ▼          ▼          ▼
-        ┌─────────┐ ┌───────┐ ┌─────────┐
-        │ Room DB  │ │  AI   │ │钱迹 API │
-        │ 持久化   │ │ 补全  │ │ 同步    │
-        └─────────┘ └───────┘ └─────────┘
-```
+1. `NotificationService`、`SmsReceiver` 或 `OcrService` 采集支付信息。
+2. 应用通过 `:client` 提交分析请求。`BillService` 协调规则匹配、分类、资产映射和账单处理。卡尾号唯一匹配时直接采用本地结果，跳过 AI 资产映射。
+3. 账单存入 Room。应用按设置显示浮窗、等待确认或调用记账软件适配器。
 
-### 3.2 Server-Client 通信
+### 3.2 本地通信
 
-- **协议：** HTTP / JSON
-- **地址：** 127.0.0.1:52045（本地回环）
-- **调用方：** `:app`（UI）、`:hook`（Xposed）、`:ocr`（OCR 识别后提交）
-- **响应格式：** `ResultModel(code, message, data?)`
+`LocalServerManager` 在后台线程启动 Netty，仅绑定 `127.0.0.1:52045`。`App.onCreate()` 生成进程内随机令牌，赋给 `Server.authToken` 和 `LocalNetwork.authToken`。调试和发布构建均校验回环地址及 `Authorize` 请求头，鉴权失败返回 HTTP 401。
 
-### 3.3 数据库存储路径
+`PrefManager.syncAllToBackend()` 将可同步的设置组成字符串映射，通过 `POST /setting/setBatch` 一次提交。服务端校验完整请求后调用 `SettingDao.insertAll()` 批量写入。单项更新仍使用 `/setting/set`。
 
-| 模式 | 路径 |
-|------|------|
-| 无障碍模式 | `/data/data/net.ankio.auto.helper/database/` |
-| Xposed 模式 | `/data/data/android/database/` |
-| Debug 版本 | `/data/data/net.ankio.auto.helper/database/` |
+### 3.3 数据与备份
+
+账单库位于应用私有目录，Room 数据库版本为 21。应用内 `.pk` 备份兼容 v203，数据库导入和导出使用与普通请求相同的令牌。旧备份中的工作模式字段会被忽略。
 
 ---
 
@@ -160,29 +104,9 @@ AutoAccounting 是一个基于 Xposed 的自动化记账模块，通过规则引
 | `SettingModel` | 系统设置 |
 | `RuleModel` | 规则（用户规则 + 云规则） |
 
-### 4.5 Xposed Hooks (`:hook`)
+### 4.5 后台运行与浮窗
 
-**Hook 体系：**
-
-```
-HookerManifest (入口)
-├── Apps: 注册目标 App
-├── partHookers: 注册 PartHooker 实现
-└── Hooks:
-    ├── wechat/     — 微信数据库 Hook
-    ├── alipay/     — 支付宝消息盒子/红包/WebView
-    ├── sms/        — 短信 Intent Hook
-    ├── android/    — 通知/权限/DynamicHook
-    ├── bluetooth/  — 蓝牙数据
-    ├── auto/       — 自动记账服务控制
-    └── qianji/     — 钱迹侧边栏/自动记账适配
-```
-
-**开发规范：**
-- 动态变化的 class → 使用 class 查找规则自动适配
-- 最小化 class 引用，优先使用反射
-- 实现 `HookerManifest` 接口注册
-- 功能代码实现 `PartHooker` 接口
+常规模式由 `CoreService` 管理前台通知、OCR、双击背部监听及浮窗。`noForegroundService` 开启后，通知和短信仍可触发本地分析，账单浮窗由 `InProcessBillOverlayHost` 展示。`keepAliveOverlay` 控制常驻透明窗，`hideFromRecents` 控制最近任务可见性。
 
 ### 4.6 OCR 模块 (`:ocr`)
 
@@ -193,7 +117,7 @@ HookerManifest (入口)
 ### 4.7 Tap 模块 (`:tap`)
 
 - **技术栈：** Google Columbus + LiteRT (ML Runtime) + Samsung 手势
-- **用途：** 屏幕手势点击自动化
+- **用途：** 识别双击背部手势并触发 OCR
 
 ---
 
@@ -203,14 +127,13 @@ HookerManifest (入口)
 
 ```
 :app
-├── implementation(:server, :client, :hook, :theme, :shell, :ocr, :tap)
-├── Compose BOM (Material3)
-├── Miuix UI
+├── implementation(:server, :client, :theme, :ocr, :tap)
+├── Jetpack Compose + :theme
 ├── OkHttp, Gson, MMKV, Zip4j, Coil
-├── Bugly (崩溃上报)
 └── LeakCanary (debug 内存泄漏检测)
 
 :server
+├── implementation(:ai)
 ├── Room (KSP) + KTX
 ├── Ktor Server (Netty + Gson)
 ├── QuickJS
@@ -221,12 +144,6 @@ HookerManifest (入口)
 ├── api(:server) ← 共享模型，暴露 Server 全部实现 ⚠️
 ├── OkHttp, Gson
 └── Coroutines
-
-:hook
-├── implementation(:client, :server, :theme)
-├── :xposedlib (Git 子模块)
-├── compileOnly(xposed)
-└── OkHttp, Gson, xmltojson
 
 :ocr
 ├── paddleocr4android
@@ -241,9 +158,8 @@ HookerManifest (入口)
 
 | 子模块 | 仓库 | 职责 |
 |--------|------|------|
-| `:theme` | AnkioTomas/theme | UI 主题封装 + 组件库 |
-| `:shell` | AnkioTomas/shell | Shell 命令工具 |
-| `:xposedlib` | AnkioTomas/XposedLib | Dex 类查找 + Xposed 辅助 |
+| `:theme` | android-kotlin-ui/theme | UI 主题封装 + 组件库 |
+| `:ai` | android-kotlin-ui/ai | AI 服务接入 |
 
 ---
 
@@ -253,11 +169,12 @@ HookerManifest (入口)
 
 | 配置 | 值 |
 |------|-----|
-| 版本号 | 4.0.2 |
+| 版本号 | 4.0.2-custom |
 | 版本码 | 动态生成 `YYYYMMDD` |
 | ApplicationId | net.ankio.auto |
-| Compile SDK | 36 (Android 16) |
-| Min SDK | 29 (Android 10) |
+| Compile SDK | 37.1 |
+| Target SDK | 36 |
+| Min SDK | 35 (Android 15) |
 | Java 版本 | 21 |
 | Kotlin JVM Target | 21 |
 
@@ -267,12 +184,11 @@ HookerManifest (入口)
 |------|-------|---------|
 | :app | arm64-v8a + x86_64 | arm64-v8a |
 | :ocr | arm64-v8a | arm64-v8a |
-| :hook | — | — |
 
 ### 6.3 测试覆盖率
 
 - **工具：** JaCoCo
-- **覆盖模块：** `:app`, `:hook`, `:client`, `:server`, `:theme`, `:ocr`, `:shell`, `:tap`
+- **覆盖模块：** `:app`, `:client`, `:server`, `:theme`, `:ocr`, `:tap`
 - **聚合命令：** `./gradlew jacocoAggregateReport`
 - **测试框架：** JUnit + Robolectric + Mockito
 - **UI 测试：** Compose UI Test (debug 变体)
@@ -283,9 +199,9 @@ HookerManifest (入口)
 
 ### 7.1 ⚠️ `:client` 的 `api(:server)` 暴露过宽
 
-**问题：** `client/build.gradle.kts:30` 使用 `api()` 而非 `implementation()` 引用 `:server`，导致整个 Server 实现（Room DAO、Ktor Server、QuickJS 引擎、AI Provider）都暴露给调用方。
+**问题：** `client/build.gradle.kts` 使用 `api()` 而非 `implementation()` 引用 `:server`，导致整个 Server 实现（Room DAO、Ktor Server、QuickJS 引擎、AI Provider）都暴露给调用方。
 
-**影响：** `:hook` 模块理论上可以直接访问数据库 DAO 和 Server 内部逻辑，违反分层隔离原则。
+**影响：** 依赖 `:client` 的模块可以直接访问数据库 DAO 和 Server 内部逻辑。
 
 **建议：** 将共享模型提取到独立模块（如 `:shared-models`），`:client` 仅 `implementation(:server)`。
 
@@ -295,19 +211,15 @@ HookerManifest (入口)
 
 **影响：** 增加编译时间、APK 体积风险、依赖冲突概率。
 
-### 7.3 `:ocr` 和 `:tap` 源码待完善
+### 7.3 子模块的构建配置
 
-两个模块的 `src/main/java` 目录为空或仅有占位结构，功能可能未完全实现。
-
-### 7.4 `:shell` 和 `:theme` 构建脚本跨文件引用
-
-子模块的 `build.gradle.kts` 仅声明 `apply false`，实际构建脚本位于 `gradle/submodules/` 下，跨项目引用增加维护成本。
+宿主通过 `settings.gradle.kts` 将 `:ai` 与 `:theme` 的构建脚本指向 `gradle/submodules/`。库的源文件由 Git 子模块提供。
 
 ---
 
 ## 8. UI 结构 (`:app`)
 
-- **技术栈：** Jetpack Compose + Miuix UI 组件库
+- **技术栈：** Jetpack Compose + `:theme` 组件库
 - **Screen 数量：** 40+
 - **主要页面分类：**
 
@@ -325,14 +237,9 @@ HookerManifest (入口)
 
 ## 9. 扩展性
 
-### 9.1 新增 Hook 目标 App
+### 9.1 添加识别规则
 
-1. 在 `:hook/hooks/` 下创建文件夹（包名与 App 英文一致）
-2. 实现 `HookerManifest` 接口
-3. 功能代码实现 `PartHooker` 接口
-4. 在 `Apps` 中添加实例化
-5. 在 `res/values/arrays.xml` 添加包名
-6. 更新 `hooks/README.md`
+根据通知、短信或 OCR 采集的数据编写规则，在脱敏样本上验证金额、分类和账户映射。
 
 ### 9.2 新增 Rule 路由
 
@@ -345,14 +252,16 @@ HookerManifest (入口)
 ### 9.3 新增记账软件适配
 
 1. 在 `:app/adapter/` 下创建适配类
-2. 在 `:hook/hooks/qianji/` 参考现有适配模式
-3. 实现数据同步接口
+2. 参考 `QianJiAdapter` 或 `YiMuAdapter` 实现公开接口调用
+3. 在 `AppAdapterManager` 注册并添加 URI 测试
 
 ---
 
 ## 10. 安全与隐私
 
-- **数据本地化：** 所有账单数据处理在设备端完成，不联网上传
-- **API 隔离：** 本地回环 127.0.0.1，不暴露给其他 App
+- 系统云备份和设备迁移均排除应用数据。用户可在应用内手动备份。
+- 远程 AI 和第三方记账软件会接收完成相应任务所需的数据。
+- 本地 HTTP 客户端直连回环地址，禁止重定向。流式请求复用同一个 OkHttp 客户端。
+- Release 使用 V2 和 V3 签名。缺少正式签名配置时，开发构建回退到调试证书。
 - **Lint 检查：** 开启 `MissingPermission`、`WrongConstant` 等严格检查
 - **ProGuard：** Release 开启 R8 优化（禁用混淆 `-dontobfuscate`）

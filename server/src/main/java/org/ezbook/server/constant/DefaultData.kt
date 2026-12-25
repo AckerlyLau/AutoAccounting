@@ -78,7 +78,6 @@ object DefaultData {
     // -------- 提醒设置 --------
     val TOAST_POSITION: String = "bottom"                           // 提醒默认位置：底部
     val SHOW_SUCCESS_POPUP = true                                   // 成功提示弹窗默认开启
-    val LOAD_SUCCESS: Boolean = false                               // 加载成功默认关闭
     val SHOW_DUPLICATED_POPUP: Boolean = true                       // 重复提示弹窗默认开启
 
     // -------- OCR识别 --------
@@ -628,7 +627,6 @@ Category Data: 餐饮,交通
 
     // -------- 高级功能 --------
     val DEBUG_MODE = false                                          // 调试模式默认关闭
-    val SEND_ERROR_REPORT = false                                   // 错误报告默认关闭（遵循隐私设置）
 
     // -------- 后台与保活 --------
     val KEEP_ALIVE_OVERLAY = false                                  // 默认关闭常驻1px保活悬浮窗，避免系统常驻悬浮窗提示
@@ -748,7 +746,6 @@ Category Data: 餐饮,交通
     val CATEGORY_SHOW_PARENT = false                               // 显示父分类默认关闭
 
     // -------- 系统设置（其他） --------
-    val KEY_FRAMEWORK: String = "Xposed"                           // 默认工作模式
     val HIDE_ICON: Boolean = false                                 // 是否隐藏启动图标默认关闭
     val INTRO_INDEX: Int = 0                                       // 引导页索引默认值
     val LOCAL_ID: String = ""                                      // 本地实例ID默认值

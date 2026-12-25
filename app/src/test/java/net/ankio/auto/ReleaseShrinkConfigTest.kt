@@ -14,10 +14,8 @@ class ReleaseShrinkConfigTest {
         assertTrue(rules.lines().any { it.trim() == "-dontobfuscate" })
     }
 
-    @Test fun xposedEntryIsKept() {
-        val entry = File("../hook/src/main/assets/xposed_init").readText().trim()
-        val kept = Regex("""-keep class ([\w.]+)\.\*\* \{ \*; \}""").findAll(rules).map { it.groupValues[1] + "." }.toList()
-        assertTrue("$entry not kept by $kept", kept.any { entry.startsWith(it) })
+    @Test fun appReflectionEntriesAreKept() {
+        assertTrue(rules.contains("-keep class net.ankio.** { *; }"))
     }
 
     @Test fun jniAndReflectionLibrariesAreKept() {

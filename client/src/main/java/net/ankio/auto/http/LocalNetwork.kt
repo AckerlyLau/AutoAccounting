@@ -30,9 +30,21 @@ import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
 object LocalNetwork {
-    // 1. 复用同一个 OkHttpClient，按需配置超时 & 禁用代理
-    val client by lazy {
-        RequestsUtils()
+    @Volatile
+    var authToken: String = ""
+
+    // 每次请求独立设置头部，底层连接池由 RequestsUtils 共享。
+    @PublishedApi
+    internal fun localClient() = RequestsUtils().noProxy().addHeader("Authorize", authToken)
+
+    private val streamClient by lazy {
+        OkHttpClient.Builder()
+            .readTimeout(5, TimeUnit.MINUTES)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .proxy(Proxy.NO_PROXY)
+            .followRedirects(false)
+            .build()
     }
 
     /** 本地服务地址；仅测试会替换为随机端口的内嵌服务 */
@@ -52,9 +64,9 @@ object LocalNetwork {
         path: String,
         payload: Any? = null,
     ): Result<ResultModel<T>> = withContext(Dispatchers.IO) {
-        beforeRequest?.invoke()
+        runCatchingExceptCancel { beforeRequest?.invoke() }.onFailure { return@withContext Result.failure(it) }
         val url = "${baseUrl}/${path.trimStart('/')}"
-        client.noProxy().addHeader("Authorize", "")
+        val client = localClient()
         val data = when (payload) {
             is JsonObject -> client.json(url, payload)
             else -> client.jsonStr(url, payload.toString())
@@ -79,9 +91,9 @@ object LocalNetwork {
     suspend inline fun <reified T> get(
         path: String,
     ): Result<ResultModel<T>> = withContext(Dispatchers.IO) {
-        beforeRequest?.invoke()
+        runCatchingExceptCancel { beforeRequest?.invoke() }.onFailure { return@withContext Result.failure(it) }
         val url = "${baseUrl}/${path.trimStart('/')}"
-        client.noProxy().addHeader("Authorize", "")
+        val client = localClient()
         val data = client.get(url)
         data.map { json ->
             val type = object : TypeToken<ResultModel<T>>() {}.type
@@ -116,21 +128,17 @@ object LocalNetwork {
         payload: String,
         onEvent: (String, String) -> Unit
     ) = withContext(Dispatchers.IO) {
-        beforeRequest?.invoke()
+        runCatchingExceptCancel { beforeRequest?.invoke() }.onFailure {
+            onEvent("error", it.message ?: "Local server unavailable")
+            return@withContext
+        }
         val url = "${baseUrl}/${path.trimStart('/')}"
-
-        // 创建专用的OkHttpClient用于流式请求
-        val streamClient = OkHttpClient.Builder()
-            .readTimeout(5, TimeUnit.MINUTES)
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .proxy(Proxy.NO_PROXY)
-            .build()
 
         val request = Request.Builder()
             .url(url)
             .addHeader("Content-Type", "application/json")
             .addHeader("Accept", "text/event-stream")
+            .addHeader("Authorize", authToken)
             .post(payload.toRequestBody("application/json".toMediaType()))
             .build()
 

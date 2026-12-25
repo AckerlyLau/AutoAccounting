@@ -26,10 +26,8 @@ import kotlinx.coroutines.withContext
 import net.ankio.auto.App
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.autoApp
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.api.SettingAPI
 import net.ankio.auto.storage.Logger
-import net.ankio.auto.http.ModuleScope
 import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.constant.Setting
 
@@ -139,11 +137,10 @@ object PrefManager {
      * 调用方需自行节流（如使用 [Throttle]）。
      */
     suspend fun syncAllToBackend() = withContext(Dispatchers.IO) {
-        SyncablePref.entries.forEach { entry ->
-            runCatching {
-                SettingAPI.set(entry.key, entry.getValue(this@PrefManager))
-            }.onFailure { Logger.e("syncAllToBackend set error: ${entry.key}", it) }
+        val settings = SyncablePref.entries.associate { entry ->
+            entry.key to entry.getValue(this@PrefManager)
         }
+        SettingAPI.setBatch(settings)
     }
 
     /** 可同步到后端的设置项，与 PrefManager 属性一一对应，通过 entries 遍历 */
@@ -187,7 +184,6 @@ object PrefManager {
         AI_ASSET_MAPPING(Setting.AI_ASSET_MAPPING, { aiAssetMapping.toString() }),
         SETTING_BOOK_MANAGER(Setting.SETTING_BOOK_MANAGER, { featureMultiBook.toString() }),
         DEFAULT_BOOK_NAME(Setting.DEFAULT_BOOK_NAME, { defaultBook }),
-        LOAD_SUCCESS(Setting.LOAD_SUCCESS, { loadSuccess.toString() }),
         FEATURE_AI_AVAILABLE(Setting.FEATURE_AI_AVAILABLE, { featureAiAvailable.toString() }),
         API_PROVIDER(Setting.API_PROVIDER, { apiProvider }),
         API_KEY(Setting.API_KEY, { apiKey }),
@@ -396,32 +392,21 @@ object PrefManager {
         get() = getBoolean(Setting.SHOW_SUCCESS_POPUP, DefaultData.SHOW_SUCCESS_POPUP)
         set(value) = putBoolean(Setting.SHOW_SUCCESS_POPUP, value)
 
-    /** 加载成功标记 - 模块是否成功加载 */
-    var loadSuccess: Boolean
-        get() = getBoolean(Setting.LOAD_SUCCESS, DefaultData.LOAD_SUCCESS)
-        set(value) = putBoolean(Setting.LOAD_SUCCESS, value)
-
     /** 重复提示弹窗开关 - 检测到重复记录时是否提示 */
     var showDuplicatedPopup: Boolean
         get() = getBoolean(Setting.SHOW_DUPLICATED_POPUP, DefaultData.SHOW_DUPLICATED_POPUP)
         set(value) = putBoolean(Setting.SHOW_DUPLICATED_POPUP, value)
 
     // -------- OCR识别 --------
-    /** OCR 授权方式（已废弃，始终为无障碍） */
-    @Deprecated("OCR 仅支持无障碍，此字段保留兼容")
-    var ocrAuthMode: String
-        get() = "accessibility"
-        set(_) { /* 不再支持切换 */ }
-
     /**
-     * 双击背部传感器触发当前页 OCR（[BackTapOcrTriggerService]）；与纯 OCR / LSPatch / Xposed 工作模式无关，
+     * 双击背部传感器触发当前页 OCR（[BackTapOcrTriggerService]），
      * 仅依赖 [CoreService] 是否在运行。存储键仍为 [Setting.OCR_BACK_TAP_TRIGGER]（原「翻转触发」开关位）。
      */
     var ocrBackTapTrigger: Boolean
         get() = getBoolean(Setting.OCR_BACK_TAP_TRIGGER, DefaultData.OCR_BACK_TAP_TRIGGER)
         set(value) = putBoolean(Setting.OCR_BACK_TAP_TRIGGER, value)
 
-    /** 无障碍模式下页面切换时是否自动触发OCR（需 ocrAuthMode=accessibility） */
+    /** 无障碍模式下页面切换时是否自动触发OCR */
     var ocrAccessibilityAutoTrigger: Boolean
         get() = getBoolean(
             Setting.OCR_ACCESSIBILITY_AUTO_TRIGGER,
@@ -689,11 +674,6 @@ object PrefManager {
             putBoolean(Setting.DEBUG_MODE, value)
         }
 
-    /** 错误报告开关 - 是否自动发送崩溃和错误报告 */
-    var sendErrorReport: Boolean
-        get() = getBoolean(Setting.SEND_ERROR_REPORT, DefaultData.SEND_ERROR_REPORT)
-        set(value) = putBoolean(Setting.SEND_ERROR_REPORT, value)
-
     // -------- 后台与保活 --------
     /** 常驻 1px 透明保活悬浮窗开关 - 关闭可消除系统「正在其他应用上方显示」常驻提醒 */
     var keepAliveOverlay: Boolean
@@ -825,28 +805,6 @@ object PrefManager {
         set(value) = putBoolean(Setting.IGNORE_ASSET, value)
 
     // -------- 系统设置（其他） --------
-    /** 工作模式（框架标识） - 当前使用的 Hook 框架类型 */
-    var workMode: WorkMode
-        get() = WorkMode.valueOf(getString(Setting.KEY_FRAMEWORK, DefaultData.KEY_FRAMEWORK))
-        set(value) {
-            // 持久化工作模式
-            putString(Setting.KEY_FRAMEWORK, value.name)
-
-            // 当切换到 Xposed / LSPatch 模式时，自动从白名单中移除已 Hook 的应用，避免重复监听
-            if (value == WorkMode.Xposed || value == WorkMode.LSPatch) {
-                val hookedPkgs = ModuleScope.HOOKED_APPS
-
-                if (hookedPkgs.isNotEmpty()) {
-                    val current = appWhiteList
-                    val filtered = current.filterNot { it in hookedPkgs }.toMutableList()
-                    if (filtered.size != current.size) {
-                        // 仅在有变更时写回，减少不必要同步
-                        appWhiteList = filtered
-                    }
-                }
-            }
-        }
-
     /** 隐藏启动图标开关 - 是否在桌面隐藏应用图标 */
     var hideIcon: Boolean
         get() = getBoolean(Setting.HIDE_ICON, DefaultData.HIDE_ICON)

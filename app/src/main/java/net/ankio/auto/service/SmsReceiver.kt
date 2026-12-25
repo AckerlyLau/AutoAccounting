@@ -32,7 +32,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.ankio.auto.App
 import net.ankio.auto.autoApp
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.api.JsAPI
 import net.ankio.auto.service.api.IService
 import net.ankio.auto.storage.Logger
@@ -102,7 +101,6 @@ class SmsReceiver : BroadcastReceiver() {
                 finishBroadcast()
             }
             try {
-                LocalServerManager.awaitReady()
                 val result =
                     JsAPI.analysis(DataType.DATA, Gson().toJson(json), "com.android.phone")
                 Logger.d("SMS analysis result: sender=$sender, bill=${result.data?.billInfoModel}")

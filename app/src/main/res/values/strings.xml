@@ -345,11 +345,6 @@
     <string name="clear_database_failed">Failed to clear database: %s</string>
     <string name="clear_success">Clear successful</string>
 
-    <string name="server_error_restart_title">Restart Required</string>
-    <string name="server_error_version_message">Version mismatch detected:\nServer version: %1$s\nApp version: %2$s\n\nPlease restart device to ensure proper functionality.</string>
-    <string name="server_error_connection_message">Unable to connect to local server (127.0.0.1:52045). Please restart device.</string>
-    <string name="server_error_btn_ok">I Know</string>
-    <string name="setting_load_success">Show notification after successfully loading auto accounting</string><!-- 旧的分类（保留用于兼容） -->
     <string name="setting_title_ai_config">AI Configuration</string>
     <string name="setting_ai_config">AI Configuration</string>
     <string name="setting_ai_config_summary">Configure AI model and API settings</string>
@@ -437,30 +432,8 @@
     <string name="get_started">Get Started Now</string>
 
 
-    <!-- Title and labels -->
-    <string name="select_work_mode">Choose Work Mode</string>
-    <string name="select_work_mode_subtitle">
-    Choose the extraction method that best fits your device setup.
-</string>
-    <!-- Xposed Mode -->
-    <string name="xposed_mode_title">Xposed Mode</string>
-    <!-- LSPatch Mode -->
-    <string name="lspatch_mode_title">LSPatch Mode</string>
-    <string name="lspatch_mode_description">
-        No root needed. Injects hooks by repackaging the target app (patching its APK), enabling deep integration similar to Xposed with better deployability on non-root devices. Requires reinstalling patched apps.
-    </string>
-    <string name="xposed_mode_description">
-        Root + LSPosed required. Hooks directly into app APIs and notifications for real-time, high-accuracy data capture—ideal for power users or enterprise environments with full device control.
-    </string>
-
-    <!-- OCR Mode -->
-    <string name="ocr_mode_title">OCR Mode</string>
-    <string name="ocr_mode_description">
-        No root needed. Captures screenshots or notifications and runs OCR/AI to extract bill details—easy to deploy on any device, perfect for everyday users and broad-compatibility scenarios.
-    </string>
-
-    <!-- OCR Auth Mode Selection -->
-    <string name="ocr_auth_accessibility_description">Use Accessibility Service to get foreground app and take screenshots. No root needed, suitable for most users.</string>
+    <string name="local_mode_title">Local mode</string>
+    <string name="ocr_auth_accessibility_description">Use the accessibility service to identify the current app and capture the screen for bill recognition.</string>
 
     <!-- OCR Tile -->
     <string name="ocr_tile_title">OCR Recognition</string>
@@ -478,10 +451,10 @@
     <string name="auth_subtitle">To extract bill data, please grant the following permissions:</string>
 
     <string name="perm_notification_title">Notification Access</string>
-    <string name="perm_notification_desc_optional">Allows the app to read incoming notifications to capture bill alerts. This is optional for OCR mode.</string>
+    <string name="perm_notification_desc_optional">Recognize bills in notifications. Optional if you only use OCR.</string>
 
     <string name="perm_sms_title">SMS Read Access</string>
-    <string name="perm_sms_desc_optional">Allows the app to read SMS messages for payment confirmation codes. This is optional for OCR mode.</string>
+    <string name="perm_sms_desc_optional">Recognize bills in payment text messages. Optional if you only use OCR.</string>
 
     <string name="perm_overlay_title">Overlay Permission</string>
     <string name="perm_overlay_desc">Allows displaying floating windows for quick extraction tools.</string>
@@ -495,15 +468,7 @@
 </string>
 
 
-    <string name="perm_xposed_title">Xposed Module Activation</string>
-    <string name="perm_xposed_desc">
-    Please open LSPosed Manager, go to Modules > Auto Accounting, enable the toggle, and then reboot your device to complete activation.
-</string>
 
-    <string name="perm_xposed_tip">Open LSPosed Manager, enable the module, and then return here.</string>
-    <string name="perm_xposed_reboot_title">Restart to Start Background Service</string>
-    <string name="perm_xposed_reboot_desc">Xposed modules load at boot. After enabling the module in LSPosed, restart your device to activate the background service.</string>
-    <string name="perm_xposed_reboot_tip">Please restart your device and return here to continue.</string>
     <string name="keepalive_title">Keep Auto Accounting Running</string>
     <string name="keepalive_subtitle">
         To ensure continuous background operation, please configure these settings:
@@ -532,7 +497,7 @@
         <item quantity="other">%d optional permissions not granted, may affect some features</item>
     </plurals>
 
-    <!-- Shell capability (Root or Shizuku) -->
+
 
     <!-- Battery optimization -->
     <string name="keepalive_battery_fail">
@@ -785,7 +750,7 @@
 
     <!-- Help documentation reminder (same URL as About → Official Website) -->
     <string name="help_doc_reminder_title">Read the documentation</string>
-    <string name="help_doc_reminder_message">We recommend reading the official guide first to learn about work modes and bookkeeping setup.</string>
+    <string name="help_doc_reminder_message">We recommend reading the official guide first to learn about bill recognition and bookkeeping setup.</string>
     <string name="help_doc_reminder_positive">Open docs</string>
     <string name="help_doc_reminder_negative">Later</string>
 
@@ -805,7 +770,6 @@
         <item quantity="other">Income and expense bills with the same amount within %d seconds will be identified as transfer</item>
     </plurals>
     <string name="setting_bill_auto_record_summary">Show notification when auto recording bills</string>
-    <string name="setting_load_success_summary">Show notification when loading successfully</string>
     <string name="setting_default_book">Default Book</string>
     <string name="setting_default_book_summary">Default book for new bills</string>
 
@@ -862,9 +826,9 @@
     <string name="setting_page_signatures_summary">Manage pages for automatic OCR trigger (Activity + content fingerprint)</string>
     <string name="page_signatures_empty">No remembered pages. Manually trigger OCR on a bill page, then tap \"Remember\" when prompted.</string>
     <string name="setting_ocr_back_tap_trigger">Double-tap phone back for current screen recognition</string>
-    <string name="setting_ocr_back_tap_trigger_summary">Double-tap device back triggers OCR when not using Xposed; may not work without accelerometer plus gyroscope</string>
+    <string name="setting_ocr_back_tap_trigger_summary">Double-tap the back of your phone to trigger OCR. Requires an accelerometer and gyroscope.</string>
     <string name="setting_ocr_accessibility_auto_trigger">Auto-trigger OCR on page switch</string>
-    <string name="setting_ocr_accessibility_auto_trigger_summary">When OCR mode uses accessibility authorization, auto-trigger OCR when switching to remembered pages</string>
+    <string name="setting_ocr_accessibility_auto_trigger_summary">With accessibility enabled, automatically run OCR when you open a remembered page</string>
 
     <!-- Common strings -->
     <string name="clearing">Clearing…</string>
@@ -916,8 +880,6 @@
     <string name="setting_debug_mode">Debug Mode</string>
     <string name="setting_debug_mode_summary">Enable debug logging and features</string>
     <string name="debug_tag">DEBUG</string>
-    <string name="setting_send_error_report">Error Reporting</string>
-    <string name="setting_send_error_report_summary">Automatically send crash reports</string>
     <string name="setting_landscape_dnd_summary">Disable auto recording in landscape mode</string><!-- AI Features -->
     <string name="setting_ai_bill_recognition">Automatically use AI for bill recognition</string>
     <string name="setting_ai_bill_recognition_summary">Automatically extract bill information from raw data</string>
@@ -1178,8 +1140,8 @@
     <string name="home_status_missing">Permission missing</string>
     <string name="home_status_missing_overlay_desc">Overlay permission missing · tap to fix</string>
     <string name="home_status_inactive">Service inactive</string>
-    <string name="home_status_running_desc">%1$s mode · recording automatically</string>
-    <string name="home_status_inactive_desc">%1$s mode · check module or permissions</string>
+    <string name="home_status_running_desc">Local mode · recording automatically</string>
+    <string name="home_status_inactive_desc">Local mode · check background service and permissions</string>
     <string name="home_status_app_version">App version v%1$s</string>
     <string name="home_status_rule_version">Rules %1$s</string>
     <string name="home_month_expense">Spent this month</string>
@@ -1198,7 +1160,6 @@
     <string name="setting_group_app">App</string>
     <string name="title_mapping">Mapping</string>
     <string name="recognition_desc_mapping">Category mapping, asset mapping and category rules</string>
-    <string name="auth_mode_tag">%1$s mode</string>
     <string name="auth_progress">%1$d / %2$d done</string>
     <string name="perm_state_granted">Granted</string>
     <string name="perm_state_required">Required</string>

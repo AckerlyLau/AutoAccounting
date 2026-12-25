@@ -11,7 +11,6 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
 import net.ankio.auto.R
-import net.ankio.auto.constant.WorkMode
 import org.ezbook.server.intent.IntentType
 import net.ankio.auto.service.api.ICoreService
 import net.ankio.auto.storage.Logger
@@ -31,8 +30,12 @@ class CoreService : LifecycleService() {
     /** 通知渠道ID，用于创建通知渠道 */
     private val channelId = "core_service"
 
-    /** 服务列表，在onCreate中根据工作模式动态初始化 */
-    private lateinit var services: List<ICoreService>
+    private val services: List<ICoreService> = listOf(
+        BackgroundHttpService(),
+        OcrService(),
+        BackTapOcrTriggerService(),
+        OverlayService(),
+    )
 
     /** 通知渠道是否已创建的标志 */
     private var isNotificationChannelCreated = false
@@ -45,9 +48,7 @@ class CoreService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         startForegroundNotification()
-        Logger.i("CoreService created, workMode=${PrefManager.workMode}")
-        // 根据工作模式初始化服务列表
-        initializeServices()
+        Logger.i("CoreService created")
         // 初始化所有子服务
         initializeChildServices()
     }
@@ -56,40 +57,13 @@ class CoreService : LifecycleService() {
         createNotificationChannel()
         val notification = buildNotification()
         try {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                // Android 14+ 要求前台服务指定类型掩码，与清单中 foregroundServiceType="specialUse" 匹配
-                startForeground(
-                    notificationId,
-                    notification,
-                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                )
-            } else {
-                startForeground(notificationId, notification)
-            }
+            startForeground(
+                notificationId,
+                notification,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
         } catch (e: SecurityException) {
             Logger.e("Foreground service (specialUse) start failed: ${e.message}", e)
-        }
-    }
-
-    /**
-     * 根据工作模式初始化服务列表。
-     * Xposed 模式：OCR、双击背部触发、悬浮窗（无后台 HTTP）。
-     * 其他模式：后台 HTTP、OCR、双击背部触发、悬浮窗。
-     */
-    private fun initializeServices() {
-        services = if (WorkMode.isXposed()) {
-            listOf(
-                OcrService(),
-                BackTapOcrTriggerService(),
-                OverlayService(),
-            )
-        } else {
-            listOf(
-                BackgroundHttpService(),
-                OcrService(),
-                BackTapOcrTriggerService(),
-                OverlayService(),
-            )
         }
     }
 
@@ -178,7 +152,6 @@ class CoreService : LifecycleService() {
      * @param intent 启动服务的Intent
      * @param flags 启动标志
      * @param startId 启动ID
-     * @return 启动返回标志：Xposed 模式返回 START_NOT_STICKY，其他模式返回 START_STICKY
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -193,7 +166,7 @@ class CoreService : LifecycleService() {
                 )
             }
         }
-        return if (WorkMode.isXposed()) START_NOT_STICKY else START_STICKY
+        return START_STICKY
     }
 
     /**
@@ -211,27 +184,13 @@ class CoreService : LifecycleService() {
         }
 
         // 销毁所有子服务
-        if (::services.isInitialized) {
-            var successCount = 0
-            var failureCount = 0
-
-            services.forEach { service ->
-                try {
-                    Logger.d("Destroying service: ${service.javaClass.simpleName}")
-                    service.onDestroy()
-                    successCount++
-                } catch (e: Exception) {
-                    Logger.e(
-                        "Service destroy failed: ${service.javaClass.simpleName}, ${e.message}",
-                        e
-                    )
-                    failureCount++
-                }
+        services.forEach { service ->
+            try {
+                service.onDestroy()
+            } catch (e: Exception) {
+                Logger.e("Service destroy failed: $service", e)
             }
-
-            Logger.i("CoreService destroyed: success=$successCount, failure=$failureCount")
         }
-        
         super.onDestroy()
     }
 
@@ -265,12 +224,8 @@ class CoreService : LifecycleService() {
             }
         }
 
-        /** 是否需要在后台自动拉起核心服务：仅 OCR/LSPatch 模式且尚未运行（且未开启无前台服务模式） */
-        internal fun shouldAutoStart(
-            ocrOrLsp: Boolean,
-            running: Boolean,
-            noForegroundService: Boolean = false
-        ) = ocrOrLsp && !running && !noForegroundService
+        internal fun shouldAutoStart(running: Boolean, noForegroundService: Boolean = false) =
+            !running && !noForegroundService
 
         /**
          * 无界面场景（开机、应用更新、通知监听连接）拉起后台能力：
@@ -280,16 +235,14 @@ class CoreService : LifecycleService() {
         fun startFromBackground(
             context: Context,
             reason: String,
-            ocrOrLsp: Boolean = WorkMode.isOcrOrLSPatch(),
             noForegroundService: Boolean = runCatching { PrefManager.noForegroundService }.getOrDefault(false)
         ): Boolean {
-            if (!ocrOrLsp) return false
             if (noForegroundService) {
                 LocalServerManager.ensureStarted(context)
                 Logger.i("LocalServerManager ensured from background (no-FGS mode): $reason")
                 return false
             }
-            if (!shouldAutoStart(ocrOrLsp = true, running = isRunning(context), noForegroundService = false)) {
+            if (!shouldAutoStart(running = isRunning(context), noForegroundService = noForegroundService)) {
                 return false
             }
             return try {

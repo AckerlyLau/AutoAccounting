@@ -48,7 +48,7 @@ interface WhiteListRepository {
                     packageName = it.packageName,
                     name = runCatching { it.loadLabel(pm).toString() }.getOrDefault(""),
                     system = (it.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
-                    versionName = runCatching { pm.getPackageInfo(it.packageName, 0).versionName }.getOrNull() ?: "",
+                    versionName = runCatching { pm.getPackageInfo(it.packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0)).versionName }.getOrNull() ?: "",
                 )
             }
         }

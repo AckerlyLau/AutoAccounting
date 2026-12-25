@@ -9,15 +9,19 @@ import android.service.notification.StatusBarNotification
 import android.text.SpannableString
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
+import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.http.LocalNetwork
 import net.ankio.auto.service.overlay.OverlayHostContext
 import net.ankio.auto.service.overlay.OverlayLifecycleOwner
 import net.ankio.auto.testing.TestApp
+import net.ankio.auto.ui.screen.intro.IntroPage
+import net.ankio.auto.ui.screen.intro.IntroViewModel
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils.findLifecycleOwner
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.ezbook.server.constant.Setting
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,9 +62,36 @@ class CustomKeepAliveTest {
         assertFalse(PrefManager.keepAliveOverlay)
         assertFalse(PrefManager.hideFromRecents)
         assertFalse(PrefManager.noForegroundService)
-        assertFalse(PrefManager.sendErrorReport)
         assertFalse(PrefManager.autoCheckAppUpdate)
         assertTrue(PrefManager.autoCheckRuleUpdate)
+    }
+
+    @Test
+    fun completedIntroSurvivesRemovingTheModePage() {
+        val prefs = app.getSharedPreferences("custom_test", Context.MODE_PRIVATE)
+        fun isCompleted(index: Int): Boolean {
+            prefs.edit().putInt(Setting.INTRO_INDEX, index).commit()
+            return IntroViewModel().introCompleted
+        }
+        assertFalse(isCompleted(IntroPage.SUCCESS.ordinal))
+        assertTrue(isCompleted(IntroPage.entries.size))
+        assertTrue(isCompleted(IntroPage.entries.size + 1))
+    }
+
+    @Test
+    fun fullSyncUsesOneBatchAndIgnoresLegacyModeKeys() = runBlocking {
+        app.getSharedPreferences("custom_test", Context.MODE_PRIVATE).edit()
+            .putString("key_framework", "legacy").putString("framework", "obsolete").commit()
+        assertTrue(PrefManager.syncAllToBackend())
+        assertEquals(1, mock.requestCount)
+        val request = mock.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/setting/setBatch", request.path)
+        val body = JsonParser.parseString(request.body.readUtf8()).asJsonObject
+        assertTrue(body.size() > 40)
+        assertFalse(body.has("framework"))
+        assertFalse(body.has("key_framework"))
+        assertEquals(PrefManager.bookApp, body[Setting.BOOK_APP_ID].asString)
     }
 
     @Test

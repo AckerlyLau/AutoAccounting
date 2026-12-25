@@ -29,8 +29,10 @@ import io.ktor.routing.routing
 import org.ezbook.server.models.ResultModel
 import org.ezbook.server.tools.BillService
 import org.ezbook.server.log.ServerLog
-import org.ezbook.server.tools.SettingUtils
+import org.ezbook.server.Server
 import kotlin.coroutines.cancellation.CancellationException
+
+private val loopbackHosts = setOf("127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1")
 
 fun Application.module(context: Context) {
     install(StatusPages) {
@@ -50,23 +52,20 @@ fun Application.module(context: Context) {
     }
 
     intercept(ApplicationCallPipeline.Setup) {
-        if (SettingUtils.debugMode()) return@intercept
-        val remoteIp = call.request.local.remoteHost  // 客户端 IP
-        val allowedIps = listOf(
-            // IPv4 本地地址
-            "127.0.0.1",
-            "localhost",
-            // IPv6 本地地址
-            "::1",           // IPv6 localhost
-            "0:0:0:0:0:0:0:1" // IPv6 localhost 完整格式
-        )
-
-        if (remoteIp !in allowedIps) {
+        val remoteIp = call.request.local.remoteHost
+        if (remoteIp !in loopbackHosts) {
             call.respond(
                 HttpStatusCode.Forbidden,
                 ResultModel.error(403, "Access denied from $remoteIp")
             )
-            finish() // 阻止继续处理
+            finish()
+            return@intercept
+        }
+        val token = Server.authToken
+        if (token.isNotEmpty() && call.request.headers["Authorize"] != token) {
+            call.respond(HttpStatusCode.Unauthorized, ResultModel.error(401, "Unauthorized"))
+            finish()
+            return@intercept
         }
     }
 

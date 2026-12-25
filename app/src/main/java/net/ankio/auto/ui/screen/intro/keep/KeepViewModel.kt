@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import net.ankio.auto.R
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.ui.utils.ToastUtils
 
 /** 保活项数据：图标、标题、描述、点击回调 */
@@ -48,48 +47,20 @@ class KeepViewModel : ViewModel() {
 
     val expandedIndexState = mutableIntStateOf(-1)
 
-    /** 是否 Xposed 模式（决定显示哪些保活项） */
-    val isXposed: Boolean get() = WorkMode.isXposed()
-
-    /** 根据工作模式构建保活项列表，Screen 仅负责展示 */
-    fun buildItems(context: Context): List<KeepItem> = buildList {
-        if (!isXposed) {
-            add(
-                KeepItem(
-                    Icons.Filled.BatteryChargingFull,
-                    R.string.keepalive_battery_title,
-                    R.string.keepalive_battery_desc,
-                    { openBatteryOptimization(context) }
-                )
-            )
+    fun buildItems(context: Context): List<KeepItem> = listOf(
+        KeepItem(Icons.Filled.BatteryChargingFull, R.string.keepalive_battery_title, R.string.keepalive_battery_desc) {
+            openBatteryOptimization(context)
+        },
+        KeepItem(Icons.Filled.RocketLaunch, R.string.keepalive_autostart_title, R.string.keepalive_autostart_desc) {
+            openAutoStart(context)
+        },
+        KeepItem(Icons.Filled.Lock, R.string.keepalive_tasklock_title, R.string.keepalive_tasklock_desc) {
+            showTaskLockGuide()
+        },
+        KeepItem(Icons.Filled.Notifications, R.string.keepalive_notification_title, R.string.keepalive_notification_desc) {
+            openNotificationSettings(context)
         }
-        add(
-            KeepItem(
-                Icons.Filled.RocketLaunch,
-                R.string.keepalive_autostart_title,
-                R.string.keepalive_autostart_desc,
-                { openAutoStart(context) }
-            )
-        )
-        if (!isXposed) {
-            add(
-                KeepItem(
-                    Icons.Filled.Lock,
-                    R.string.keepalive_tasklock_title,
-                    R.string.keepalive_tasklock_desc,
-                    { showTaskLockGuide() }
-                )
-            )
-        }
-        add(
-            KeepItem(
-                Icons.Filled.Notifications,
-                R.string.keepalive_notification_title,
-                R.string.keepalive_notification_desc,
-                { openNotificationSettings(context) }
-            )
-        )
-    }
+    )
 
     @SuppressLint("BatteryLife")
     private fun openBatteryOptimization(ctx: Context) {

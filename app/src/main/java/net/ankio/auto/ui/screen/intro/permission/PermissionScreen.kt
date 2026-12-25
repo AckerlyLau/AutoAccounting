@@ -75,7 +75,7 @@ import net.ankio.auto.ui.components.cardPosition
 /**
  * 引导页 – 权限申请。
  *
- * 根据工作模式动态构建权限列表，点击卡片跳转系统设置授权。
+ * 展示本地记账所需的权限，点击卡片跳转系统设置授权。
  * 返回页面后自动刷新授权状态。
  */
 @Composable
@@ -107,7 +107,6 @@ fun PermissionScreen(
     val expandedIndex by permissionVm.expandedIndexState
 
     PermissionScreenContent(
-        modeName = net.ankio.auto.utils.PrefManager.workMode.name,
         perms = perms,
         expandedIndex = expandedIndex,
         onExpandedChange = { permissionVm.setExpandedIndex(it) },
@@ -132,8 +131,6 @@ object PermissionTags {
 /** 无状态内容层，主 Screen 与 Preview 复用 */
 @Composable
 internal fun PermissionScreenContent(
-    /** 当前工作模式（引导中所选），权限清单随之变化，页头明示 */
-    modeName: String,
     perms: List<PermItem>,
     expandedIndex: Int,
     onExpandedChange: (Int) -> Unit,
@@ -154,10 +151,9 @@ internal fun PermissionScreenContent(
             color = d.colors.text
         )
         Spacer(Modifier.height(8.dp))
-        // 设计稿：按所选模式说明需要的权限，并显示完成进度
         Row(verticalAlignment = Alignment.CenterVertically) {
             StatusTag(
-                stringResource(R.string.auth_mode_tag, modeName.uppercase()), d.colors.accent, d.colors.accentSoft,
+                stringResource(R.string.local_mode_title), d.colors.accent, d.colors.accentSoft,
                 Modifier.testTag(PermissionTags.MODE),
             )
             Spacer(Modifier.width(8.dp))
@@ -296,7 +292,6 @@ private fun PermissionScreenPreview(
 
     PreviewAllThemes(config) {
         PermissionScreenContent(
-            modeName = "Xposed",
             perms = samplePerms,
             expandedIndex = expandedIndex,
             onExpandedChange = { expandedIndex = it },

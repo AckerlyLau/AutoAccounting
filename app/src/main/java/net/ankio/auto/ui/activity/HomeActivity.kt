@@ -76,7 +76,6 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
                 .setOnClickUpdate {
                     lifecycleScope.launch {
                         RuleUpdateHelper.updateRule(this@HomeActivity, model)
-                        vm.refreshStatus(this@HomeActivity)
                     }
                 }
                 .show()

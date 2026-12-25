@@ -41,7 +41,7 @@ android {
 
     defaultConfig {
         applicationId = appApplicationId
-        minSdk = 29
+        minSdk = 35
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName
@@ -76,16 +76,19 @@ android {
         val keyPass = System.getenv("SIGN_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
             ?: keystoreProps.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
 
-        if (storePath != null && storePass != null && alias != null && keyPass != null) {
-            create("release") {
+        val debugSigning = getByName("debug")
+        create("release") {
+            if (storePath != null && storePass != null && alias != null && keyPass != null) {
                 storeFile = rootProject.file(storePath)
                 storePassword = storePass
                 keyAlias = alias
                 keyPassword = keyPass
-                enableV1Signing = true
-                enableV2Signing = true
-                enableV3Signing = true
+            } else {
+                initWith(debugSigning)
             }
+            enableV1Signing = false
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
@@ -109,7 +112,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -212,9 +215,7 @@ dependencies {
 
     implementation(project(":server"))
     implementation(project(":client"))
-    implementation(project(":hook"))
     implementation(project(":theme"))
-    implementation(project(":shell"))
     implementation(project(":ocr"))
     implementation(project(":tap"))
 
@@ -225,7 +226,6 @@ dependencies {
 
 
     // Miuix 已通过 libs.miuix (0.8.7) 引入，勿重复声明
-    implementation(libs.bugly)
     implementation(libs.mmkv)
     implementation(libs.zip4j)
     implementation(libs.coil.compose)

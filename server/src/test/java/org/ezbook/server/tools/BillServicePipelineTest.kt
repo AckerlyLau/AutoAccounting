@@ -3,7 +3,15 @@ package org.ezbook.server.tools
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import com.google.gson.Gson
+import org.ezbook.server.ai.tools.AssetTool
+import org.ezbook.server.ai.tools.CategoryTool
+import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.Setting
+import org.ezbook.server.db.model.AssetsModel
+import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.db.model.SettingModel
 import org.ezbook.server.engine.JsExecutor
@@ -86,6 +94,39 @@ class BillServicePipelineTest : RouteTestBase() {
         val r = analyze("com.unknown.app", """{"text":"消费12.80元","t":$now}""")
         assertEquals(1, ai.requestCount)
         assertNotNull(r)
+    }
+
+    private fun enqueueAi(content: String) {
+        ai.enqueue(MockResponse().setHeader("Content-Type", "application/json")
+            .setBody("""{"choices":[{"message":{"role":"assistant","content":${Gson().toJson(content)}}}]}"""))
+    }
+
+    @Test fun cardMatchPrecedesAiAndUnmatchedAccountStillUsesAi() {
+        set(Setting.SETTING_ASSET_MANAGER, "true")
+        set(Setting.AI_ASSET_MAPPING, "true")
+        runBlocking {
+            db.assetsDao().insert(AssetsModel().apply { name = "招商银行(1234)" })
+            db.assetsDao().insert(AssetsModel().apply { name = "现金" })
+            enqueueAi("""{"asset1":"","asset2":"现金"}""")
+            val bill = BillInfoModel(accountNameFrom = "招商银行储蓄卡*1234")
+            AssetsMap().setAssetsMap(bill)
+            assertEquals("招商银行(1234)", bill.accountNameFrom)
+            assertEquals(0, ai.requestCount)
+            val unknown = BillInfoModel(accountNameFrom = "未知账户")
+            AssetsMap().setAssetsMap(unknown)
+            assertEquals(1, ai.requestCount)
+            assertEquals("现金", unknown.accountNameFrom)
+        }
+    }
+
+    @Test fun assetAndCategoryAcceptMarkdownFences() = runBlocking {
+        enqueueAi("```json\n{\"asset1\":\"现金\",\"asset2\":\"零钱\"}\n```")
+        val result = AssetTool().execute("", "零钱", "demo", BillType.Expend)
+        assertEquals("零钱", result?.get("asset2")?.asString)
+        enqueueAi("```json\n餐饮\n```")
+        val choices = listOf("餐饮", "其他").map { CategoryModel().apply { name = it } }
+        assertEquals("餐饮", CategoryTool().execute("{}", "demo", DataType.NOTICE, choices))
+        assertEquals(2, ai.requestCount)
     }
 
     @Test fun invalidTypeIsRejected() = runBlocking {

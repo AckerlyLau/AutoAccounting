@@ -19,13 +19,9 @@ import net.ankio.auto.http.ClientConfig
 import net.ankio.auto.http.ClientLogger
 import android.app.Application
 import android.content.Context
-import android.os.Build
-import com.tencent.bugly.crashreport.CrashReport
 import com.tencent.mmkv.MMKV
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.http.LicenseNetwork
 import net.ankio.auto.http.LocalNetwork
 import net.ankio.auto.export.BillExportScheduler
@@ -38,10 +34,12 @@ import net.ankio.auto.utils.ExceptionHandler
 import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.ThemeSettings
 import net.ankio.auto.utils.SystemUtils
+import org.ezbook.server.Server
 import org.ezbook.server.tools.BillExportSignal
 import org.ezbook.server.tools.BillService
 import net.ankio.auto.utils.NightMode
 import java.util.Locale
+import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -87,23 +85,28 @@ open class App : Application() {
         MMKV.initialize(this)
         ClientLogger.delegate = Logger
         ClientConfig.versionCode = BuildConfig.VERSION_CODE
-        LocalNetwork.beforeRequest = { LocalServerManager.awaitReady(this) }
+        val token = UUID.randomUUID().toString()
+        Server.authToken = token
+        LocalNetwork.authToken = token
+        LocalNetwork.beforeRequest = {
+            check(LocalServerManager.awaitReady(this)) { "Local server unavailable" }
+        }
         // 初始化核心组件（优先初始化PrefManager以获取用户设置）
         initSystemComponents()
-        initBuglyIfRelease()
+        ExceptionHandler.init(this)
         initUI()
         initNetwork()
         BillExportSignal.register { BillExportScheduler.enqueueImmediate(this) }
         BillExportScheduler.configure(this)
         BillService.inProcessIntentHandler = { billIntent ->
-            if (WorkMode.isOcrOrLSPatch() && PrefManager.noForegroundService) {
+            if (PrefManager.noForegroundService) {
                 InProcessBillOverlayHost.handleBillIntent(billIntent)
                 true
             } else {
                 false
             }
         }
-        if (WorkMode.isOcrOrLSPatch() && PrefManager.noForegroundService) {
+        if (PrefManager.noForegroundService) {
             LocalServerManager.ensureStarted(this)
         }
     }
@@ -116,16 +119,6 @@ open class App : Application() {
         SystemUtils.init(this)
     }
 
-
-    /**
-     * 非调试模式且用户允许发送错误报告时才初始化 Bugly
-     */
-    private fun initBuglyIfRelease() {
-        ExceptionHandler.init(this)
-        if (!PrefManager.debugMode && PrefManager.sendErrorReport) {
-            initBugly()
-        }
-    }
 
     /**
      * 初始化UI相关
@@ -174,25 +167,5 @@ open class App : Application() {
         val config = resources.configuration
         config.setLocale(locale)
         createConfigurationContext(config)
-    }
-
-    /**
-     * 初始化Bugly崩溃收集
-     */
-    private fun initBugly() {
-
-
-        val strategy = CrashReport.UserStrategy(this).apply {
-            appVersion = BuildConfig.VERSION_NAME
-            appPackageName = BuildConfig.APPLICATION_ID
-            deviceModel = "${Build.BRAND} ${Build.MODEL}"
-        }
-
-        CrashReport.initCrashReport(
-            this,
-            "af9e0f4181",
-            PrefManager.debugMode,
-            strategy
-        )
     }
 }

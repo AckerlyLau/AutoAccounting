@@ -65,8 +65,7 @@ import net.ankio.theme.ThemePreviewParameterProvider
 /**
  * 引导页 – 后台保活相关权限。
  *
- * 根据工作模式动态构建保活项：电池优化、自启动、任务锁定、通知权限。
- * Xposed 模式跳过电池优化和任务锁定。
+ * 保活项包括电池优化、自启动、任务锁定、通知权限。
  */
 @Composable
 fun KeepScreen(

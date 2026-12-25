@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 class PermissionScreenTest {
     @get:Rule val compose = createComposeRule()
 
-    /** 权限页随所选模式展示模式标签、完成进度与每项状态胶囊 */
+    /** 权限页展示本地模式标签、完成进度与每项状态胶囊 */
     @Test fun headerShowsModeProgressAndStates() {
         val perms = listOf(
             PermItem(mutableStateOf(true), Icons.Filled.Notifications, R.string.auth_title, R.string.auth_subtitle),
@@ -31,10 +31,10 @@ class PermissionScreenTest {
         )
         compose.setContent {
             AutoTheme(AppSettings(ColorMode.LIGHT, 0)) {
-                PermissionScreenContent("Ocr", perms, -1, {}, {}, {}, {})
+                PermissionScreenContent(perms, -1, {}, {}, {}, {})
             }
         }
-        compose.onNodeWithTag(PermissionTags.MODE, useUnmergedTree = true).assertTextEquals("OCR mode")
+        compose.onNodeWithTag(PermissionTags.MODE, useUnmergedTree = true).assertTextEquals("Local mode")
         compose.onNodeWithTag(PermissionTags.PROGRESS, useUnmergedTree = true).assertTextEquals("1 / 3 done")
         compose.onNodeWithTag(PermissionTags.state(0), useUnmergedTree = true).assertTextEquals("Granted")
         compose.onNodeWithTag(PermissionTags.state(1), useUnmergedTree = true).assertTextEquals("Required")

@@ -33,9 +33,13 @@ object DatabaseAPI {
      * @return 是否成功导出
      */
     suspend fun export(targetFile: File): Boolean = withContext(Dispatchers.IO) {
-        val requestUtils = net.ankio.auto.http.RequestsUtils()
+        runCatchingExceptCancel { LocalNetwork.beforeRequest?.invoke() }.onFailure {
+            Logger.e("Database export preparation failed", it)
+            return@withContext false
+        }
+        val requestUtils = LocalNetwork.localClient()
         val result = requestUtils.download("${LocalNetwork.baseUrl}/db/export", targetFile)
-        true
+        result.isSuccess
     }
 
     /**
@@ -43,10 +47,14 @@ object DatabaseAPI {
      * @param sourceFile 源文件路径
      * @return 是否成功导入
      */
-    suspend fun import(sourceFile: File) = withContext(Dispatchers.IO) {
-        val requestUtils = net.ankio.auto.http.RequestsUtils()
+    suspend fun import(sourceFile: File): Boolean = withContext(Dispatchers.IO) {
+        runCatchingExceptCancel { LocalNetwork.beforeRequest?.invoke() }.onFailure {
+            Logger.e("Database import preparation failed", it)
+            return@withContext false
+        }
+        val requestUtils = LocalNetwork.localClient()
         val result = requestUtils.put("${LocalNetwork.baseUrl}/db/import", sourceFile)
-        Logger.i(result.toString())
+        result.isSuccess
     }
 
     /**
@@ -62,4 +70,4 @@ object DatabaseAPI {
             throw it
         }
     }
-} 
+}

@@ -1,7 +1,6 @@
 package net.ankio.auto.service
 
 import android.content.Intent
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.service.api.ICoreService
 import net.ankio.auto.storage.Logger
 
@@ -17,13 +16,8 @@ class BackgroundHttpService : ICoreService() {
         Logger.d("onStartCommand invoked - intent=$intent, flags=$flags, startId=$startId")
     }
 
-    override fun onDestroy() {
-        Logger.d("onDestroy invoked, cleaning up if necessary")
-        // 仅在切换到 Xposed 模式时关闭本地服务；OCR/LSPatch 模式下保持端口 52045 常驻以便无缝切换无前台服务模式或重启 CoreService
-        if (!WorkMode.isOcrOrLSPatch()) {
-            LocalServerManager.stop()
-        }
-    }
+    // 本地服务随进程存活，切换前台服务开关时不重建监听端口。
+    override fun onDestroy() = Unit
 
     companion object {
         /** 后台启动器；测试可替换 */

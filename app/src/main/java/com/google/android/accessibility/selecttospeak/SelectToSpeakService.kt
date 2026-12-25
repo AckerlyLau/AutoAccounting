@@ -18,7 +18,6 @@
 package com.google.android.accessibility.selecttospeak
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -39,7 +38,7 @@ import org.ezbook.server.intent.IntentType
  * 职责：
  * - 跟踪当前前台应用包名及 Activity（通过窗口变化事件）
  * - 页面切换时自动触发 OCR：当切换到已记住页面或白名单应用时
- * - 提供截图能力（Android 11+ takeScreenshot API）
+ * - 通过 takeScreenshot 获取屏幕截图
  * - 提供收起通知栏能力（performGlobalAction）
  *
  * 该服务仅在用户选择「无障碍」授权方式时由系统启动，
@@ -105,16 +104,11 @@ class SelectToSpeakService : AccessibilityService() {
             "com.huawei.android.launcher",              // 华为 (HarmonyOS/EMUI)
             "com.hihonor.android.launcher",             // 荣耀 (MagicOS)
             "com.oppo.launcher",                        // OPPO (ColorOS)
-            "com.bbk.launcher2",                        // vivo/iQOO (OriginOS - 早期及核心)
             "com.vivo.launcher",                        // vivo (部分海外版或新机型)
             "net.oneplus.launcher",                     // 一加 (氢OS/早期氧OS)
             "com.meizu.flyme.launcher",                 // 魅族 (Flyme)
             "com.motorola.launcher3",                   // 摩托罗拉
-            "com.sonyericsson.home",                    // 索尼 (Xperia Home)
             "com.android.launcher3",                    // AOSP/原生安卓/类原生
-            "com.android.launcher2",                    // 极老旧安卓原生版本
-            "com.htc.launcher",                         // HTC (Sense)
-            "com.lge.launcher",                         // LG
             "com.transsion.hilauncher",                 // 传音 (Tecno/Infinix)
             "com.nothing.launcher"                      // Nothing Phone
         )
@@ -154,15 +148,6 @@ class SelectToSpeakService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         Logger.d("Accessibility service connected")
-        // 设置 FLAG_REQUEST_ENHANCED_WEB_ACCESSIBILITY，使 WebView 子节点可被遍历（findAccessibilityNodeInfosByText 对 WebView 无效，需先找 WebView 再遍历其子节点）
-        @Suppress("DEPRECATION")
-        serviceInfo?.let { info ->
-            info.flags =
-                info.flags or AccessibilityServiceInfo.FLAG_REQUEST_ENHANCED_WEB_ACCESSIBILITY
-            serviceInfo = info
-        }
-        // 不在此处 startActivity 拉起本应用主界面：
-        // Xposed/OCR 混合场景下无障碍会随 OCR 结束反复 disable/enable，
         // 每次 onServiceConnected 都启动主 Activity 会把用户从待识别 App（银行/微信等）强行拉回自动记账，
         // 且此时 topPackage 尚未更新，易触发「无法正确识别前台应用」。
         // 从系统设置开启无障碍后，用户按返回键即可回到原应用。
@@ -348,7 +333,7 @@ class SelectToSpeakService : AccessibilityService() {
     }
 
     /**
-     * 遍历收集文本，遇到 WebView 时专项遍历其子控件（需 FLAG_REQUEST_ENHANCED_WEB_ACCESSIBILITY）
+     * 遍历收集文本，遇到 WebView 时专项遍历其子控件
      */
     private fun collectTextFromNodeWithWebView(
         node: AccessibilityNodeInfo,

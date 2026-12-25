@@ -21,7 +21,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import kotlinx.coroutines.delay
-import net.ankio.auto.constant.WorkMode
 import net.ankio.auto.service.api.ICoreService
 import net.ankio.auto.storage.Logger
 
@@ -57,7 +56,7 @@ class SaveProgressView {
      * - 之后的调用仅增加引用计数，不重复添加视图
      * - 启动安全超时（兜底回收），避免异常情况下泄漏
      */
-    fun show(service: ICoreService, timeoutMs: Long = if (WorkMode.isXposed()) DEFAULT_TIMEOUT_MS else 0L) {
+    fun show(service: ICoreService, timeoutMs: Long = 0L) {
         show(
             object : BillOverlayHost {
                 override val hostContext: Context get() = service.context()

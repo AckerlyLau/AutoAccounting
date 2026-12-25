@@ -148,9 +148,9 @@ class AssetsMap {
      * 2. 自定义映射查找 - 使用用户定义的映射规则
      * 3. 正则表达式匹配 - 使用模式匹配进行灵活映射
      * 4. 过于宽泛的账户名（如以"支付"结尾）跳过以下自动策略
-     * 5. 创建空映射占位符
-     * 6. AI映射
-     * 7. 卡号匹配
+     * 5. 卡号匹配
+     * 6. 创建空映射占位符
+     * 7. AI映射
      *
      * @param rawName 原始账户名称（映射前）
      * @param rawOtherName 对方原始账户名称（传给AI做上下文）
@@ -198,7 +198,13 @@ class AssetsMap {
             return null
         }
 
-        // 4. 创建空白占位符（在 AI 之前，避免 AI 不稳定导致错过创建）
+        // 5. 卡尾号唯一命中时直接使用本地资产，避免额外的 AI 请求。
+        findByCardNumber(getAssets(), rawName)?.let {
+            ServerLog.d("卡号映射命中: '$rawName' -> '$it'")
+            return it
+        }
+
+        // 6. 创建空白占位符（在 AI 之前，避免 AI 不稳定导致错过创建）
         if (!billInfoModel.generateByAi() && SettingUtils.autoAssetMap()) {
             runCatchingExceptCancel {
                 val emptyMapping = AssetsMapModel().apply {
@@ -210,7 +216,7 @@ class AssetsMap {
             }
         }
 
-        // 5. AI映射（仅来源账户触发，避免双向冲突）
+        // 7. AI映射（仅来源账户触发，避免双向冲突）
         if (useAi &&
             SettingUtils.featureAiAvailable() &&
             SettingUtils.aiAssetMapping() &&
@@ -235,13 +241,6 @@ class AssetsMap {
             }
         }
 
-        // 6. 卡号匹配
-        findByCardNumber(getAssets(), rawName)?.let {
-            ServerLog.d("卡号映射命中: '$rawName' -> '$it'")
-            return it
-        }
-
-        ServerLog.d("卡号映射未命中: '$rawName'")
         return null
     }
 

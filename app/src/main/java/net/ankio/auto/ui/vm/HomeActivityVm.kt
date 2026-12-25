@@ -15,17 +15,11 @@
 
 package net.ankio.auto.ui.vm
 
-import android.content.Context
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
-import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
-import net.ankio.auto.constant.WorkMode
-import net.ankio.auto.service.CoreService
-import net.ankio.auto.service.LocalServerManager
-import net.ankio.auto.service.OcrService
 import net.ankio.auto.App
 import net.ankio.auto.storage.backup.BackupManager
 import net.ankio.auto.update.AppUpdateHelper
@@ -34,11 +28,9 @@ import net.ankio.auto.update.UpdateModel
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.Throttle
-import net.ankio.auto.http.ModuleProbe
-import java.util.Locale
 
 /**
- * 首页 Activity 的 ViewModel，负责规则与应用更新检查、状态卡 UI 数据等。
+ * 首页 Activity 的 ViewModel，负责规则与应用更新检查、配置同步和备份。
  */
 class HomeActivityVm : ViewModel() {
 
@@ -47,9 +39,6 @@ class HomeActivityVm : ViewModel() {
 
     /** 应用更新信息，非 null 时表示有新版本可展示 */
     val appUpdateModel = MutableLiveData<UpdateModel?>()
-
-    /** 状态卡 UI 数据（规则版本、工作模式、激活状态等） */
-    val statusData = MutableLiveData<StatusData>()
 
     /** Pref 全量同步节流：5 分钟，持久化以支持进程重启后节流 */
     private val prefSyncThrottle = Throttle.asFunction(
@@ -104,26 +93,6 @@ class HomeActivityVm : ViewModel() {
         }
     }
 
-    /** 刷新状态卡数据，供 StatusCardComponent 观察 */
-    fun refreshStatus(context: Context) {
-        val noFgs = PrefManager.noForegroundService
-        val isActive = when (PrefManager.workMode) {
-            WorkMode.Ocr -> if (noFgs) LocalServerManager.isRunning() else OcrService.serverStarted
-            WorkMode.LSPatch -> if (noFgs) LocalServerManager.isRunning() else CoreService.isRunning(context)
-            WorkMode.Xposed -> ModuleProbe.active()
-        }
-        val channelValue = PrefManager.appChannel.lowercase(Locale.getDefault())
-        statusData.value = StatusData(
-            isActive = isActive,
-            versionName = BuildConfig.VERSION_NAME,
-            workMode = PrefManager.workMode,
-            debugMode = PrefManager.debugMode,
-            ruleVersion = PrefManager.ruleVersion,
-            ruleUpdate = PrefManager.ruleUpdate,
-            channelValue = channelValue
-        )
-    }
-
     /** 消费规则更新事件，避免配置变更后重复弹窗 */
     fun consumeRuleUpdate() {
         ruleUpdateModel.value = null
@@ -134,14 +103,3 @@ class HomeActivityVm : ViewModel() {
         appUpdateModel.value = null
     }
 }
-
-/** 状态卡展示所需的数据 */
-data class StatusData(
-    val isActive: Boolean,
-    val versionName: String,
-    val workMode: WorkMode,
-    val debugMode: Boolean,
-    val ruleVersion: String,
-    val ruleUpdate: String,
-    val channelValue: String
-)
