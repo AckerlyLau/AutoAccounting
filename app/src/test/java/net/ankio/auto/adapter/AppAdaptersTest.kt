@@ -7,6 +7,9 @@ import android.net.Uri
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.utils.SystemUtils
+import net.ankio.auto.utils.PrefManager
+import net.ankio.auto.http.api.BillAPI
+import org.ezbook.server.constant.Setting
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
@@ -41,7 +44,7 @@ class AppAdaptersTest : AppServerTestBase() {
         assertEquals(net.ankio.auto.BuildConfig.APPLICATION_ID, list.first().pkg)
     }
 
-    @Test fun bridgeMarksOnlyAcceptedBillsAsSynced() {
+    @Test fun bridgeMarksOnlyAcceptedBillsAsSynced() = drive {
         val yiMu = AppAdapterManager.adapterList().single { it.pkg == "com.wangc.bill" }
         val supported = BillInfoModel(type = BillType.Expend, money = 3.5, state = BillState.Edited)
         yiMu.syncBill(supported)
@@ -53,6 +56,58 @@ class AppAdaptersTest : AppServerTestBase() {
         AppAdapterManager.adapterList().first().syncBill(unsupported)
         assertEquals(BillState.Synced, unsupported.state)
         assertEquals(null, shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun disabledFallbackKeepsRefundEditedInMemoryAndInRoom() = drive {
+        val yiMu = AppAdapterManager.adapterList().single { it.pkg == "com.wangc.bill" }
+        PrefManager.yimuMcpEnabled = true
+        PrefManager.yimuMcpToken = ""
+        PrefManager.yimuMcpFallbackUri = false
+        val bill = BillInfoModel(type = BillType.IncomeRefund, money = 16.0, state = BillState.Edited)
+        bill.id = BillAPI.put(bill)
+        val result = yiMu.syncBill(bill)
+        assertTrue(!result.success && result.reason.isNotBlank())
+        assertEquals(BillState.Edited, bill.state)
+        assertEquals(BillState.Edited, BillAPI.get(bill.id)!!.state)
+        assertEquals(null, shadowOf(app).nextStartedActivity)
+        PrefManager.yimuMcpFallbackUri = true
+        assertTrue(yiMu.syncBill(bill).success)
+        assertEquals("退款", shadowOf(app).nextStartedActivity.data!!.getQueryParameter("childCategory"))
+        assertEquals(BillState.Synced, BillAPI.get(bill.id)!!.state)
+    }
+
+    @Test fun pendingAuditCannotBeBypassedBySwitchingToUri() = drive {
+        val yiMu = AppAdapterManager.adapterList().single { it.pkg == "com.wangc.bill" }
+        val bill = BillInfoModel(type = BillType.IncomeRefund, money = 7.0, state = BillState.Edited)
+        bill.id = BillAPI.put(bill)
+        val audit = db.mcpWriteAuditDao()
+        audit.insert(org.ezbook.server.db.model.McpWriteAuditModel(
+            writeLogId = "unconfirmed", action = "add_bill", localBillId = bill.id,
+        ))
+        for (enabled in listOf(false, true)) {
+            PrefManager.yimuMcpEnabled = enabled
+            PrefManager.yimuMcpSilentWrite = !enabled
+            assertTrue(!yiMu.syncBill(bill).success)
+            assertEquals(null, shadowOf(app).nextStartedActivity)
+            assertEquals(BillState.Edited, BillAPI.get(bill.id)!!.state)
+            assertEquals(BillState.Edited, bill.state)
+        }
+        audit.markUndone("unconfirmed")
+        assertTrue(yiMu.syncBill(bill).success)
+        assertEquals("yimu", shadowOf(app).nextStartedActivity.data?.scheme)
+    }
+
+    @Test fun mcpPreferencesSyncOnlyNonSecrets() = drive {
+        val defaults = PrefManager.yimuConfig()
+        assertEquals("http://127.0.0.1:8067/mcp", defaults.endpoint)
+        assertTrue(defaults.loopbackOnly && !defaults.enabled && defaults.fallbackUri && defaults.silentWrite)
+        assertEquals("", defaults.token)
+        PrefManager.yimuMcpToken = "private-token"
+        PrefManager.yimuMcpEnabled = true
+        PrefManager.syncAllToBackend()
+        assertEquals(null, db.settingDao().query(Setting.YIMU_MCP_TOKEN))
+        assertEquals("true", db.settingDao().query(Setting.YIMU_MCP_ENABLED)!!.value)
+        assertTrue(db.settingDao().load().none { it.value.contains("private-token") })
     }
 
     /** 拉起目标 App 时补齐 NEW_TASK 与 NO_ANIMATION，并回调 onStarted */

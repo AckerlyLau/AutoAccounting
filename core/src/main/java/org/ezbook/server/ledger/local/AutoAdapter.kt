@@ -16,6 +16,8 @@
 package org.ezbook.server.ledger.local
 
 import org.ezbook.server.ledger.ExternalLedger
+import org.ezbook.server.ledger.LedgerSyncResult
+import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.ledger.UriLauncher
@@ -40,10 +42,10 @@ class AutoAdapter(override val pkg: String = "net.ankio.auto") : ExternalLedger 
         return BookFeatures.entries
     }
 
-    override fun syncBill(
+    override suspend fun syncBill(
         billInfoModel: BillInfoModel, options: LedgerSyncOptions, launcher: UriLauncher
-    ): Boolean {
-        return true
+    ): LedgerSyncResult {
+        return LedgerSyncResult(true, LedgerChannel.LOCAL)
     }
 
     override val sleepMs = 0L

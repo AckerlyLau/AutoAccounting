@@ -36,6 +36,8 @@ object NavRegistry {
         R.id.settingPage to NavDest.Page(::SettingPage),
         R.id.recognitionPage to NavDest.Page(::RecognitionPage),
         R.id.mappingPage to NavDest.Page(::MappingPage),
+        R.id.yimuMcpPage to NavDest.Page(::YiMuMcpPage),
+        R.id.mcpAuditPage to NavDest.Page(::McpAuditPage),
         R.id.recordingPreferencePage to NavDest.Page(::RecordingPreferencePage),
         R.id.interactionPreferencePage to NavDest.Page(::InteractionPreferencePage),
         R.id.pageSignaturesPage to NavDest.Page(::PageSignaturesPage),

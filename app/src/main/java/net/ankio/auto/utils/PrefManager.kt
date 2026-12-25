@@ -30,6 +30,8 @@ import net.ankio.auto.http.api.SettingAPI
 import net.ankio.auto.storage.Logger
 import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.constant.Setting
+import org.ezbook.server.ledger.mcp.McpHttpClient
+import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 
 
 /**
@@ -145,6 +147,13 @@ object PrefManager {
 
     /** 可同步到后端的设置项，与 PrefManager 属性一一对应，通过 entries 遍历 */
     private enum class SyncablePref(val key: String, val getValue: PrefManager.() -> String) {
+        YIMU_MCP_ENABLED(Setting.YIMU_MCP_ENABLED, { yimuMcpEnabled.toString() }),
+        YIMU_MCP_URL(Setting.YIMU_MCP_URL, { yimuMcpUrl }),
+        YIMU_MCP_LOOPBACK_ONLY(Setting.YIMU_MCP_LOOPBACK_ONLY, { yimuMcpLoopbackOnly.toString() }),
+        YIMU_MCP_SILENT_WRITE(Setting.YIMU_MCP_SILENT_WRITE, { yimuMcpSilentWrite.toString() }),
+        YIMU_MCP_FALLBACK_URI(Setting.YIMU_MCP_FALLBACK_URI, { yimuMcpFallbackUri.toString() }),
+        YIMU_MCP_REFUND_CATEGORY(Setting.YIMU_MCP_REFUND_CATEGORY, { yimuMcpRefundCategory }),
+        YIMU_MCP_REFUND_TAG(Setting.YIMU_MCP_REFUND_TAG, { yimuMcpRefundTag }),
         BOOK_APP(Setting.BOOK_APP_ID, { bookApp }),
         MANUAL_SYNC(Setting.MANUAL_SYNC, { manualSync.toString() }),
         DELAYED_SYNC_THRESHOLD(Setting.DELAYED_SYNC_THRESHOLD, { delayedSyncThreshold.toString() }),
@@ -371,6 +380,49 @@ object PrefManager {
     var featureMultiBook: Boolean
         get() = getBoolean(Setting.SETTING_BOOK_MANAGER, DefaultData.SETTING_BOOK_MANAGER)
         set(value) = putBoolean(Setting.SETTING_BOOK_MANAGER, value)
+
+    var yimuMcpEnabled: Boolean
+        get() = getBoolean(Setting.YIMU_MCP_ENABLED, false)
+        set(value) = putBoolean(Setting.YIMU_MCP_ENABLED, value)
+
+    var yimuMcpUrl: String
+        get() = getString(Setting.YIMU_MCP_URL, McpHttpClient.DEFAULT_ENDPOINT)
+        set(value) = putString(Setting.YIMU_MCP_URL, value)
+
+    // 独立 MMKV 命名空间，随设备保留。禁止写入设置表或 .pk 偏好快照。
+    private val mcpSecrets by lazy {
+        MMKV.nameSpace(autoApp.noBackupFilesDir.absolutePath).mmkvWithID("yimu_mcp")
+    }
+
+    var yimuMcpToken: String
+        get() = (prefOverride ?: mcpSecrets).getString(Setting.YIMU_MCP_TOKEN, "").orEmpty()
+        set(value) { (prefOverride ?: mcpSecrets).edit { putString(Setting.YIMU_MCP_TOKEN, value) } }
+
+    var yimuMcpLoopbackOnly: Boolean
+        get() = getBoolean(Setting.YIMU_MCP_LOOPBACK_ONLY, true)
+        set(value) = putBoolean(Setting.YIMU_MCP_LOOPBACK_ONLY, value)
+
+    var yimuMcpSilentWrite: Boolean
+        get() = getBoolean(Setting.YIMU_MCP_SILENT_WRITE, true)
+        set(value) = putBoolean(Setting.YIMU_MCP_SILENT_WRITE, value)
+
+    var yimuMcpFallbackUri: Boolean
+        get() = getBoolean(Setting.YIMU_MCP_FALLBACK_URI, true)
+        set(value) = putBoolean(Setting.YIMU_MCP_FALLBACK_URI, value)
+
+    var yimuMcpRefundCategory: String
+        get() = getString(Setting.YIMU_MCP_REFUND_CATEGORY, "退款")
+        set(value) = putString(Setting.YIMU_MCP_REFUND_CATEGORY, value)
+
+    var yimuMcpRefundTag: String
+        get() = getString(Setting.YIMU_MCP_REFUND_TAG, "退款")
+        set(value) = putString(Setting.YIMU_MCP_REFUND_TAG, value)
+
+    fun yimuConfig() = YiMuMcpConfig(
+        endpoint = yimuMcpUrl, token = yimuMcpToken, enabled = yimuMcpEnabled,
+        loopbackOnly = yimuMcpLoopbackOnly, silentWrite = yimuMcpSilentWrite,
+        fallbackUri = yimuMcpFallbackUri, refundCategory = yimuMcpRefundCategory, refundTag = yimuMcpRefundTag,
+    )
 
     /** 默认账本名称 - 新建记录时的默认账本 */
     var defaultBook: String

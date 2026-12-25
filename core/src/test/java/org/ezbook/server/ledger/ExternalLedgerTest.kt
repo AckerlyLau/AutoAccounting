@@ -1,6 +1,7 @@
 package org.ezbook.server.ledger
 
 import android.app.Application
+import kotlinx.coroutines.runBlocking
 import android.net.Uri
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DefaultData
@@ -32,19 +33,19 @@ class ExternalLedgerTest {
 
     private fun sync(a: ExternalLedger, b: BillInfoModel): Uri? {
         var result: Uri? = null
-        a.syncBill(b, LedgerSyncOptions()) { result = it; true }
+        runBlocking { a.syncBill(b, LedgerSyncOptions()) { result = it; true } }
         return result
     }
 
-    @Test fun capabilitiesAndLaunchFailures() {
+    @Test fun capabilitiesAndLaunchFailures() = runBlocking {
         val local = AutoAdapter()
         assertEquals(LedgerCapabilities(supportsSilentWrite = true), local.capabilities)
-        assertTrue(local.syncBill(bill(), LedgerSyncOptions()) { error("unexpected launch") })
+        assertTrue(local.syncBill(bill(), LedgerSyncOptions()) { error("unexpected launch") }.success)
         val targets = listOf(YiMuAdapter(), YiYuAdapter(), QianJiAdapter(), XiaoXinAdapter())
         for (ledger in targets) {
             assertEquals(LedgerCapabilities(supportsUriFallback = true), ledger.capabilities)
-            assertEquals(false, ledger.syncBill(bill(), LedgerSyncOptions()) { false })
-            assertEquals(false, ledger.syncCatalog())
+            assertEquals(false, ledger.syncBill(bill(), LedgerSyncOptions()) { false }.success)
+            assertEquals(false, ledger.syncCatalog().success)
         }
     }
 

@@ -20,6 +20,14 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import org.ezbook.server.db.dao.ExternalBillDao
+import org.ezbook.server.db.dao.RefundMatchDao
+import org.ezbook.server.db.dao.McpWriteAuditDao
+import org.ezbook.server.db.dao.LedgerSyncStateDao
+import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.db.model.RefundMatchModel
+import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.db.model.LedgerSyncStateModel
 import org.ezbook.server.db.dao.AnalysisTaskDao
 import org.ezbook.server.db.dao.AppDataDao
 import org.ezbook.server.db.dao.AssetMapDao
@@ -64,9 +72,13 @@ import org.ezbook.server.db.model.TagModel
         CategoryRuleModel::class,
         BookBillModel::class,
         TagModel::class,
-        AnalysisTaskModel::class
+        AnalysisTaskModel::class,
+        ExternalBillModel::class,
+        RefundMatchModel::class,
+        McpWriteAuditModel::class,
+        LedgerSyncStateModel::class,
     ],
-    version = 21,
+    version = 22,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -84,6 +96,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun bookBillDao(): BookBillDao
     abstract fun tagDao(): TagDao
     abstract fun analysisTaskDao(): AnalysisTaskDao
+    abstract fun externalBillDao(): ExternalBillDao
+    abstract fun refundMatchDao(): RefundMatchDao
+    abstract fun mcpWriteAuditDao(): McpWriteAuditDao
+    abstract fun ledgerSyncStateDao(): LedgerSyncStateDao
 }
 
 val MIGRATION_2_3 = object : Migration(2, 3) {
@@ -442,5 +458,87 @@ val MIGRATION_20_21 = object : Migration(20, 21) {
     override fun migrate(database: SupportSQLiteDatabase) {
         // AppDataModel 添加 image 字段，存储关联图片的相对路径（如OCR截图）
         database.execSQL("ALTER TABLE AppDataModel ADD COLUMN image TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+val MIGRATION_21_22 = object : Migration(21, 22) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL(
+            """CREATE TABLE external_bill (
+                id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                source TEXT NOT NULL,
+                remoteId TEXT NOT NULL,
+                bookName TEXT NOT NULL,
+                type TEXT NOT NULL,
+                money REAL NOT NULL,
+                refundedAmount REAL NOT NULL DEFAULT 0.0,
+                category TEXT NOT NULL,
+                subCategory TEXT NOT NULL,
+                account TEXT NOT NULL,
+                toAccount TEXT NOT NULL,
+                fee REAL NOT NULL DEFAULT 0.0,
+                remark TEXT NOT NULL,
+                tagsJson TEXT NOT NULL DEFAULT '[]',
+                time INTEGER NOT NULL,
+                isExcluded INTEGER NOT NULL,
+                isReimburse INTEGER NOT NULL,
+                origin TEXT NOT NULL DEFAULT 'history',
+                reviewState TEXT NOT NULL DEFAULT 'none',
+                suggestedPatchJson TEXT NOT NULL DEFAULT '',
+                fingerprint TEXT NOT NULL,
+                syncedAt INTEGER NOT NULL
+            )""".trimIndent()
+        )
+        database.execSQL("CREATE UNIQUE INDEX index_external_bill_source_remoteId ON external_bill (source, remoteId)")
+        database.execSQL("CREATE INDEX index_external_bill_time ON external_bill (time)")
+        database.execSQL("CREATE INDEX index_external_bill_reviewState ON external_bill (reviewState)")
+        database.execSQL("CREATE INDEX index_external_bill_fingerprint ON external_bill (fingerprint)")
+        database.execSQL(
+            """CREATE TABLE refund_match (
+                id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                localBillId INTEGER NOT NULL,
+                targetRemoteId TEXT NOT NULL,
+                matchType TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                reason TEXT NOT NULL,
+                strategy TEXT NOT NULL,
+                status TEXT NOT NULL,
+                refundAmount REAL NOT NULL,
+                writeLogIdsJson TEXT NOT NULL DEFAULT '[]',
+                errorMessage TEXT NOT NULL DEFAULT '',
+                createdAt INTEGER NOT NULL,
+                updatedAt INTEGER NOT NULL
+            )""".trimIndent()
+        )
+        database.execSQL("CREATE INDEX index_refund_match_localBillId ON refund_match (localBillId)")
+        database.execSQL("CREATE INDEX index_refund_match_targetRemoteId ON refund_match (targetRemoteId)")
+        database.execSQL("CREATE INDEX index_refund_match_status ON refund_match (status)")
+        database.execSQL(
+            """CREATE TABLE mcp_write_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                writeLogId TEXT NOT NULL,
+                action TEXT NOT NULL,
+                localBillId INTEGER NOT NULL DEFAULT 0,
+                remoteBillId TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL,
+                beforeJson TEXT NOT NULL DEFAULT '',
+                afterJson TEXT NOT NULL DEFAULT '',
+                undone INTEGER NOT NULL DEFAULT 0,
+                createdAt INTEGER NOT NULL
+            )""".trimIndent()
+        )
+        database.execSQL("CREATE INDEX index_mcp_write_audit_writeLogId ON mcp_write_audit (writeLogId)")
+        database.execSQL("CREATE INDEX index_mcp_write_audit_localBillId ON mcp_write_audit (localBillId)")
+        database.execSQL("CREATE INDEX index_mcp_write_audit_createdAt ON mcp_write_audit (createdAt)")
+        database.execSQL(
+            """CREATE TABLE ledger_sync_state (
+                ledgerKey TEXT NOT NULL PRIMARY KEY,
+                lastBillSyncTime INTEGER NOT NULL DEFAULT 0,
+                lastCatalogSyncTime INTEGER NOT NULL DEFAULT 0,
+                capabilitiesJson TEXT NOT NULL DEFAULT '{}',
+                lastError TEXT NOT NULL DEFAULT '',
+                updatedAt INTEGER NOT NULL DEFAULT 0
+            )""".trimIndent()
+        )
     }
 }

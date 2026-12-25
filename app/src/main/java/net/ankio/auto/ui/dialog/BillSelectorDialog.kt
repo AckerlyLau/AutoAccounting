@@ -18,13 +18,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import net.ankio.auto.adapter.AppAdapterManager
-import net.ankio.auto.http.api.BookBillAPI
-import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.api.ComposeSheetDialog
 import net.ankio.auto.ui.screen.billselect.BillSelector
 import net.ankio.auto.ui.screen.billselect.BillSelectorState
@@ -46,23 +40,8 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
     fun setBillType(type: BillAction, bookName: String) = apply { billType = type; this.bookName = bookName }
     fun setCallback(callback: () -> Unit) = apply { this.callback = callback }
 
-    /** 请求目标应用同步待选账单，轮询直到有数据或 30s 超时 */
-    private suspend fun fetch(): List<BookBillModel> = withContext(Dispatchers.IO) {
-        val hash = selectorHashKey(billType)
-        // 按真实的同步类型清空旧数据并重置哈希，迫使目标应用重新上传（否则会读到上次的旧数据）
-        BookBillAPI.put(arrayListOf(), "", hash)
-        withContext(Dispatchers.Main) { AppAdapterManager.adapter().syncWaitBills(billType, bookName) }
-        delay(2_000)
-        withTimeoutOrNull(30_000L) {
-            var list: List<BookBillModel>
-            while (true) {
-                list = runCatching { BookBillAPI.list(hash) }.onFailure { Logger.e("加载账单数据失败", it) }.getOrElse { emptyList() }
-                if (list.isNotEmpty()) break
-                delay(500)
-            }
-            list
-        } ?: emptyList()
-    }
+    private suspend fun fetch(): List<BookBillModel> =
+        AppAdapterManager.adapter().syncWaitBills(billType, bookName).bills
 
     @Composable
     override fun Content() {

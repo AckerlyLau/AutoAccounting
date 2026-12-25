@@ -15,6 +15,7 @@
 
 package net.ankio.auto.http.api
 
+import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.SettingModel
 
@@ -24,7 +25,7 @@ object SettingAPI {
     }
 
     suspend fun set(key: String, value: String) = coreCall(Unit) {
-        require(key.isNotEmpty())
+        require(key.isNotEmpty() && key != Setting.YIMU_MCP_TOKEN)
         Db.get().settingDao().insert(SettingModel().apply {
             this.key = key
             this.value = value
@@ -35,7 +36,7 @@ object SettingAPI {
         // 先校验整个快照，兼容来自 Java 或反序列化的非类型安全 Map。
         val raw: Map<*, *> = settings
         val rows = raw.map { (name, item) ->
-            require(name is String && name.isNotBlank() && item is String)
+            require(name is String && name.isNotBlank() && name != Setting.YIMU_MCP_TOKEN && item is String)
             SettingModel().apply {
                 key = name
                 value = item

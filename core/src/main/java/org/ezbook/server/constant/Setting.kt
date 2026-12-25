@@ -21,6 +21,15 @@ package org.ezbook.server.constant
  */
 object Setting {
 
+    const val YIMU_MCP_ENABLED = "setting_yimu_mcp_enabled"
+    const val YIMU_MCP_URL = "setting_yimu_mcp_url"
+    const val YIMU_MCP_TOKEN = "setting_yimu_mcp_token"
+    const val YIMU_MCP_LOOPBACK_ONLY = "setting_yimu_mcp_loopback_only"
+    const val YIMU_MCP_SILENT_WRITE = "setting_yimu_mcp_silent_write"
+    const val YIMU_MCP_FALLBACK_URI = "setting_yimu_mcp_fallback_uri"
+    const val YIMU_MCP_REFUND_CATEGORY = "setting_yimu_mcp_refund_category"
+    const val YIMU_MCP_REFUND_TAG = "setting_yimu_mcp_refund_tag"
+
     // ===================================================================
     // 记账设置 (settings_recording.xml)
     // ===================================================================

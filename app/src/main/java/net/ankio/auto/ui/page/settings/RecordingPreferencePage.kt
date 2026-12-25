@@ -31,6 +31,7 @@ class RecordingPreferencePage : PrefsPage() {
     override val titleRes = R.string.setting_title_recording
 
     private val effects = object : RecordingPrefs.Effects {
+        override fun openYiMuMcp() { appNav().navigate(R.id.yimuMcpPage) }
         override fun pickBookApp() {
             BaseSheetDialog.create<AppDialog>(requireContext()).setOnClose { controller.invalidate() }.show()
         }

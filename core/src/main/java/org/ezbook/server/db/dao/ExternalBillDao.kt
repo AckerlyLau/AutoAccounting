@@ -1,0 +1,41 @@
+package org.ezbook.server.db.dao
+
+import androidx.room.*
+import org.ezbook.server.db.model.ExternalBillModel
+
+@Dao
+interface ExternalBillDao {
+    @Insert
+    suspend fun insert(row: ExternalBillModel): Long
+
+    @Update
+    suspend fun update(row: ExternalBillModel): Int
+
+    @Query("SELECT * FROM external_bill WHERE source = :source AND remoteId = :remoteId")
+    suspend fun find(source: String, remoteId: String): ExternalBillModel?
+
+    @Transaction
+    suspend fun upsert(row: ExternalBillModel): Long {
+        val old = find(row.source, row.remoteId) ?: return insert(row)
+        update(row.copy(id = old.id))
+        return old.id
+    }
+
+    @Query("SELECT * FROM external_bill WHERE time BETWEEN :start AND :end ORDER BY time DESC, id DESC")
+    suspend fun range(start: Long, end: Long): List<ExternalBillModel>
+
+    @Query("SELECT * FROM external_bill WHERE fingerprint=:fingerprint ORDER BY time DESC")
+    suspend fun byFingerprint(fingerprint: String): List<ExternalBillModel>
+
+    @Query("SELECT * FROM external_bill WHERE reviewState=:state ORDER BY time DESC")
+    suspend fun review(state: String = "pending"): List<ExternalBillModel>
+
+    @Query("SELECT * FROM external_bill ORDER BY time DESC, id DESC LIMIT :limit OFFSET :offset")
+    suspend fun list(limit: Int = 100, offset: Int = 0): List<ExternalBillModel>
+
+    @Query("SELECT COUNT(*) FROM external_bill")
+    suspend fun count(): Int
+
+    @Query("DELETE FROM external_bill WHERE source=:source AND remoteId=:remoteId")
+    suspend fun delete(source: String, remoteId: String)
+}

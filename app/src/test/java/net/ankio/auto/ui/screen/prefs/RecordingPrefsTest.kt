@@ -24,6 +24,7 @@ import org.junit.Test
 class RecordingPrefsTest {
     private val log = mutableListOf<String>()
     private val fx = object : RecordingPrefs.Effects {
+        override fun openYiMuMcp() { log += "mcp" }
         override fun pickBookApp() { log += "app" }
         override fun pickDefaultBook() { log += "book" }
         override fun pickBaseCurrency() { log += "base" }
@@ -63,6 +64,11 @@ class RecordingPrefsTest {
         c.toggle(c.find("featureAssetManage") as SwitchPref, false)
         assertFalse(store.bool("autoAssetMapping"))
         assertFalse(base.enabled())
+    }
+
+    @Test fun opensYiMuMcpSettings() {
+        c.click(c.find("yimuMcp"))
+        assertEquals(listOf("mcp"), log)
     }
 
     @Test fun clicksDispatch() {

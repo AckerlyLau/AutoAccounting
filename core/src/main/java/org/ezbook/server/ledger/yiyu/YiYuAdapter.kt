@@ -16,6 +16,7 @@
 package org.ezbook.server.ledger.yiyu
 
 import org.ezbook.server.ledger.ExternalLedger
+import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.ledger.UriLauncher
@@ -54,9 +55,9 @@ class YiYuAdapter : ExternalLedger {
         )
     }
 
-    override fun syncBill(
+    override suspend fun syncBill(
         billInfoModel: BillInfoModel, options: LedgerSyncOptions, launcher: UriLauncher
-    ): Boolean {
+    ): LedgerSyncResult {
         // 使用一羽记账的 URL Scheme 进行账单同步
         // 规范示例：yyjz://addbill?type=0&money=12&category=早餐&remark=豆浆油条
         // 主要参数映射：
@@ -132,7 +133,7 @@ class YiYuAdapter : ExternalLedger {
             url.append('?').append(params.joinToString("&"))
         }
 
-        return launcher.launch(Uri.parse(url.toString()))
+        return LedgerSyncResult.uri(launcher.launch(Uri.parse(url.toString())))
     }
 
     /**

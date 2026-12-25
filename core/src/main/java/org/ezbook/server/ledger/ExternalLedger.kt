@@ -31,6 +31,25 @@ data class LedgerSyncOptions(
     val isCreditAccount: (String) -> Boolean = { false },
 )
 
+enum class LedgerChannel { LOCAL, MCP, URI }
+
+data class LedgerSyncResult(
+    val success: Boolean,
+    val channel: LedgerChannel? = null,
+    val remoteId: String = "",
+    val writeLogId: String = "",
+    val reason: String = "",
+    val bills: List<BookBillModel> = emptyList(),
+    val defaultBook: String = "",
+) {
+    companion object {
+        fun uri(started: Boolean) = LedgerSyncResult(
+            started, LedgerChannel.URI, reason = if (started) "" else "无法调起记账应用",
+        )
+        fun failed(reason: String, channel: LedgerChannel? = null) = LedgerSyncResult(false, channel, reason = reason)
+    }
+}
+
 interface ExternalLedger {
     val pkg: String
     val name: String
@@ -42,7 +61,8 @@ interface ExternalLedger {
     val capabilities: LedgerCapabilities
 
     /** URI 模式只能报告能否调起应用，最终的同步标记由宿主负责。 */
-    fun syncBill(billInfoModel: BillInfoModel, options: LedgerSyncOptions, launcher: UriLauncher): Boolean
-    fun syncCatalog(): Boolean = false
-    fun queryPendingBills(billAction: BillAction, bookName: String): List<BookBillModel> = emptyList()
+    suspend fun syncBill(billInfoModel: BillInfoModel, options: LedgerSyncOptions, launcher: UriLauncher): LedgerSyncResult
+    suspend fun syncCatalog(): LedgerSyncResult = LedgerSyncResult.failed("不支持目录同步")
+    suspend fun queryPendingBills(billAction: BillAction, bookName: String): LedgerSyncResult =
+        LedgerSyncResult.failed("不支持查询账单")
 }

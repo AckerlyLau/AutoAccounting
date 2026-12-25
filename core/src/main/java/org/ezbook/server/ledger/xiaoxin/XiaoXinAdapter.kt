@@ -16,6 +16,7 @@
 package org.ezbook.server.ledger.xiaoxin
 
 import org.ezbook.server.ledger.ExternalLedger
+import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.ledger.UriLauncher
@@ -71,10 +72,10 @@ class XiaoXinAdapter : ExternalLedger {
      * 将账单同步到小星记账
      * 使用小星记账的URL Scheme接口进行记账
      */
-    override fun syncBill(
+    override suspend fun syncBill(
         billInfoModel: BillInfoModel, options: LedgerSyncOptions, launcher: UriLauncher
-    ): Boolean {
-        return launcher.launch(Uri.parse(buildCreateApiUrl(billInfoModel)))
+    ): LedgerSyncResult {
+        return LedgerSyncResult.uri(launcher.launch(Uri.parse(buildCreateApiUrl(billInfoModel))))
     }
 
     /**

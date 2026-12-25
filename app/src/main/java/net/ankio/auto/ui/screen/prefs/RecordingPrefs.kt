@@ -24,6 +24,7 @@ object RecordingPrefs {
 
     /** 需要旧 View 弹窗或导航的动作；完成后由宿主调用 controller.invalidate() */
     interface Effects {
+        fun openYiMuMcp()
         fun pickBookApp()
         fun pickDefaultBook()
         fun pickBaseCurrency()
@@ -86,6 +87,8 @@ object RecordingPrefs {
             PrefSection(R.string.setting_category_book_app, listOf(
                 ClickPref("bookApp", R.drawable.ic_apps, R.string.setting_book_app,
                     { store.str("bookApp").ifEmpty { it.getString(R.string.setting_book_app_summary) } }, fx::pickBookApp),
+                ClickPref("yimuMcp", R.drawable.ic_sync, R.string.yimu_title,
+                    { it.getString(R.string.yimu_entry) }, fx::openYiMuMcp),
                 // 开启手动同步时，延迟阈值重置为 0（实时）
                 sw("manualSync", R.drawable.ic_sync, R.string.setting_manual_sync, R.string.setting_manual_sync_summary) {
                     if (it && store.int("delayedSyncThreshold") != 0) store.setInt("delayedSyncThreshold", 0)

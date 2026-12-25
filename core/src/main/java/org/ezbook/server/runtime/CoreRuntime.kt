@@ -19,14 +19,20 @@ object CoreRuntime {
 
     @Volatile private var ready = false
 
-    fun init(application: Application) = init(application) { apkPath ->
+    fun init(application: Application) = init(application, resumePending = true)
+
+    private fun loadNativeJs(apkPath: String) {
         checkNotNull(JsNativeLoader.load(apkPath) { message, error ->
             if (error != null) Log.w("QuickJS", message, error)
         }) { "Unsupported QuickJS ABI" }
     }
 
     @Synchronized
-    internal fun init(application: Application, loadJs: suspend (String) -> Unit) {
+    internal fun init(
+        application: Application,
+        resumePending: Boolean = true,
+        loadJs: suspend (String) -> Unit = ::loadNativeJs,
+    ) {
         if (ready && CoreProcess.application === application) return
         ready = false
         Db.initIfNeeded(application)
@@ -35,8 +41,10 @@ object CoreRuntime {
         }
         CoreProcess.attach(application, load)
         load.start()
-        val db = Db.get()
-        withIO { AnalysisTaskService.resumePendingTasks(db) }
+        if (resumePending) {
+            val db = Db.get()
+            withIO { AnalysisTaskService.resumePendingTasks(db) }
+        }
         ready = true
     }
 

@@ -19,9 +19,14 @@ import net.ankio.auto.ui.screen.home.home.HomeSection
 import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import net.ankio.auto.ui.screen.common.ConfirmSheet
+import net.ankio.auto.ui.utils.ToastUtils
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
@@ -74,6 +79,9 @@ class HomeTabPage : ComposePage() {
 
     @Composable
     override fun Content() {
+        val scope = rememberCoroutineScope()
+        var confirmSync by remember { mutableStateOf(false) }
+        var syncing by remember { mutableStateOf(false) }
         val viewModel = viewModel<HomeViewModel>(viewModelStoreOwner = requireActivity(), factory = viewModelFactory { initializer { HomeViewModel(Env) } })
             .also { if (vm == null) { vm = it; it.onResume() } }
         val nav = appNav()
@@ -128,11 +136,31 @@ class HomeTabPage : ComposePage() {
                         .setOnConfirm { resumeTick++ }.show()
                 }
             }
+            if (confirmSync) {
+                ConfirmSheet(getString(R.string.yimu_sync), getString(R.string.yimu_sync_note),
+                    onDismiss = { confirmSync = false },
+                    onConfirm = {
+                        confirmSync = false
+                        syncing = true
+                        scope.launch {
+                            try {
+                                val result = adapter.syncAssets()
+                                if (result.success) {
+                                    resumeTick++
+                                    ToastUtils.info(R.string.sync_state_success)
+                                } else ToastUtils.error(R.string.yimu_error)
+                            } finally {
+                                syncing = false
+                            }
+                        }
+                    },
+                )
+            }
             HomeSection(stringResource(R.string.home_section_book_app)) {
                 BookAppCard(
                     adapter.name, adapter.pkg, icon, adapter.supportSyncAssets(),
                     onAppClick = { BaseSheetDialog.create<AppDialog>(requireContext()).setOnClose { resumeTick++ }.show() },
-                    onSync = { adapter.syncAssets() },
+                    onSync = { if (!syncing) confirmSync = true },
                 )
             }
         }

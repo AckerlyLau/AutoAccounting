@@ -33,7 +33,7 @@ flowchart LR
 
 ## 核心内部边界
 
-- `net.ankio.auto.http.api` 保留 17 个面向宿主的门面及既有包名。普通调用直接访问服务或 DAO。门面统一处理 IO 调度和失败默认值，协程取消向上传递。
+- `net.ankio.auto.http.api` 提供 18 个面向宿主的进程内门面，包括一木的 YiMuMcpAPI。普通调用直接访问服务或 DAO。门面统一处理 IO 调度和失败默认值，协程取消向上传递。
 - `runtime` 负责启动编排。下层从 `platform.CoreProcess` 读取进程元信息、后台作用域与原生库加载任务，无需反向调用宿主。
 - `analysis` 负责 `BillService`、分类、资产映射、去重、合并、转账识别、统计和分析任务。它调用 `engine` 中的 QuickJS 引擎和 `ai` 中的模型工具。
 - `ledger` 通过 `ExternalLedger` 接收账单和同步选项，声明支持的能力。它不读取宿主偏好，也不启动 Activity。
@@ -63,13 +63,19 @@ flowchart TD
 
 ## 记账出口
 
-`AppAdapterManager` 桥接偏好、信用账户判断、账本数量查询和 URI 调起。适配器返回成功后，宿主更新同步状态。内置账本直接确认本地记录，钱迹、一木、一羽和小星使用各自的 URI 协议。一木的转账和还款保留非空账本名与标签。
+`AppAdapterManager` 桥接偏好、信用账户判断、账本数量查询和 URI 调起。适配器返回成功后，宿主更新同步状态。内置账本直接确认本地记录，钱迹、一羽和小星使用各自的 URI 协议。一木默认也使用 URI，转账和还款会保留非空账本名与标签。
+
+一木 MCP 需要用户在记账设置中显式启用。应用作为客户端连接一木的 Streamable HTTP 服务，只允许回环地址，用户关闭回环限制后还可访问私有 IPv4 地址。请求禁用代理、重定向和自动重试。凭证保存在独立的 MMKV 命名空间，位于 noBackupFilesDir，不进入设置表和偏好备份。
+
+- 目录同步先读取全部账本、分类、账户和标签，再以 Room 事务替换本地目录。CSV 和 XLSX 导入只更新本地历史记录。
+- 静默写入在进程内串行执行。写入成功后保存写入日志和自写账单。撤销按写入的相反顺序逐个确认，已成功的步骤可以跳过。
+- 连接失败时按用户偏好调起一木或保留待同步状态。业务拒绝不会再次调起一木。退款暂记为带标签的收入。
 
 新增适配器时在 `ledger/` 下实现 `ExternalLedger`，逐项声明 `LedgerCapabilities`，使用注入的 `LedgerSyncOptions` 和 `UriLauncher`。在宿主列表注册并为成功、调起失败和不支持的账单类型添加测试。
 
 ## 存储、安全与备份
 
-- Room 使用 `org.ezbook.server.db.AppDatabase` v21，兼容原有实体、迁移和 `core/schemas/` 中的快照。宿主偏好通过 `SettingAPI.setBatch` 完整校验后一次写入。
+- Room 使用 `org.ezbook.server.db.AppDatabase` v22，保留 v21 的 14 张表并新增外部账单、退款匹配、写入审计和同步状态表，兼容原有实体、迁移和 `core/schemas/` 中的快照。宿主偏好通过 `SettingAPI.setBatch` 完整校验后一次写入。
 - `BackupFileManager` 保持 `.pk` v203，直接调用 `DatabaseAPI.export/import` 处理 `auto.db`。文件操作由互斥锁串行化。导出使用 `VACUUM INTO` 创建快照，在副本中清除日志并压缩。导入先在暂存副本上检查数据库身份、执行迁移，并让 Room 按真实的表、列和索引校验结构。校验通过后才替换当前库，替换失败会恢复旧库并重新初始化。临时文件使用保留路径，用户自定义名称的备份不会被前缀清理误删。
 - 禁止系统自动备份及设备迁移。用户可手动备份到本地或 WebDAV，备份可能包含敏感设置和账单，应妥善保管。
 

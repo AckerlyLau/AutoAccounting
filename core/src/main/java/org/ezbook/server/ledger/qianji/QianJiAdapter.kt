@@ -16,6 +16,7 @@
 package org.ezbook.server.ledger.qianji
 
 import org.ezbook.server.ledger.ExternalLedger
+import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.ledger.UriLauncher
@@ -54,14 +55,14 @@ class QianJiAdapter : ExternalLedger {
         BookFeatures.REIMBURSEMENT
     )
 
-    override fun syncBill(
+    override suspend fun syncBill(
         billInfoModel: BillInfoModel, options: LedgerSyncOptions, launcher: UriLauncher
-    ): Boolean {
+    ): LedgerSyncResult {
         // 通过钱迹提供的 Uri-Scheme 完成自动化记账。
         // 文档：qianji://publicapi/addbill?type=0&money=26.5&time=2020-01-31 12:30:00&remark=备注&catename=分类&accountname=账户&accountname2=转入账户&bookname=账本&fee=手续费&showresult=0
 
         val type = toQianJiType(billInfoModel, options.isCreditAccount)
-        return launcher.launch(Uri.parse(buildSyncUri(billInfoModel, type, options).toString()))
+        return LedgerSyncResult.uri(launcher.launch(Uri.parse(buildSyncUri(billInfoModel, type, options).toString())))
     }
 
     /** 构建钱迹 addbill URI（纯逻辑，便于测试）；负手续费时会把手续费并入 money，与原逻辑一致 */

@@ -17,7 +17,6 @@ package net.ankio.auto.adapter
 
 import android.content.Intent
 import kotlinx.coroutines.runBlocking
-import net.ankio.auto.App
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.http.api.AssetsAPI
 import net.ankio.auto.http.api.BillAPI
@@ -30,6 +29,7 @@ import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.ExternalLedger
 import org.ezbook.server.ledger.LedgerSyncOptions
+import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.local.AutoAdapter
 import org.ezbook.server.ledger.qianji.QianJiAdapter
 import org.ezbook.server.ledger.xiaoxin.XiaoXinAdapter
@@ -38,7 +38,7 @@ import org.ezbook.server.ledger.yiyu.YiYuAdapter
 
 object AppAdapterManager {
     private val adapters = listOf(
-        AutoAdapter(BuildConfig.APPLICATION_ID), QianJiAdapter(), YiYuAdapter(), YiMuAdapter(), XiaoXinAdapter()
+        AutoAdapter(BuildConfig.APPLICATION_ID), QianJiAdapter(), YiYuAdapter(), YiMuAdapter(PrefManager::yimuConfig), XiaoXinAdapter()
     ).map(::Bridge)
 
     fun adapterList(): List<IAppAdapter> = adapters
@@ -55,15 +55,14 @@ object AppAdapterManager {
         override fun features() = ledger.features
         override fun supportSyncAssets() = ledger.capabilities.supportsCatalogSync
 
-        override fun syncAssets() {
-            ledger.syncCatalog()
+        override suspend fun syncAssets() = ledger.syncCatalog().also { result ->
+            if (result.success && result.defaultBook.isNotBlank()) PrefManager.defaultBook = result.defaultBook
         }
 
-        override fun syncWaitBills(billAction: BillAction, bookName: String) {
+        override suspend fun syncWaitBills(billAction: BillAction, bookName: String) =
             ledger.queryPendingBills(billAction, bookName)
-        }
 
-        override fun syncBill(billInfoModel: BillInfoModel) {
+        override suspend fun syncBill(billInfoModel: BillInfoModel): LedgerSyncResult {
             val options = LedgerSyncOptions(
                 featureMultiBook = PrefManager.featureMultiBook,
                 featureAssetManage = PrefManager.featureAssetManage,
@@ -76,18 +75,17 @@ object AppAdapterManager {
                 bookCount = ::bookSize,
                 isCreditAccount = ::isCreditAccount,
             )
-            val started = ledger.syncBill(billInfoModel, options) { uri ->
+            val result = ledger.syncBill(billInfoModel, options) { uri ->
                 SystemUtils.startActivityIfResolvable(Intent(Intent.ACTION_VIEW, uri), name)
             }
-            if (started) markSynced(billInfoModel)
+            if (result.success) markSynced(billInfoModel)
+            return result
         }
     }
 
-    fun markSynced(billInfoModel: BillInfoModel) {
+    private suspend fun markSynced(billInfoModel: BillInfoModel) {
         billInfoModel.state = BillState.Synced
-        App.launch {
-            BillAPI.status(billInfoModel.id, true)
-        }
+        BillAPI.status(billInfoModel.id, true)
     }
 
     fun isCreditAccount(accountName: String): Boolean = runBlocking {

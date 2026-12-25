@@ -45,6 +45,34 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertTrue("source archive consumed", !out.exists())
     }
 
+    @Test fun restoresV203WithRealV21SchemaAndOriginalBill() = runBlocking<Unit> {
+        val manager = BackupFileManager(app)
+        val id = BillAPI.put(BillInfoModel(money = 108.75, remark = "旧版账单"))
+        val out = File(app.cacheDir, "export.pk")
+        drive { manager.packData(out.absolutePath) }
+        val temp = File(app.cacheDir, "legacy").apply { mkdirs() }
+        ZipUtils.unzip(out.absolutePath, temp.absolutePath)
+        val schema = com.google.gson.JsonParser.parseString(
+            File("../core/schemas/org.ezbook.server.db.AppDatabase/21.json").readText()
+        ).asJsonObject.getAsJsonObject("database")
+        SQLiteDatabase.openDatabase(temp.resolve("auto.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { file ->
+            listOf("external_bill", "refund_match", "mcp_write_audit", "ledger_sync_state").forEach {
+                file.execSQL("DROP TABLE $it")
+            }
+            schema.getAsJsonArray("setupQueries").forEach { file.execSQL(it.asString) }
+            file.version = 21
+        }
+        val old = File(app.cacheDir, "old-v203.pk")
+        ZipUtils.zipAll(temp, old.absolutePath, excludeRootDir = true)
+        db.settingDao().set("marker", "live")
+        drive { manager.unpackData(old) }
+        assertEquals(null, setting("marker"))
+        assertEquals(108.75, BillAPI.get(id)!!.money, 0.0)
+        assertEquals("旧版账单", BillAPI.get(id)!!.remark)
+        assertEquals(22, Db.get().openHelper.readableDatabase.version)
+        assertEquals(0, Db.get().externalBillDao().count())
+    }
+
     @Test fun v203WithMissingBillTableCannotReplaceLiveLedger() = runBlocking<Unit> {
         val manager = BackupFileManager(app)
         db.settingDao().set("marker", "archive")

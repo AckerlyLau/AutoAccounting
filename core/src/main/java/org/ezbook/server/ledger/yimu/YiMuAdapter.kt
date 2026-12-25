@@ -15,6 +15,12 @@
 
 package org.ezbook.server.ledger.yimu
 
+import kotlinx.coroutines.CancellationException
+import org.ezbook.server.constant.BillAction
+import org.ezbook.server.db.model.BookBillModel
+import org.ezbook.server.ledger.LedgerChannel
+import org.ezbook.server.ledger.LedgerSyncResult
+import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.ExternalLedger
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerSyncOptions
@@ -39,8 +45,8 @@ import java.util.Locale
  * 转账：yimu://api/addbill?type=transfer&money=...&fromAsset=...&toAsset=...
  * 还款：yimu://api/addbill?type=repayment&money=...&fromAsset=...&toAsset=...
  */
-class YiMuAdapter : ExternalLedger {
-    override val capabilities = LedgerCapabilities(supportsUriFallback = true)
+class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() }) : ExternalLedger {
+    override val capabilities: LedgerCapabilities get() = YiMuConnection.capabilities(config())
 
     override val pkg: String
         get() = "com.wangc.bill"
@@ -65,17 +71,101 @@ class YiMuAdapter : ExternalLedger {
         )
     }
 
-    override fun syncBill(
-        billInfoModel: BillInfoModel, options: LedgerSyncOptions, launcher: UriLauncher
-    ): Boolean {
-        // 按账单类型组装 URL；不支持的类型直接丢弃
-        val uri = when (billInfoModel.type) {
-            BillType.Expend, BillType.Income -> buildIncomeExpendUri(billInfoModel)
-            BillType.Transfer, BillType.ExpendRepayment -> buildTransferRepaymentUri(billInfoModel, options.isCreditAccount)
-            else -> return false
+    override suspend fun syncCatalog() = mcpResult {
+        val result = YiMuCatalogSyncer(it).sync()
+        LedgerSyncResult(true, LedgerChannel.MCP, defaultBook = result.defaultBook)
+    }
+
+    override suspend fun queryPendingBills(billAction: BillAction, bookName: String) = mcpResult { client ->
+        val book = bookName.ifBlank { null }
+        val rows = when (billAction) {
+            BillAction.SYNC_REIMBURSE_BILL -> client.listReimbursements(book).map { item ->
+                BookBillModel().apply {
+                    remoteId = item.billId
+                    money = item.amount
+                    remark = item.remark
+                }
+            }
+            BillAction.SYNC_RECENT_EXPENSE_BILL -> client.queryBills(BillQuery(book = book, type = "expense")).bills.map { item ->
+                BookBillModel().apply {
+                    remoteId = item.remoteId
+                    money = item.money
+                    remark = item.remark
+                    time = item.time
+                    category = listOf(item.category, item.subCategory).filter(String::isNotBlank).joinToString("-")
+                }
+            }
+            else -> emptyList()
+        }
+        LedgerSyncResult(true, LedgerChannel.MCP, bills = rows)
+    }
+
+    private suspend fun mcpResult(block: suspend (YiMuMcpClient) -> LedgerSyncResult): LedgerSyncResult =
+        try {
+            block(YiMuConnection.client(config()))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LedgerSyncResult.failed((e as? McpException)?.message ?: "一木同步失败", LedgerChannel.MCP)
         }
 
-        return launcher.launch(uri)
+    override suspend fun syncBill(
+        billInfoModel: BillInfoModel, options: LedgerSyncOptions, launcher: UriLauncher,
+    ): LedgerSyncResult {
+        val settings = config()
+        val bill = if (billInfoModel.type == BillType.IncomeRefund) {
+            val tag = settings.refundTag.ifBlank { "退款" }
+            billInfoModel.copy(
+                type = BillType.Income, cateName = settings.refundCategory.ifBlank { "退款" },
+                remark = "退款 ${billInfoModel.remark}".trim(),
+                tags = (billInfoModel.getTagList() + tag).distinct().joinToString(","),
+            )
+        } else billInfoModel
+        if (bill.type !in listOf(BillType.Expend, BillType.Income, BillType.Transfer, BillType.ExpendRepayment)) {
+            return LedgerSyncResult.failed("一木暂不支持该账单类型")
+        }
+        if (settings.enabled && settings.silentWrite) {
+            try {
+                val result = silentWrite(YiMuConnection.client(settings), bill)
+                return LedgerSyncResult(true, LedgerChannel.MCP, result.remoteId, result.writeLogId)
+            } catch (e: McpException) {
+                if (!e.unavailable || !settings.fallbackUri) {
+                    return LedgerSyncResult.failed(e.message.orEmpty(), LedgerChannel.MCP)
+                }
+            } catch (_: SecurityException) {
+                return LedgerSyncResult.failed("请检查一木 MCP 地址及回环限制", LedgerChannel.MCP)
+            }
+        } else if (!settings.enabled && !settings.fallbackUri) {
+            return LedgerSyncResult.failed("一木 MCP 未启用，账单待同步")
+        }
+
+        return try {
+            YiMuWrites.guardedWrite(bill.id) {
+                val uri = when (bill.type) {
+                    BillType.Expend, BillType.Income -> buildIncomeExpendUri(bill)
+                    else -> buildTransferRepaymentUri(bill, options.isCreditAccount)
+                }
+                val launched = launcher.launch(uri)
+                if (launched) YiMuSelfWrites.remember(bill, uri.getQueryParameter("type"))
+                LedgerSyncResult.uri(launched)
+            }
+        } catch (e: McpException) {
+            LedgerSyncResult.failed(e.message.orEmpty(), LedgerChannel.URI)
+        }
+    }
+
+    private suspend fun silentWrite(client: YiMuMcpClient, bill: BillInfoModel): WriteResult = with(bill) {
+        if (type == BillType.Transfer || type == BillType.ExpendRepayment) {
+            client.addTransfer(accountNameFrom, accountNameTo, money, fee, time, remark, id, bookName,
+                repayment = type == BillType.ExpendRepayment)
+        } else {
+            val (parent, child) = if (type == BillType.Income) cateName to "" else categoryPair()
+            val input = BillInput(
+                if (type == BillType.Expend) "expense" else "income", money, time,
+                parent, child, accountNameFrom.ifBlank { accountNameTo }, bookName, remark, getTagList(),
+            )
+            client.addBill(input, id)
+        }
     }
 
     private fun Uri.Builder.appendIfNotBlank(key: String, value: String) {

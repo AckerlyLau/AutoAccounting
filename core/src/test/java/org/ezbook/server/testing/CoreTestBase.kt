@@ -22,7 +22,8 @@ abstract class CoreTestBase {
         app = ApplicationProvider.getApplicationContext()
         db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
         Db.useForTest(db)
-        CoreRuntime.init(app)
+        // 测试自行触发并等待任务恢复，避免后台协程抢占用例刚插入的任务。
+        CoreRuntime.init(app, resumePending = false)
     }
 
     @After fun tearDownDb() = db.close()

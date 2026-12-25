@@ -50,7 +50,7 @@ class SyncViewModel : ViewModel() {
             val startTime = System.currentTimeMillis()
             while (isActive) {
                 if (System.currentTimeMillis() - startTime > POLL_TIMEOUT_MS) break
-                val synced = BookNameAPI.list().isNotEmpty()
+                val synced = BookNameAPI.list().any { it.remoteId.isNotEmpty() }
                 syncState.value = if (synced) SyncState.SYNCED else SyncState.NOT_SYNCED
                 if (synced) break
                 delay(POLL_INTERVAL)
@@ -67,7 +67,10 @@ class SyncViewModel : ViewModel() {
     /** 触发同步（调用 adapter.syncAssets） */
     fun triggerSync() {
         if (!syncSupported) return
-        AppAdapterManager.adapter().syncAssets()
+        viewModelScope.launch {
+            stopPolling()
+            syncState.value = if (AppAdapterManager.adapter().syncAssets().success) SyncState.SYNCED else SyncState.NOT_SYNCED
+        }
     }
 
     override fun onCleared() {

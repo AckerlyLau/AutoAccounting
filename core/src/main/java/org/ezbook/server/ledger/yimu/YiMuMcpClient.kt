@@ -1,0 +1,183 @@
+package org.ezbook.server.ledger.yimu
+
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import org.ezbook.server.db.Db
+import org.ezbook.server.ledger.LedgerCapabilities
+import org.ezbook.server.ledger.mcp.McpHttpClient
+import org.ezbook.server.ledger.mcp.McpJsonRpc
+import org.ezbook.server.ledger.mcp.invalidResponse
+import java.time.YearMonth
+
+class YiMuMcpClient(private val http: McpHttpClient) : YiMuWrites(http) {
+    constructor(config: YiMuMcpConfig) : this(McpHttpClient(config.endpoint, config.token, config.loopbackOnly))
+
+    @Volatile
+    var capabilities: LedgerCapabilities? = null
+        private set
+
+    suspend fun ping() = http.ping()
+
+    suspend fun probeCapabilities(): LedgerCapabilities {
+        http.initialize()
+        val tools = http.listTools().map { it.name }.toSet()
+        val caps = LedgerCapabilities(
+            supportsCatalogSync = tools.containsAll(listOf("list_books", "list_categories", "list_accounts", "list_tags")),
+            supportsBillQuery = "query_bills" in tools,
+            supportsSilentWrite = "add_bill" in tools && "add_transfer" in tools,
+            supportsRefundUpdate = "update_bill" in tools && "set_bill_tags" in tools,
+            supportsUriFallback = true,
+        )
+        Db.get().ledgerSyncStateDao().saveCapabilities(McpJsonRpc.gson.toJson(caps), System.currentTimeMillis())
+        capabilities = caps
+        return caps
+    }
+
+    suspend fun listBooks() = http.callTool("list_books").items("books").map {
+        val name = it.str("name", "book", "book_name").ifBlank { invalidResponse() }
+        YiMuBook(it.str("id", "book_id").ifBlank { name }, name, it.flag("is_default", "default", "isDefault"), it.str("icon"))
+    }
+
+    suspend fun listCategories(book: String): List<YiMuCategory> {
+        val data = http.callTool("list_categories", args("book" to book))
+        val root = data.field("categories") ?: data
+        val categories = mutableListOf<YiMuCategory>()
+        fun parse(item: JsonElement, type: String, parent: String = "-1") {
+            val name = item.str("name", "category", "category_name").ifBlank { invalidResponse() }
+            val parentId = item.str("parent_id", "parentId", "remoteParentId").takeUnless { it.isBlank() || it == "0" } ?: parent
+            val id = item.str("id", "category_id", "remoteId").ifBlank { fingerprint(book, type, parentId, name) }
+            categories += YiMuCategory(id, name, type, parentId, item.str("icon"))
+            if (parentId == "-1") {
+                item.field("sub_categories", "children", "subcategories", "subCategories", "subs")?.items()
+                    ?.forEach { parse(it, type, id) }
+            }
+        }
+        val expense = root.field("expense", "expenses", "expense_categories", "支出")
+        val income = root.field("income", "incomes", "income_categories", "收入")
+        if (expense != null || income != null) {
+            expense?.items()?.forEach { parse(it, "expense") }
+            income?.items()?.forEach { parse(it, "income") }
+        } else {
+            root.items().forEach { parse(it, it.str("type").ifBlank { "expense" }) }
+        }
+        return categories
+    }
+
+    suspend fun listAccounts(book: String? = null, includeInvestments: Boolean = false) =
+        http.callTool("list_accounts", args("book" to book, "include_investments" to includeInvestments))
+            .items("accounts").map {
+                YiMuAccount(
+                    it.str("name", "account", "account_name").ifBlank { invalidResponse() },
+                    it.str("type", "account_type", "kind"),
+                    it.number("credit_limit", "creditLimit", "limit"), it.number("bill_day", "billDay", "billing_day").toInt(),
+                    it.str("icon"),
+                )
+            }
+
+    suspend fun listTags(): List<YiMuTag> {
+        val groups = http.callTool("list_tags").items("tags", "groups")
+        fun tag(value: JsonElement, group: String) =
+            YiMuTag(value.str("name", "tag").ifBlank { invalidResponse() }, group)
+        return groups.flatMap { item ->
+            val group = item.str("group", "group_name")
+            item.field("tags")?.items()?.map { tag(it, group.ifBlank { item.str("name") }) } ?: listOf(tag(item, group))
+        }
+    }
+
+    suspend fun queryBills(query: BillQuery = BillQuery()): BillPage = with(query) {
+        val data = http.callTool("query_bills", args(
+            "month" to month?.toString(), "start_date" to startDate?.toString(), "end_date" to endDate?.toString(),
+            "book" to book, "type" to type, "category" to category, "tag" to tag, "account" to account,
+            "keyword" to keyword, "min_amount" to minAmount, "max_amount" to maxAmount, "ids" to ids,
+            "include_excluded" to includeExcluded, "sort" to sort, "limit" to limit, "offset" to offset,
+        ))
+        BillPage(data.items("bills").map { it.bill() }, data.flag("truncated"), data.str("next_offset", "nextOffset").toIntOrNull())
+    }
+
+    suspend fun queryAllBills(query: BillQuery = BillQuery()) = buildList {
+        var offset = query.offset
+        while (true) {
+            val page = queryBills(query.copy(offset = offset))
+            addAll(page.bills)
+            if (!page.truncated) break
+            val next = page.nextOffset ?: (offset + page.bills.size)
+            if (next <= offset || size > 1_000_000 || page.bills.isEmpty()) invalidResponse()
+            offset = next
+        }
+    }
+
+    private fun Period.params(vararg extra: Pair<String, Any?>) = args(
+        "start_date" to startDate.toString(), "end_date" to endDate.toString(), "book" to book, *extra,
+    )
+
+    suspend fun queryAccountFlow(account: String, period: Period) =
+        http.callTool("query_account_flow", period.params("account" to account)).items("flows", "transactions").map {
+            AccountFlow(it.str("id", "bill_id"), it.date(), it.number("amount"), it.number("balance"), it.str("remark"))
+        }
+
+    suspend fun listDebts(book: String? = null) =
+        http.callTool("list_debts", args("book" to book)).items("debts").map {
+            Debt(it.str("id"), it.str("account", "name"), it.str("type"), it.number("amount"), it.number("remaining", "balance"))
+        }
+
+    suspend fun listReimbursements(book: String? = null) =
+        http.callTool("list_reimbursements", args("book" to book)).items("reimbursements").map {
+            Reimbursement(it.str("bill_id", "id"), it.number("amount"), it.str("status"), it.str("remark"))
+        }
+
+    suspend fun listInvestments(book: String? = null) =
+        http.callTool("list_investments", args("book" to book)).items("investments").map {
+            Investment(it.str("id"), it.str("name"), it.number("balance", "amount"), it.number("profit"))
+        }
+
+    suspend fun queryInvestmentRecords(account: String, period: Period) =
+        http.callTool("query_investment_records", period.params("account" to account)).items("investments").map {
+            InvestmentRecord(it.str("id"), it.date(), it.str("type"), it.number("amount"))
+        }
+
+    private fun JsonElement.overview() = Overview(
+        number("expense", "total_expense"), number("income", "total_income"),
+        number("balance", "net"), number("count", "bill_count").toInt(),
+    )
+
+    suspend fun getOverview(period: Period) = http.callTool("get_overview", period.params()).overview()
+
+    private suspend fun stats(method: String, params: JsonObject, field: String) =
+        http.callTool(method, params).items("stats", field).map {
+            Stat(it.str("name", "category", "tag", "date", "period", "time"), it.number("amount", "total"),
+                it.number("count").toInt(), it.number("expense"), it.number("income"))
+        }
+
+    suspend fun getCategoryStats(period: Period, type: String = "expense") =
+        stats("get_category_stats", period.params("type" to type), "categories")
+
+    suspend fun getTimeStats(period: Period, granularity: String = "day") =
+        stats("get_time_stats", period.params("granularity" to granularity), "periods")
+
+    suspend fun getTagStats(period: Period) = stats("get_tag_stats", period.params(), "tags")
+
+    suspend fun getBudget(month: YearMonth, book: String? = null) =
+        http.callTool("get_budget", args("month" to month.toString(), "book" to book)).run {
+            Budget(number("total", "budget"), number("spent", "used"), number("remaining"))
+        }
+
+    suspend fun comparePeriods(current: Period, previous: Period): Comparison {
+        val result = http.callTool("compare_periods", args("current" to current.params(), "previous" to previous.params()))
+        return Comparison(
+            result.field("current", "period_a")?.overview() ?: invalidResponse(),
+            result.field("previous", "period_b")?.overview() ?: invalidResponse(),
+        )
+    }
+
+    suspend fun getUpcoming(days: Int = 7, book: String? = null) =
+        http.callTool("get_upcoming", args("days" to days, "book" to book)).items("upcoming", "events").map {
+            Upcoming(it.str("name", "title"), it.date(), it.number("amount"), it.str("type"))
+        }
+
+    suspend fun listWriteLog(limit: Int = 50): List<WriteLog> {
+        require(limit in 1..50)
+        return http.callTool("list_write_log", args("limit" to limit)).items("logs", "write_logs").map {
+            WriteLog(it.str("write_log_id", "id"), it.str("action"), http.redact(it.str("summary")), it.flag("undone"), it.date())
+        }
+    }
+}

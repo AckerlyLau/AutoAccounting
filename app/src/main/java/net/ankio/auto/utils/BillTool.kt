@@ -27,6 +27,8 @@ import net.ankio.auto.ui.utils.ToastUtils
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.ledger.LedgerChannel
+import org.ezbook.server.ledger.LedgerSyncResult
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -152,9 +154,9 @@ object BillTool {
                 try {
                     val adapter = AppAdapterManager.adapter()
                     // 不走 syncBill，避免与 adapter.sleep() 叠加延迟
-                    adapter.syncBill(prepareBillForSync(bill))
-                    delay(3000L.milliseconds)
-                    syncedCount++
+                    val result = adapter.syncBill(prepareBillForSync(bill))
+                    if (result.success) syncedCount++
+                    if (result.channel == LedgerChannel.URI) delay(3000L.milliseconds)
                 } catch (e: Exception) {
                     Logger.e("同步账单失败: ${bill.id}", e)
                     // 继续同步其他账单，不因单个失败而中断
@@ -199,9 +201,12 @@ object BillTool {
         return syncBill
     }
 
-    suspend fun syncBill(billInfoModel: BillInfoModel) {
-        AppAdapterManager.adapter().syncBill(prepareBillForSync(billInfoModel))
-        delay(AppAdapterManager.adapter().sleep())
+    suspend fun syncBill(billInfoModel: BillInfoModel): LedgerSyncResult {
+        val adapter = AppAdapterManager.adapter()
+        val result = adapter.syncBill(prepareBillForSync(billInfoModel))
+        if (result.success) billInfoModel.state = BillState.Synced
+        delay(adapter.sleep())
+        return result
     }
 
     fun saveBill(bill: BillInfoModel, onComplete: (() -> Unit)? = null) {
@@ -213,13 +218,16 @@ object BillTool {
         // 异步保存
         App.launchIO {
             try {
-                BillAPI.put(bill)
+                val savedId = BillAPI.put(bill)
+                check(savedId > 0) { "账单保存失败" }
+                bill.id = savedId
+                var pending = false
                 // 若未开启手动同步，则根据延迟同步阈值决定同步策略
                 if (!PrefManager.manualSync && !bill.isChild()) {
                     val threshold = PrefManager.delayedSyncThreshold
                     if (threshold == 0) {
                         // 阈值为0表示实时同步，立即同步当前账单
-                        syncBill(bill)
+                        pending = !syncBill(bill).success
                     } else {
                         // 阈值大于0，检查未同步账单数量
                         val unsyncedBills = BillAPI.sync()
@@ -241,7 +249,7 @@ object BillTool {
                     // 显示成功提示
                     if (PrefManager.showSuccessPopup) {
                         val message = autoApp.getString(
-                            R.string.auto_success,
+                            if (pending) R.string.yimu_pending_sync else R.string.auto_success,
                             bill.money.toString()
                         )
                         ToastUtils.info(message)

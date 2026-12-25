@@ -29,13 +29,13 @@ class MigrationTest {
         "AppDataModel" to listOf("image"),
     )
 
-    private fun v18Statements(): List<String> {
+    private fun statements(version: Int): List<String> {
         val json = JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/21.json").readText()).asJsonObject
         return json.getAsJsonObject("database").getAsJsonArray("entities").flatMap { e ->
             val o = e.asJsonObject
             val table = o.get("tableName").asString
             var sql = o.get("createSql").asString.replace("\${TABLE_NAME}", table)
-            addedAfter18[table].orEmpty().forEach { col ->
+            if (version == 18) addedAfter18[table].orEmpty().forEach { col ->
                 val before = sql
                 sql = sql.replace(Regex(""",\s*`$col`[^,)]*"""), "")
                 check(sql != before) { "column $col not found in $table" }
@@ -46,10 +46,35 @@ class MigrationTest {
 
     @After fun close() { runCatching { Db.get().close() } }
 
-    @Test fun migrates18To21PreservingData() {
+    @Test fun migratesActual21WithoutChangingOldTables() {
+        val file = app.getDatabasePath("autoAccount.db").apply { parentFile!!.mkdirs(); delete() }
+        val old = JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/21.json").readText())
+            .asJsonObject.getAsJsonObject("database")
+        val current = JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/22.json").readText())
+            .asJsonObject.getAsJsonObject("database")
+        assertEquals(old.getAsJsonArray("entities").toList(), current.getAsJsonArray("entities").take(14))
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+            statements(21).forEach { db.execSQL(it) }
+            old.getAsJsonArray("setupQueries").forEach { db.execSQL(it.asString) }
+            db.execSQL("INSERT INTO SettingModel(`key`, value) VALUES('legacy', '账本')")
+            db.version = 21
+        }
+        Db.init(app)
+        runBlocking {
+            val db = Db.get()
+            assertEquals("账本", db.settingDao().query("legacy")!!.value)
+            assertEquals(22, db.openHelper.readableDatabase.version)
+            assertEquals(0, db.externalBillDao().count())
+            assertEquals(null, db.ledgerSyncStateDao().get())
+            assertEquals(0, db.mcpWriteAuditDao().list().size)
+            assertEquals(0, db.refundMatchDao().byLocalBill(1).size)
+        }
+    }
+
+    @Test fun migrates18To22PreservingData() {
         val file = app.getDatabasePath("autoAccount.db").apply { parentFile!!.mkdirs(); delete() }
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
-            v18Statements().forEach { db.execSQL(it) }
+            statements(18).forEach { db.execSQL(it) }
             val billCols = db.rawQuery("PRAGMA table_info(BillInfoModel)", null).use { c ->
                 generateSequence { if (c.moveToNext()) c.getString(1) else null }.toList()
             }
@@ -66,7 +91,7 @@ class MigrationTest {
             assertEquals(0, bill.flag)
             assertEquals("", bill.rawAccountNameFrom)
         }
-        Db.get().openHelper.readableDatabase.query("PRAGMA user_version").use { c -> c.moveToFirst(); assertEquals(21, c.getInt(0)) }
+        Db.get().openHelper.readableDatabase.query("PRAGMA user_version").use { c -> c.moveToFirst(); assertEquals(22, c.getInt(0)) }
         Db.get().openHelper.readableDatabase.query("SELECT image FROM AppDataModel").close()
     }
 }

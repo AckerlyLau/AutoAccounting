@@ -18,6 +18,7 @@ package net.ankio.auto.adapter
 import net.ankio.auto.constant.BookFeatures
 import org.ezbook.server.constant.BillAction
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.ledger.LedgerSyncResult
 
 interface IAppAdapter {
     //包名
@@ -42,13 +43,13 @@ interface IAppAdapter {
     fun features(): List<BookFeatures>
 
     //从目标App同步资产等数据
-    fun syncAssets()
+    suspend fun syncAssets(): LedgerSyncResult
 
     // 从目标App同步待退款及报销的账单
-    fun syncWaitBills(billAction: BillAction, bookName: String)
+    suspend fun syncWaitBills(billAction: BillAction, bookName: String): LedgerSyncResult
 
     //将账单同步到目标APP
-    fun syncBill(billInfoModel: BillInfoModel)
+    suspend fun syncBill(billInfoModel: BillInfoModel): LedgerSyncResult
 
     //睡眠时间，单位毫秒
     fun sleep(): Long
