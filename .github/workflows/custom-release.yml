@@ -1,0 +1,165 @@
+name: Custom Release Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release Tag（留空自动生成 v4.0.2-custom-YYYYMMDD-HHMM）'
+        required: false
+        default: ''
+      version_name:
+        description: 'APK versionName（留空默认 4.0.2-custom）'
+        required: false
+        default: '4.0.2-custom'
+      prerelease:
+        description: '标记为 Pre-release'
+        required: false
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*-custom*'
+      - 'custom-*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository & submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Android SDK 37.1 & Build-Tools 37.0.0
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platforms;android-37.1" "build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve version & tag metadata
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            VERSION_NAME="${TAG_NAME#v}"
+            IS_PRERELEASE="false"
+          else
+            INPUT_TAG="${{ inputs.tag_name }}"
+            INPUT_VER="${{ inputs.version_name }}"
+            STAMP="$(TZ=Asia/Shanghai date +%Y%m%d-%H%M)"
+            VERSION_NAME="${INPUT_VER:-4.0.2-custom}"
+            TAG_NAME="${INPUT_TAG:-v${VERSION_NAME}-${STAMP}}"
+            IS_PRERELEASE="${{ inputs.prerelease }}"
+          fi
+          VERSION_CODE="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: ./gradlew :server:testDebugUnitTest :hook:testDebugUnitTest :client:testDebugUnitTest :app:testDebugUnitTest --no-daemon
+
+      - name: Prepare release signing keystore
+        id: sign
+        env:
+          SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
+          SIGN_STORE_PASSWORD: ${{ secrets.SIGN_STORE_PASSWORD }}
+          SIGN_KEY_ALIAS: ${{ secrets.SIGN_KEY_ALIAS }}
+          SIGN_KEY_PASSWORD: ${{ secrets.SIGN_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGN_KEYSTORE_BASE64" ] && [ -n "$SIGN_STORE_PASSWORD" ] && [ -n "$SIGN_KEY_ALIAS" ] && [ -n "$SIGN_KEY_PASSWORD" ]; then
+            echo "$SIGN_KEYSTORE_BASE64" | base64 -d > release.keystore
+            echo "SIGN_STORE_FILE=release.keystore" >> "$GITHUB_ENV"
+            echo "signed_with=custom-release-keystore" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Signing secrets not configured; falling back to debug signing config."
+            echo "signed_with=debug-fallback" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Release APK
+        env:
+          SIGN_STORE_PASSWORD: ${{ secrets.SIGN_STORE_PASSWORD }}
+          SIGN_KEY_ALIAS: ${{ secrets.SIGN_KEY_ALIAS }}
+          SIGN_KEY_PASSWORD: ${{ secrets.SIGN_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease \
+            -PversionName="${{ steps.meta.outputs.version_name }}" \
+            -PversionCode="${{ steps.meta.outputs.version_code }}" \
+            --no-daemon
+
+      - name: Verify APK & generate checksums
+        id: apk
+        run: |
+          APK_PATH="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
+          if [ -z "$APK_PATH" ]; then
+            echo "Release APK not found!" >&2
+            exit 1
+          fi
+          OUT_NAME="AutoAccounting-${{ steps.meta.outputs.tag_name }}-arm64-v8a.apk"
+          mkdir -p dist
+          cp "$APK_PATH" "dist/${OUT_NAME}"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          "$SDK_ROOT/build-tools/37.0.0/apksigner" verify --print-certs "dist/${OUT_NAME}"
+          (cd dist && sha256sum "${OUT_NAME}" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+          echo "apk_file=dist/${OUT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${OUT_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Clean temporary keystore
+        if: always()
+        run: rm -f release.keystore
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.tag_name }}-apk
+          path: dist/*
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: AutoAccounting ${{ steps.meta.outputs.tag_name }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          body: |
+            基于 `compose-ui-modular`（Jetpack Compose + Miuix / Material 3）定制构建。
+
+            ### 定制改动摘要
+            - **后台与保活（设置 → 系统设置 → 后台与保活）**：
+              - 关闭常驻 1px 透明悬浮窗保活（默认关闭，消除系统「正在其他应用上方显示」常驻提醒）
+              - 新增「隐藏后台」（在最近任务中隐藏卡片，即时生效）
+              - 新增「无前台服务保活模式」（进程级本地 52045 服务 + 同进程 Compose 浮窗宿主，可随时切回前台服务）
+            - **上游修复与隐私加固**：
+              - 修复 `NotificationService` 断线重连类名错误与 `CharSequence` 富文本提取
+              - `SmsReceiver` 补齐带超时防 ANR 保护的 `goAsync()` 与本地服务就绪等待
+              - 修复 Bugly 忽略「发送错误报告」开关的问题（默认关闭错误报告与官方应用更新检查）
+              - 同步 `master` 修复：多渠道合并手续费（#1392）、汇率备用 CDN 地址、Xposed 去重键修复（#1399）
+
+            ### 构建信息
+            - Package ID: `net.ankio.auto`
+            - Version: `${{ steps.meta.outputs.version_name }}` (`${{ steps.meta.outputs.version_code }}`)
+            - Signing: `${{ steps.sign.outputs.signed_with }}`
+            - Backup Compatibility: `.pk` version `203` / Room DB `v21`
+          files: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
