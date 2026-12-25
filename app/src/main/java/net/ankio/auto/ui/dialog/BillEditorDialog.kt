@@ -30,6 +30,8 @@ import kotlinx.coroutines.delay
 import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.service.YiMuSentinelCoordinator
 import org.ezbook.server.tools.runCatchingExceptCancel
+import org.ezbook.server.ledger.mcp.McpException
+import org.ezbook.server.ledger.yimu.RemoteBillRef
 import net.ankio.auto.App
 import net.ankio.auto.R
 import net.ankio.auto.http.api.AssetsAPI
@@ -58,6 +60,8 @@ import org.ezbook.server.db.model.BillInfoModel
 
 /** 账单编辑弹窗（Compose 内容）；API 与旧版一致，悬浮窗与页面共用 */
 class BillEditorDialog internal constructor(context: Context) : ComposeSheetDialog(context), BillEditorHost {
+    private var remote: RemoteBillRef? = null
+    private var updating = false
     private var billInfoModel: BillInfoModel? = null
     private var onCancelClick: ((BillInfoModel) -> Unit)? = null
     private var onConfirmClick: ((BillInfoModel) -> Unit)? = null
@@ -71,11 +75,16 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     fun setOnConfirm(callback: (BillInfoModel) -> Unit) = apply { onConfirmClick = callback }
 
     private fun features() = BillEditorFeatures(
-        yiMu = PrefManager.bookApp == YiMuSentinelCoordinator.PACKAGE,
+        yiMu = remote == null && PrefManager.bookApp == YiMuSentinelCoordinator.PACKAGE,
         assetManage = PrefManager.featureAssetManage, debt = PrefManager.featureDebt, reimbursement = PrefManager.featureReimbursement,
         fee = PrefManager.featureFee, multiCurrency = PrefManager.featureMultiCurrency, tag = PrefManager.featureTag,
         flagNotCount = PrefManager.billFlagNotCount, flagNotBudget = PrefManager.billFlagNotBudget, showRuleName = PrefManager.showRuleName,
-    )
+    ).let { features ->
+        if (remote?.remoteOnly == true) features.copy(
+            remoteOnly = true, fee = false, multiCurrency = false, flagNotCount = false, flagNotBudget = false,
+            showRuleName = false,
+        ) else features
+    }
 
     @Composable
     override fun Content() {
@@ -189,6 +198,15 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     override fun confirm() {
         val s = state ?: return
         val bill = s.bill
+        val link = remote
+        if (link?.remoteOnly == true) {
+            saveRemote(bill, link)
+            return
+        }
+        if (bill.id < 0 || link != null && !PrefManager.usesYiMuLedger()) {
+            ToastUtils.warn(R.string.yimu_edit_changed)
+            return
+        }
         s.prepareSave()
         PrefManager.rememberCategory = s.rememberCategory
         PrefManager.autoAssetMapping = s.rememberAsset
@@ -204,13 +222,72 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
                 }
             }
         }
-        BillTool.saveBill(bill, refundMatchId = s.refund?.matchId ?: 0L) {
+        BillTool.saveBill(bill, refundMatchId = s.refund?.matchId ?: 0L, link = link) {
             onConfirmClick?.invoke(bill)
         }
         dismiss()
     }
 
+    private fun saveRemote(bill: BillInfoModel, link: RemoteBillRef) {
+        if (updating) return
+        if (!PrefManager.usesYiMuLedger()) {
+            ToastUtils.warn(R.string.yimu_edit_changed)
+            return
+        }
+        if (bill.type != BillType.Expend && bill.type != BillType.Income) {
+            ToastUtils.warn(R.string.yimu_edit_unsupported)
+            return
+        }
+        updating = true
+        val snapshot = bill.copy()
+        val config = PrefManager.yimuConfig()
+        App.launch {
+            val result = runCatchingExceptCancel {
+                YiMuMcpAPI.updateRemoteOnlyBill(config, link.remoteId, snapshot, link.initialTags)
+            }
+            updating = false
+            val failure = result.exceptionOrNull()
+            when {
+                failure == null -> ToastUtils.info(R.string.yimu_edit_saved)
+                (failure as? McpException)?.toolFailure == McpException.ToolFailure.NOT_FOUND ->
+                    ToastUtils.warn(R.string.yimu_edit_gone)
+                else -> {
+                    ToastUtils.error(R.string.yimu_edit_failed)
+                    return@launch
+                }
+            }
+            dismiss()
+            onConfirmClick?.invoke(snapshot)
+        }
+    }
+
     companion object {
+        fun showLedgerBill(
+            context: Context, bill: BillInfoModel, link: RemoteBillRef?, onConfirm: (BillInfoModel) -> Unit,
+        ) {
+            if (bill.id < 0 && link?.remoteOnly != true) {
+                ToastUtils.warn(R.string.yimu_edit_changed)
+                return
+            }
+            if (link?.remoteOnly == true && bill.type != BillType.Income && bill.type != BillType.Expend) {
+                ToastUtils.warn(R.string.yimu_edit_unsupported)
+                return
+            }
+            // 编辑投影的独立副本，取消、拒绝和网络失败均不修改列表。
+            // 在生成出站快照前补回仅用于本地保存的元数据，确保回执校验与入库版本一致。
+            val source = link?.localSnapshot
+            val editing = when {
+                source != null -> bill.copy(app = source.app, auto = source.auto, currency = source.currency)
+                link != null -> bill.copy()
+                else -> bill
+            }
+            BaseSheetDialog.create<BillEditorDialog>(context)
+                .apply { remote = link }
+                .setBillInfo(editing)
+                .setOnConfirm(onConfirm)
+                .show()
+        }
+
         val refreshEvent = MutableSharedFlow<Boolean>(replay = 1)
         fun notifyRefresh() { refreshEvent.tryEmit(true) }
     }

@@ -1194,6 +1194,18 @@
     <!-- YiMu MCP -->
     <string name="yimu_title">YiMu local MCP</string>
     <string name="yimu_entry">Silent posting, catalog sync, bill import and undo</string>
+    <string name="yimu_cache_days">Local recognition cache retention</string>
+    <string name="yimu_cache_note">Only expired, synced local copies are removed. Bills awaiting editing or sync are kept indefinitely. Your bills in YiMu are unaffected.</string>
+    <string name="yimu_days">%1$d days</string>
+    <string name="yimu_ledger_offline">YiMu MCP is unavailable. Showing local records.</string>
+    <string name="yimu_ledger_retry">Retry</string>
+    <string name="yimu_ledger_window">Showing the last 90 days from YiMu. Select a month to see older bills.</string>
+    <string name="yimu_remote_only_delete">This will delete the bill directly in YiMu.</string>
+    <string name="yimu_edit_unsupported">Edit transfers, repayments and other special bills in YiMu.</string>
+    <string name="yimu_edit_gone">The bill was deleted in YiMu. The list has been refreshed.</string>
+    <string name="yimu_edit_changed">The bill or its link has changed. Refresh and try again.</string>
+    <string name="yimu_edit_saved">Bill updated in YiMu</string>
+    <string name="yimu_edit_failed">YiMu did not confirm all changes. Check the bill and try again.</string>
     <string name="yimu_connection">Connect to YiMu</string>
     <string name="yimu_enabled">Enable YiMu MCP</string>
     <string name="yimu_enabled_note">Start the local service and allow the required tools in YiMu. Select YiMu as your bookkeeping app for automatic posting.</string>

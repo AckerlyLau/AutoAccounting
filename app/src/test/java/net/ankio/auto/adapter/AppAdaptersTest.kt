@@ -105,7 +105,9 @@ class AppAdaptersTest : AppServerTestBase() {
         assertEquals("", defaults.token)
         PrefManager.yimuMcpToken = "private-token"
         PrefManager.yimuMcpEnabled = true
+        PrefManager.localBillCacheDays = 7
         PrefManager.syncAllToBackend()
+        assertEquals("7", db.settingDao().query(Setting.LOCAL_BILL_CACHE_DAYS)!!.value)
         assertEquals(null, db.settingDao().query(Setting.YIMU_MCP_TOKEN))
         assertEquals("true", db.settingDao().query(Setting.YIMU_MCP_ENABLED)!!.value)
         assertTrue(db.settingDao().load().none { it.value.contains("private-token") })

@@ -195,20 +195,12 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
         }
     }
 
-    private fun BillInfoModel.asInput(): BillInput {
-        val (parent, child) = if (type == BillType.Income) cateName to "" else categoryPair()
-        return BillInput(
-            if (type == BillType.Expend) "expense" else "income", money, time, parent, child,
-            accountNameFrom.ifBlank { accountNameTo }, bookName, remark, getTagList().distinct(),
-        )
-    }
-
     private suspend fun updateExisting(
         settings: YiMuMcpConfig, bill: BillInfoModel, remoteId: String, options: LedgerSyncOptions,
     ): LedgerSyncResult = try {
         val client = YiMuConnection.client(settings).forSync(options.isCurrent)
         val result = withContext(NonCancellable) {
-            client.updateLinkedBill(remoteId, bill.id, bill.asInput(), options.featureAssetManage)
+            client.updateLinkedBill(remoteId, bill.id, bill.asInput(splitIncome = true), options.featureAssetManage)
         }
         client.logWrite(bill, result, options.receiptIdFilter)
         LedgerSyncResult(true, LedgerChannel.MCP, remoteId, result.writeLogId)
@@ -304,4 +296,12 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
     }
 
     override val sleepMs = 0L
+}
+
+internal fun BillInfoModel.asInput(splitIncome: Boolean = false): BillInput {
+    val (parent, child) = if (type == BillType.Income && !splitIncome) cateName to "" else categoryPair()
+    return BillInput(
+        if (type == BillType.Expend) "expense" else "income", money, time, parent, child,
+        accountNameFrom.ifBlank { accountNameTo }, bookName, remark, getTagList().distinct(),
+    )
 }

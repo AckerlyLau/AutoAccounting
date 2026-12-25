@@ -21,6 +21,7 @@ package org.ezbook.server.constant
  */
 object Setting {
 
+    const val LOCAL_BILL_CACHE_DAYS = "setting_local_bill_cache_days"
     const val YIMU_MCP_ENABLED = "setting_yimu_mcp_enabled"
     const val YIMU_MCP_URL = "setting_yimu_mcp_url"
     const val YIMU_MCP_TOKEN = "setting_yimu_mcp_token"

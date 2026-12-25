@@ -1,0 +1,27 @@
+package org.ezbook.server.db
+
+import androidx.room.withTransaction
+import org.ezbook.server.constant.DefaultData
+import java.util.concurrent.TimeUnit
+
+/** 仅删除本机缓存。保留审计记录，用于撤销及追溯。 */
+object BillCacheCleaner {
+    data class Pruned(val synced: Int, val external: Int, val retentionDays: Int)
+
+    fun retentionDays(days: Int) = if (days == 7) 7 else DefaultData.LOCAL_BILL_CACHE_DAYS
+
+    suspend fun pruneIfNeeded(
+        yimuMcpEnabled: Boolean,
+        localBillCacheDays: Int = DefaultData.LOCAL_BILL_CACHE_DAYS,
+        now: Long = System.currentTimeMillis(),
+    ): Pruned {
+        val days = if (yimuMcpEnabled) retentionDays(localBillCacheDays) else 365
+        fun cutoff(age: Int) = now - TimeUnit.DAYS.toMillis(age.toLong())
+        val db = Db.get()
+        return db.withTransaction {
+            val synced = db.billInfoDao().deleteOldSynced(cutoff(days))
+            val external = if (yimuMcpEnabled) db.externalBillDao().deleteExpired(cutoff(90)) else 0
+            Pruned(synced, external, days)
+        }
+    }
+}

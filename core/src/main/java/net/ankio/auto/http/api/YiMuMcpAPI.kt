@@ -1,8 +1,16 @@
 package net.ankio.auto.http.api
 
 import org.ezbook.server.log.ServerLog
+import androidx.room.withTransaction
+import org.ezbook.server.ledger.yimu.RemoteBillRef
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.BillState
+import org.ezbook.server.tools.BillExportSignal
+import org.ezbook.server.ledger.yimu.asInput
 import kotlinx.coroutines.sync.withLock
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
@@ -71,6 +79,69 @@ object YiMuMcpAPI {
         isCurrent: (suspend () -> Boolean)? = null,
     ) = call(config) { client ->
         McpAuditService(client.forSync(isCurrent)).deleteRemoteBill(localBillId, expectedWriteLogId)
+    }
+
+    /** 只替换打开编辑器时的缓存版本，避免并发清理、删除或解绑后将旧投影视作新账单。 */
+    suspend fun saveLinkedEdit(bill: BillInfoModel, ref: RemoteBillRef): Long = ledgerMutation.withLock {
+        val db = Db.get()
+        db.withTransaction {
+            val expected = ref.localSnapshot ?: return@withTransaction 0L
+            if (expected.id != bill.id || expected != db.billInfoDao().queryId(bill.id) ||
+                expected.state != BillState.Synced) return@withTransaction 0L
+            val link = McpAuditService.linkedBill(bill.id, forUpdate = true)
+            if (link == null || link.remoteBillId != ref.remoteId || link.writeLogId != ref.writeLogId) {
+                return@withTransaction 0L
+            }
+            // 一木中手工变更过的标签才是本次编辑的差集基准。普通浏览不创建镜像。
+            ref.remoteSnapshot?.let { row ->
+                val dao = db.externalBillDao()
+                val old = dao.find("yimu_mcp", row.remoteId)
+                dao.upsert(row.copy(
+                    origin = "self_written", refundedAmount = maxOf(old?.refundedAmount ?: 0.0, row.refundedAmount),
+                    reviewState = old?.reviewState ?: "none", suggestedPatchJson = old?.suggestedPatchJson.orEmpty(),
+                ))
+            }
+            db.billInfoDao().update(BillAPI.snapshot(bill))
+            bill.id
+        }.also { if (it > 0) BillExportSignal.notifyCommitted() }
+    }
+
+    /** 展示 ID 永不进入写入协议、审计的本地 ID 或本地账单表。 */
+    suspend fun updateRemoteOnlyBill(
+        config: YiMuMcpConfig, remoteId: String, editedBill: BillInfoModel, initialTags: List<String>,
+    ) = remoteOnly(config, remoteId, deleting = false) { client ->
+        require(editedBill.id <= 0 && editedBill.type in listOf(BillType.Expend, BillType.Income))
+        client.updateLinkedBill(remoteId, 0L, BillAPI.snapshot(editedBill).asInput(splitIncome = true),
+            assetEnabled = true, initialTags = initialTags)
+    }
+
+    suspend fun deleteRemoteOnlyBill(config: YiMuMcpConfig, remoteId: String) =
+        remoteOnly(config, remoteId, deleting = true) { it.deleteBill(remoteId) }
+
+    private suspend fun remoteOnly(
+        config: YiMuMcpConfig, remoteId: String, deleting: Boolean, write: suspend (YiMuMcpClient) -> Unit,
+    ) = call(config) { client ->
+        require(remoteId.isNotBlank())
+        ledgerMutation.withLock {
+            val db = Db.get()
+            // 等待写锁期间可能已经建立本地关联或开始退款，不能绕过关联账单的版本检查。
+            if (db.mcpWriteAuditDao().contexts(listOf(remoteId)).isNotEmpty() ||
+                db.refundMatchDao().hasActiveLink(0L, remoteId)) {
+                throw McpException(McpException.Kind.AUDIT, "账单关联已变更，请刷新后重试")
+            }
+            withContext(NonCancellable) {
+                try {
+                    write(client)
+                } catch (e: McpException) {
+                    if (e.toolFailure != McpException.ToolFailure.NOT_FOUND) throw e
+                    if (!deleting) {
+                        McpAuditService.remoteGone(0L, remoteId)
+                        throw e
+                    }
+                }
+                if (deleting) McpAuditService.remoteGone(0L, remoteId)
+            }
+        }
     }
 
     suspend fun executeRefund(

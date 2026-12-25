@@ -47,7 +47,7 @@ class PrefManagerTest {
 
     private fun next(p: Prop, current: Any?): Any = when (p.setter.parameterTypes[0]) {
         Boolean::class.javaPrimitiveType -> !(current as Boolean)
-        Int::class.javaPrimitiveType -> (current as Int) + 7
+        Int::class.javaPrimitiveType -> if (p.name == "LocalBillCacheDays") 7 else (current as Int) + 7
         Long::class.javaPrimitiveType -> (current as Long) + 11L
         else -> "v_${p.name}"
     }
@@ -78,6 +78,16 @@ class PrefManagerTest {
         assertEquals("USD", PrefManager.baseCurrency)
         PrefManager.selectedCurrencies = "CNY, ,USD"
         assertEquals(setOf("CNY", " ", "USD").filter { it.isNotBlank() }.toSet(), PrefManager.getSelectedCurrencySet())
+    }
+
+    @Test fun cacheDaysAcceptOnlySevenOrThirtyEvenAfterRestoringAnOldPreference() {
+        assertEquals(30, PrefManager.localBillCacheDays)
+        PrefManager.localBillCacheDays = 7
+        assertEquals(7, PrefManager.localBillCacheDays)
+        PrefManager.localBillCacheDays = -1
+        assertEquals(30, PrefManager.localBillCacheDays)
+        prefs.edit().putInt("setting_local_bill_cache_days", 14).commit()
+        assertEquals(30, PrefManager.localBillCacheDays)
     }
 
     @Test fun appChannelDefaultsAndMigratesLegacyValues() {

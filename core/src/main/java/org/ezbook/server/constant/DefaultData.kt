@@ -81,6 +81,7 @@ object DefaultData {
     val SHOW_DUPLICATED_POPUP: Boolean = true                       // 重复提示弹窗默认开启
 
     // -------- OCR识别 --------
+    const val LOCAL_BILL_CACHE_DAYS = 30
     val OCR_BACK_TAP_TRIGGER: Boolean = false                    // 双击背部触发 OCR 默认关闭
     val OCR_ACCESSIBILITY_AUTO_TRIGGER: Boolean = true               // 无障碍模式下页面切换自动触发默认开启
     val OCR_SHOW_ANIMATION: Boolean = true                          // OCR识别时显示动画默认开启

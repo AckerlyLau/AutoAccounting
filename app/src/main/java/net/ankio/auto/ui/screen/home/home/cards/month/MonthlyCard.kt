@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,8 +42,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.DesignCard
@@ -67,22 +64,13 @@ object MonthlyCardTags {
 @Composable
 fun MonthlyCardContent(
     vm: MonthlyCardViewModel = viewModel(),
+    refreshTick: Int = 1,
     onNavigateToAiSummary: () -> Unit,
     onNavigateToStatistics: () -> Unit,
     onSyncBills: () -> Unit = { BillTool.syncBills() },
 ) {
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) vm.refresh()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    LaunchedEffect(Unit) {
-        vm.refresh()
+    LaunchedEffect(refreshTick) {
+        if (refreshTick > 0) vm.refresh()
     }
 
     MonthlyCardContent(

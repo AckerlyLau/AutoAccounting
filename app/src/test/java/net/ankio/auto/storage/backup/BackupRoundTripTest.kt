@@ -13,6 +13,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.ezbook.server.db.Db
+import org.ezbook.server.constant.Setting
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -27,6 +28,16 @@ import java.io.File
 class BackupRoundTripTest : AppServerTestBase() {
 
     private fun setting(k: String) = runBlocking { Db.get().settingDao().query(k)?.value }
+
+    @Test fun recognitionRetentionParticipatesInSettingsBackup() = runBlocking<Unit> {
+        PrefManager.localBillCacheDays = 7
+        PrefManager.syncAllToBackend()
+        val out = File(app.cacheDir, "retention.pk")
+        drive { BackupFileManager(app).packData(out.absolutePath) }
+        db.settingDao().set(Setting.LOCAL_BILL_CACHE_DAYS, "30")
+        drive { BackupFileManager(app).unpackData(out) }
+        assertEquals("7", setting(Setting.LOCAL_BILL_CACHE_DAYS))
+    }
 
     @Test fun packThenRestoreBringsDatabaseBack() = runBlocking {
         db.settingDao().set("marker", "before-backup")

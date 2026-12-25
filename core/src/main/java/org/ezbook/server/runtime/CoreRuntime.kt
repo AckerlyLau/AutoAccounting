@@ -6,6 +6,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import org.ezbook.server.analysis.AnalysisTaskService
 import org.ezbook.server.db.Db
+import org.ezbook.server.db.BillCacheCleaner
+import org.ezbook.server.log.ServerLog
+import org.ezbook.server.tools.runCatchingExceptCancel
 import org.ezbook.server.engine.JsNativeLoader
 import org.ezbook.server.platform.CoreProcess
 
@@ -46,6 +49,14 @@ object CoreRuntime {
             withIO { AnalysisTaskService.resumePendingTasks(db) }
         }
         ready = true
+    }
+
+    fun pruneBillCache(useYiMuLedger: Boolean, days: Int) = withIO {
+        runCatchingExceptCancel {
+            val result = BillCacheCleaner.pruneIfNeeded(useYiMuLedger, days)
+            ServerLog.i("BillCacheCleaner pruned synced=${result.synced} external=${result.external} " +
+                "retentionDays=${result.retentionDays}")
+        }.onFailure { ServerLog.w("BillCacheCleaner failed") }
     }
 
     fun isReady(): Boolean = ready

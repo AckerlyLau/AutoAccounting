@@ -33,6 +33,7 @@ import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.LedgerChannel
+import org.ezbook.server.ledger.yimu.RemoteBillRef
 import org.ezbook.server.ledger.LedgerSyncResult
 import java.util.Locale
 
@@ -226,7 +227,11 @@ object BillTool {
         return result
     }
 
-    fun saveBill(bill: BillInfoModel, refundMatchId: Long = 0, onComplete: (() -> Unit)? = null) {
+    fun saveBill(
+        bill: BillInfoModel, refundMatchId: Long = 0, link: RemoteBillRef? = null,
+        onComplete: (() -> Unit)? = null,
+    ) {
+        if (bill.id < 0 || link?.remoteOnly == true) return
         Logger.d("保存账单: ${bill.id}")
 
         // 更新状态
@@ -235,7 +240,16 @@ object BillTool {
         // 异步保存
         App.launchIO {
             try {
-                val savedId = BillAPI.put(bill)
+                val savedId = if (link == null) BillAPI.put(bill) else {
+                    if (PrefManager.usesYiMuLedger()) YiMuMcpAPI.saveLinkedEdit(bill, link) else 0L
+                }
+                if (link != null && savedId <= 0) {
+                    App.launch {
+                        ToastUtils.warn(R.string.yimu_edit_changed)
+                        onComplete?.invoke()
+                    }
+                    return@launchIO
+                }
                 check(savedId > 0) { "账单保存失败" }
                 bill.id = savedId
                 YiMuMcpAPI.attachRefundSuggestion(refundMatchId, bill)

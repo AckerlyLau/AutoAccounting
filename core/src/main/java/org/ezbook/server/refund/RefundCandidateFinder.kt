@@ -11,6 +11,7 @@ import org.ezbook.server.ledger.yimu.ledgerMutation
 import org.ezbook.server.ledger.yimu.localDate
 import org.ezbook.server.ledger.yimu.mergeRemote
 import org.ezbook.server.tools.runCatchingExceptCancel
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
@@ -27,6 +28,8 @@ class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
         val keywords = listOf(bill.shopName, bill.shopItem, bill.remark)
             .flatMap { it.split(Regex("退款|退货|原路退回|[\\s，,：:]+")) }.filter { it.length >= 2 }
         var online = client
+        var coveredStart: Long? = null
+        var coveredRows = emptyList<ExternalBillModel>()
         for (days in listOf(30L, 90L)) {
             val start = bill.time - TimeUnit.DAYS.toMillis(days)
             val queryStarted = System.currentTimeMillis()
@@ -36,22 +39,33 @@ class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
                 }.onFailure { online = null }.getOrNull()
             }
             val candidates = ledgerMutation.withLock {
-                val rows = remote ?: dao.range(start, bill.time)
+                // query_bills 按自然日查询。扩窗失败时，已查日期和已见 ID 均不能再由旧镜像填充。
+                // 首日早于 30 天精确界线的远端记录，此时仍可按 90 天窗口参与匹配。
+                val authoritative = remote ?: coveredRows
+                val knownIds = authoritative.mapTo(hashSetOf()) { it.remoteId }
+                val rows = if (remote != null) remote else {
+                    val cache = dao.range(start, coveredStart?.minus(1) ?: bill.time)
+                    authoritative + cache.filterNot { it.remoteId in knownIds }
+                }
                 val valid = rows.filter { it.time >= start && it.eligible(bill) }.distinctBy { it.remoteId }
-                val mirrors = if (remote == null) emptyMap() else valid.map { it.remoteId }
+                val mirrors = valid.map { it.remoteId }.filter { it in knownIds }
                     .chunked(500).flatMap { dao.findRemote(it) }.associateBy { it.remoteId }
                 val selected = valid.mapNotNull { row ->
                     val previous = mirrors[row.remoteId]
-                    if (remote != null && YiMuSyncBatch.stale(row.remoteId)) previous
+                    if (row.remoteId in knownIds && YiMuSyncBatch.stale(row.remoteId)) previous
                     else row.mergeRemote(previous, queryStarted)
                 }.filter { it.eligible(bill) }
                     .sortedWith(compareByDescending<ExternalBillModel> { score(it, bill, keywords) }.thenByDescending { it.time })
                     .take(12)
                 // history 仅提供编辑期间的原单快照，不抢占下次增量复核。
-                if (remote != null) selected.forEach { dao.upsert(it) }
+                selected.filter { it.remoteId in knownIds }.forEach { dao.upsert(it) }
                 selected
             }
             if (candidates.isNotEmpty()) return candidates
+            if (remote != null) {
+                coveredStart = localDate(start).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                coveredRows = remote
+            }
         }
         return emptyList()
     }

@@ -42,6 +42,17 @@ interface ExternalBillDao {
     @Query("DELETE FROM external_bill WHERE source=:source AND remoteId=:remoteId")
     suspend fun delete(source: String, remoteId: String)
 
+    @Query("""
+        DELETE FROM external_bill WHERE time < :cutoffTime
+          AND reviewState NOT IN ('pending','duplicate_suspected')
+          AND remoteId NOT IN (SELECT targetRemoteId FROM refund_match WHERE status!='undone')
+          AND remoteId NOT IN (
+              SELECT remoteBillId FROM mcp_write_audit WHERE undone=0 AND localBillId>0
+              AND localBillId IN (SELECT localBillId FROM refund_match WHERE status!='undone')
+          )
+    """)
+    suspend fun deleteExpired(cutoffTime: Long): Int
+
     @Query("SELECT * FROM external_bill WHERE id=:id")
     suspend fun byId(id: Long): ExternalBillModel?
 

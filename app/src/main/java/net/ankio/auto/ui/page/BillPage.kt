@@ -48,12 +48,11 @@ class BillPage : ComposePage() {
                 BillViewModel(BillRepository.Default, confirmDelete = { PrefManager.confirmDeleteBill },
                     onDeleteFailure = ToastUtils::error)
             }
-        }).also { if (vm == null) { vm = it; it.reload() } }
+        }).also { if (vm == null) { vm = it } }
         BillScreen(
             viewModel, onBack = null,
             onEdit = { bill ->
-                BaseSheetDialog.create<BillEditorDialog>(requireContext()).setBillInfo(bill)
-                    .setOnConfirm(viewModel::updated).show()
+                BillEditorDialog.showLedgerBill(requireContext(), bill, viewModel.linkFor(bill), viewModel::updated)
             },
             onMore = { bill ->
                 BaseSheetDialog.create<BillMoreDialog>(requireContext()).setBillInfo(bill)

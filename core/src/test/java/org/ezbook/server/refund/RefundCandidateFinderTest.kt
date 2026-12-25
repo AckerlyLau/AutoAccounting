@@ -32,6 +32,41 @@ class RefundCandidateFinderTest : CoreTestBase() {
         }
     }
 
+    @Test fun authoritativeWindowNeverReintroducesDeletedBillsEvenIfExpansionFails() = runBlocking<Unit> {
+        db.externalBillDao().insert(original)
+        db.externalBillDao().insert(original.copy(remoteId = "older", time = time - 45 * 86_400_000L))
+        FakeYiMuMcpServer().use { fake ->
+            val finder = RefundCandidateFinder(YiMuMcpClient(fake.config()))
+            fake.respond = { _, _ -> """{"bills":[]}""" }
+            assertTrue(finder.find(refund).isEmpty())
+            fake.respond = { _, params ->
+                if (params.str("start_date") == "2026-05-02") """{"bills":[]}""" else """{"success":false}"""
+            }
+            assertEquals(listOf("older"), finder.find(refund).map { it.remoteId })
+        }
+    }
+
+    @Test fun expansionFailureHonorsCoveredCalendarDayAndIdsMovedIntoFirstWindow() = runBlocking<Unit> {
+        val day = 86_400_000L
+        val start = time - 30 * day
+        val dao = db.externalBillDao()
+        dao.insert(original.copy(remoteId = "missing", time = start - 1))
+        dao.insert(original.copy(remoteId = "moved", time = time - 45 * day))
+        dao.insert(original.copy(remoteId = "older", time = time - 60 * day))
+        FakeYiMuMcpServer().use { fake ->
+            fake.respond = { _, params ->
+                if (params.str("start_date") == "2026-05-02") """
+                    {"bills":[
+                        {"bill_id":"moved","type":"expense","amount":25,"refunded_amount":25,"time":"2026-05-30"},
+                        {"bill_id":"firstDay","type":"expense","amount":25,"time":"2026-05-02 10:00"}
+                    ]}
+                """ else """{"success":false}"""
+            }
+            val found = RefundCandidateFinder(YiMuMcpClient(fake.config())).find(refund)
+            assertEquals(setOf("firstDay", "older"), found.map { it.remoteId }.toSet())
+        }
+    }
+
     @Test fun offlineMirrorFiltersBalanceTimeAndExclusionsBeforeRanking() = runBlocking<Unit> {
         val rows = listOf(original, original.copy(remoteId = "late", time = time + 1),
             original.copy(remoteId = "excluded", isExcluded = true), original.copy(remoteId = "over", refundedAmount = 0.01),

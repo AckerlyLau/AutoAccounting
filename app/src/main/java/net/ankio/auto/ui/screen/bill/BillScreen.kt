@@ -107,20 +107,29 @@ fun BillScreen(
                 DesignChip(label, vm.state == st, BillTags.chip(st.name)) { vm.selectState(if (vm.state == st) null else st) }
             }
         }
-        if (vm.loaded && vm.groups.isEmpty()) EmptyHint(
+        if (vm.degraded || vm.boundedWindow) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                ThemeText(stringResource(if (vm.degraded) R.string.yimu_ledger_offline else R.string.yimu_ledger_window),
+                    AnkioTheme.textStyles.body2, colors.onSurfaceVariant, modifier = Modifier.weight(1f))
+                if (vm.degraded) ThemeText(stringResource(R.string.yimu_ledger_retry), AnkioTheme.textStyles.body1,
+                    colors.primary, modifier = Modifier.testTag("bill.retry").clickable { vm.reload() }.padding(8.dp))
+            }
+        }
+        val groups = vm.groups
+        if (vm.loaded && groups.isEmpty()) EmptyHint(
             title = stringResource(R.string.empty_bill_title), hint = stringResource(R.string.empty_bill_hint),
             icon = androidx.compose.material.icons.Icons.Outlined.ReceiptLong,
         )
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // 设计稿：按日期分组，每天一张卡片，行间细分隔线
-            vm.groups.forEach { g ->
+            groups.forEach { g ->
                 item(key = "h_" + g.date) { BillDayHeaderRow(g.date, g.bills) }
                 item(key = "g_" + g.date) {
                     DesignCard {
                         g.bills.forEachIndexed { i, b ->
                             if (i > 0) RowDivider(start = 66.dp)
-                            BillRow(b, onClick = { onEdit(b) }, onLongClick = { vm.requestDelete(b) }, onMore = { onMore(b) }, prefs = prefs, container = false)
+                            BillRow(b, onClick = { onEdit(b) }, onLongClick = { vm.requestDelete(b) }, onMore = if (b.id > 0) ({ onMore(b) }) else null, prefs = prefs, container = false)
                         }
                     }
                 }
@@ -128,7 +137,7 @@ fun BillScreen(
         }
     }
     vm.pendingDelete?.let {
-        ConfirmSheet(stringResource(R.string.delete_title), stringResource(R.string.delete_bill_message),
+        ConfirmSheet(stringResource(R.string.delete_title), stringResource(if (vm.deletingRemoteOnly) R.string.yimu_remote_only_delete else R.string.delete_bill_message),
             vm::confirmDeletePending, vm::cancelDelete) {
             if (vm.canDeleteRemote) {
                 Row(Modifier.clickable { vm.selectRemoteDelete(!vm.deleteRemote) },

@@ -57,9 +57,30 @@ interface BillInfoDao {
     @Update
     suspend fun update(billInfo: BillInfoModel)
 
-    // 删除策略，365天以前的所有数据（无论是否同步）
-    @Query("DELETE FROM BillInfoModel WHERE time < :time")
-    suspend fun clearOld(time: Long)
+    /**
+     * 整组保留或整组删除。先固定符合条件的父 ID 集合，避免先删除父行导致遗漏子行。
+     * 未同步、待核对、退款原单及退款本身均保护所在组。
+     */
+    @Query("""
+        DELETE FROM BillInfoModel WHERE state='Synced'
+        AND (CASE WHEN groupId=-1 THEN id ELSE groupId END) IN (
+            SELECT id FROM BillInfoModel
+            WHERE state='Synced' AND groupId=-1 AND time < :cutoffTime AND id NOT IN (
+                SELECT CASE WHEN groupId=-1 THEN id ELSE groupId END FROM BillInfoModel
+                WHERE state!='Synced'
+                    OR id IN (SELECT localBillId FROM refund_match WHERE status!='undone')
+                    OR id IN (
+                        SELECT localBillId FROM mcp_write_audit WHERE undone=0 AND localBillId>0 AND (
+                            (remoteBillId='' AND action IN ('add_bill','add_bills','add_transfer'))
+                            OR remoteBillId IN (
+                                SELECT targetRemoteId FROM refund_match WHERE status!='undone' AND targetRemoteId!=''
+                            )
+                        )
+                    )
+            )
+        )
+    """)
+    suspend fun deleteOldSynced(cutoffTime: Long): Int
 
     @Query("DELETE FROM BillInfoModel")
     suspend fun clear()
@@ -102,6 +123,9 @@ interface BillInfoDao {
 
     @Query("DELETE FROM BillInfoModel WHERE id =:id")
     suspend fun deleteId(id: Long)
+
+    @Query("SELECT * FROM BillInfoModel WHERE groupId=-1 AND state!='Synced' AND time >= :start AND time < :end ORDER BY time DESC, id DESC")
+    suspend fun pendingBetween(start: Long, end: Long): List<BillInfoModel>
 
     @Query("SELECT * FROM BillInfoModel WHERE state = 'Edited' and groupId = -1")
     suspend fun queryNoSync(): List<BillInfoModel>

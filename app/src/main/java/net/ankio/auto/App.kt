@@ -55,6 +55,10 @@ lateinit var autoApp: App
 open class App : Application() {
 
     companion object {
+        fun pruneBillCache() = CoreRuntime.pruneBillCache(
+            PrefManager.usesYiMuLedger(), PrefManager.localBillCacheDays,
+        )
+
         /** 许可证网络管理器 */
         lateinit var licenseNetwork: LicenseNetwork
 
@@ -93,6 +97,7 @@ open class App : Application() {
         CoreRuntime.init(this)
         // 初始化核心组件（优先初始化PrefManager以获取用户设置）
         initSystemComponents()
+        pruneBillCache()
         ExceptionHandler.init(this)
         initUI()
         initNetwork()

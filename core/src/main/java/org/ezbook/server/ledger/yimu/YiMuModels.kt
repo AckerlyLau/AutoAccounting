@@ -135,6 +135,13 @@ internal fun JsonElement.str(vararg keys: String): String {
         else -> ""
     }
 }
+/** 查账必须区分真正的 0 元和缺失、溢出等无效金额。可选的审计快照仍允许缺字段。 */
+internal fun JsonElement.requiredMoney(vararg keys: String): Double {
+    val value = field(*keys)?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.toBigDecimalOrNull()
+        ?: invalidResponse()
+    return value.toDouble().takeIf { it.isFinite() && (it != 0.0 || value.signum() == 0) } ?: invalidResponse()
+}
+
 internal fun JsonElement.number(vararg keys: String) = str(*keys).toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
 internal fun JsonElement.flag(vararg keys: String) = str(*keys).lowercase() in listOf("1", "true", "是")
 internal fun JsonElement.date() = parseTime(str("time", "date", "created_at", "due_date")) ?: 0L
@@ -152,13 +159,13 @@ internal fun ExternalBillModel.withFingerprint() = copy(
     fingerprint = fingerprint(bookName, type, money, time / 60_000, account, toAccount, remark),
 )
 
-internal fun JsonElement.bill(): ExternalBillModel {
+internal fun JsonElement.bill(amount: Double = number("amount", "money")): ExternalBillModel {
     val tags = field("tags")
     val names = if (tags?.isJsonArray == true) tags.asJsonArray.map { it.str("name") }
         else str("tags").split(',').filter(String::isNotBlank)
     return ExternalBillModel(
         source = "yimu_mcp", remoteId = str("bill_id", "id", "remoteId", "remote_id"),
-        type = str("type"), bookName = str("book", "book_name"), money = number("amount", "money"),
+        type = str("type"), bookName = str("book", "book_name"), money = amount,
         time = date(), category = str("category"), subCategory = str("sub_category", "subCategory"),
         account = str("account", "from_account"), toAccount = str("to_account"), fee = number("fee"),
         refundedAmount = number("refunded_amount", "refundedAmount"), remark = str("remark"),

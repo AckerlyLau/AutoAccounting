@@ -30,6 +30,7 @@ import net.ankio.auto.http.api.SettingAPI
 import net.ankio.auto.storage.Logger
 import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.constant.Setting
+import org.ezbook.server.db.BillCacheCleaner
 import org.ezbook.server.ledger.mcp.McpHttpClient
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 
@@ -147,6 +148,7 @@ object PrefManager {
 
     /** 可同步到后端的设置项，与 PrefManager 属性一一对应，通过 entries 遍历 */
     private enum class SyncablePref(val key: String, val getValue: PrefManager.() -> String) {
+        LOCAL_BILL_CACHE_DAYS(Setting.LOCAL_BILL_CACHE_DAYS, { localBillCacheDays.toString() }),
         YIMU_MCP_ENABLED(Setting.YIMU_MCP_ENABLED, { yimuMcpEnabled.toString() }),
         YIMU_MCP_URL(Setting.YIMU_MCP_URL, { yimuMcpUrl }),
         YIMU_MCP_LOOPBACK_ONLY(Setting.YIMU_MCP_LOOPBACK_ONLY, { yimuMcpLoopbackOnly.toString() }),
@@ -396,6 +398,13 @@ object PrefManager {
     var featureMultiBook: Boolean
         get() = getBoolean(Setting.SETTING_BOOK_MANAGER, DefaultData.SETTING_BOOK_MANAGER)
         set(value) = putBoolean(Setting.SETTING_BOOK_MANAGER, value)
+
+    /** 仅在同时选择一木并启用 MCP 时，使用远端账本及短期识别缓存。 */
+    fun usesYiMuLedger() = yimuMcpEnabled && bookApp == "com.wangc.bill"
+
+    var localBillCacheDays: Int
+        get() = BillCacheCleaner.retentionDays(getInt(Setting.LOCAL_BILL_CACHE_DAYS, DefaultData.LOCAL_BILL_CACHE_DAYS))
+        set(value) = putInt(Setting.LOCAL_BILL_CACHE_DAYS, BillCacheCleaner.retentionDays(value))
 
     var yimuMcpEnabled: Boolean
         get() = getBoolean(Setting.YIMU_MCP_ENABLED, false)

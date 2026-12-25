@@ -1158,6 +1158,18 @@
     <!-- YiMu MCP -->
     <string name="yimu_title">一木本地 MCP</string>
     <string name="yimu_entry">静默记账、目录同步、账单导入与撤销</string>
+    <string name="yimu_cache_days">本地识别缓存保留天数</string>
+    <string name="yimu_cache_note">仅清理超期的已同步本地缓存。待编辑与待同步账单会永久保留，不影响一木中的正式账单。</string>
+    <string name="yimu_days">%1$d 天</string>
+    <string name="yimu_ledger_offline">一木 MCP 暂不可连接，当前显示本地缓存</string>
+    <string name="yimu_ledger_retry">重试</string>
+    <string name="yimu_ledger_window">一木账单仅显示近 90 天，查看更早记录请按月份筛选。</string>
+    <string name="yimu_remote_only_delete">将直接删除一木记账中的这笔账单。</string>
+    <string name="yimu_edit_unsupported">请在一木记账中编辑转账、还款或其他特殊记录。</string>
+    <string name="yimu_edit_gone">该账单已在一木中删除，列表已刷新。</string>
+    <string name="yimu_edit_changed">账单或关联已变更，请刷新后重试。</string>
+    <string name="yimu_edit_saved">已更新一木账单</string>
+    <string name="yimu_edit_failed">一木未确认全部修改，请核对后重试。</string>
     <string name="yimu_connection">连接一木</string>
     <string name="yimu_enabled">启用一木 MCP</string>
     <string name="yimu_enabled_note">请先在一木中开启本地 MCP 服务和所需工具权限。自动记账需将记账应用设为一木。</string>

@@ -2,9 +2,32 @@ package org.ezbook.server.db.dao
 
 import androidx.room.*
 import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.db.model.BillInfoModel
+
+data class BillContext(
+    val remoteBillId: String,
+    val writeLogId: String,
+    @Embedded val local: BillInfoModel,
+)
 
 @Dao
 interface McpWriteAuditDao {
+    // 只取当前窗口仍有识别上下文的关联。退款给原消费打标不代表两者是同一笔。
+    @Query("""
+        SELECT a.remoteBillId, a.writeLogId, b.* FROM mcp_write_audit a
+        JOIN BillInfoModel b ON b.id=a.localBillId AND b.groupId=-1
+        WHERE a.undone=0 AND a.localBillId>0 AND a.remoteBillId IN (:ids)
+          AND a.action!='delete_bill'
+          AND NOT EXISTS (
+              SELECT 1 FROM refund_match r WHERE r.localBillId=b.id
+                AND r.targetRemoteId=a.remoteBillId AND r.status!='undone'
+          )
+          AND a.id=(SELECT MAX(x.id) FROM mcp_write_audit x
+              WHERE x.localBillId=b.id AND x.remoteBillId=a.remoteBillId AND x.undone=0)
+        ORDER BY a.id DESC
+    """)
+    suspend fun contexts(ids: List<String>): List<BillContext>
+
     @Insert
     suspend fun insert(row: McpWriteAuditModel): Long
 

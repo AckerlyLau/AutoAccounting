@@ -99,6 +99,7 @@ private fun PrefItem(p: Pref, c: PrefsController, pos: SettingCardPosition) {
             ThemeSettingDropdown(
                 items = entries, selectedIndex = values.indexOf(p.get()).coerceAtLeast(0),
                 onSelectedIndexChange = { c.choose(p, values[it]) }, title = stringResource(p.title),
+                summary = p.summaryRes?.let { stringResource(it) },
                 startAction = icon, position = pos, enabled = on, modifier = m,
             )
         }

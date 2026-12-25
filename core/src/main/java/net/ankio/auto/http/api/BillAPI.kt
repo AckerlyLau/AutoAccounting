@@ -49,6 +49,7 @@ object BillAPI {
         bill.copy(money = bill.money.roundAmount(), fee = bill.fee.roundAmount())
 
     suspend fun put(billInfoModel: BillInfoModel): Long = coreCall(0L) {
+        if (billInfoModel.id < 0) return@coreCall 0L
         val bill = snapshot(billInfoModel)
         val db = Db.get()
         val id = db.withTransaction {
@@ -63,6 +64,7 @@ object BillAPI {
     }
 
     suspend fun remove(id: Long) = coreCall(Unit) {
+        if (id <= 0) return@coreCall
         val db = Db.get()
         db.withTransaction {
             db.billInfoDao().deleteId(id)

@@ -21,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import org.ezbook.server.ledger.yimu.YiMuLedgerReader
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.utils.BillTool
@@ -54,17 +56,22 @@ class MonthlyCardViewModel : ViewModel() {
         applyAmountText()
     }
 
+    private var loading: Job? = null
+
     fun refresh() {
         isExpenseRed = PrefManager.isExpenseRed
         isIncomeUp = PrefManager.isIncomeUp
         showAiButton = PrefManager.aiMonthlySummary
         showSyncButton = PrefManager.bookApp != BuildConfig.APPLICATION_ID
 
-        viewModelScope.launch {
+        loading?.cancel()
+        loading = viewModelScope.launch {
             val calendar = Calendar.getInstance()
             val year = calendar.get(Calendar.YEAR)
             val month = calendar.get(Calendar.MONTH) + 1
-            val stats = BillAPI.getMonthlyStats(year, month) ?: return@launch
+            val stats = if (PrefManager.usesYiMuLedger()) {
+                YiMuLedgerReader(PrefManager.yimuConfig()).monthlyStats(year, month)
+            } else BillAPI.getMonthlyStats(year, month) ?: return@launch
             incomeRaw = stats["income"] ?: 0.0
             expenseRaw = stats["expense"] ?: 0.0
             applyAmountText()

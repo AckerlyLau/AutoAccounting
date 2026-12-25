@@ -20,6 +20,13 @@ import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
+import net.ankio.auto.ui.dialog.BillEditorDialog
+import net.ankio.auto.ui.screen.bill.BillRepository
+import net.ankio.auto.ui.screen.home.home.cards.recent.recentBills
+import net.ankio.auto.ui.screen.home.home.cards.recent.RecentBillsCard
+import org.ezbook.server.ledger.yimu.LedgerBillView
+import org.ezbook.server.tools.runCatchingExceptCancel
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -103,21 +110,15 @@ class HomeTabPage : ComposePage() {
                 onCheckRuleUpdate = { statusVm.checkRuleUpdate(ctx, true) })
             HomeSection(stringResource(R.string.home_section_month)) {
                 MonthlyCardContent(
+                    refreshTick = resumeTick,
                     onNavigateToAiSummary = { nav.navigate(R.id.aiSummaryPage) },
                     onNavigateToStatistics = { nav.navigate(R.id.statisticPage) },
                 )
             }
             val tick = resumeTick
-            val recent by androidx.compose.runtime.produceState<List<org.ezbook.server.db.model.BillInfoModel>?>(null, tick) {
-                val cal = java.util.Calendar.getInstance()
-                value = net.ankio.auto.ui.screen.home.home.cards.recent.recentBills(
-                    runCatching {
-                        net.ankio.auto.ui.screen.bill.BillRepository.Default.grouped(
-                            net.ankio.auto.ui.screen.bill.billStates(null),
-                            cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH) + 1, "",
-                        )
-                    }.getOrDefault(emptyList()),
-                )
+            val recent by produceState<LedgerBillView?>(null, tick) {
+                if (tick > 0) value = runCatchingExceptCancel { BillRepository.Default.recent() }
+                    .getOrDefault(LedgerBillView(emptyList()))
             }
             val adapter = remember(tick) { AppAdapterManager.adapter() }
             val icon = remember(tick, adapter.pkg) { AppUtils.get(adapter.pkg)?.icon?.toBitmap()?.asImageBitmap() }
@@ -131,9 +132,10 @@ class HomeTabPage : ComposePage() {
                 action = stringResource(R.string.home_section_all),
                 onAction = { switchTab(net.ankio.auto.ui.screen.home.HomeTabs.ORDER) },
             ) {
-                net.ankio.auto.ui.screen.home.home.cards.recent.RecentBillsCard(recent) { bill ->
-                    BaseSheetDialog.create<net.ankio.auto.ui.dialog.BillEditorDialog>(requireContext()).setBillInfo(bill)
-                        .setOnConfirm { resumeTick++ }.show()
+                RecentBillsCard(recent?.let { recentBills(it.groups) }) { bill ->
+                    BillEditorDialog.showLedgerBill(requireContext(), bill, recent?.remoteLinks?.get(bill.id)) {
+                        resumeTick++
+                    }
                 }
             }
             if (confirmSync) {

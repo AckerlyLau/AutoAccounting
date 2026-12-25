@@ -46,11 +46,12 @@ class YiMuMcpClient private constructor(
     /** 更新回执落地后再提交标签差集。第二步若失败，镜像仍反映已生效字段和原有标签。 */
     internal suspend fun updateLinkedBill(
         remoteId: String, localId: Long, input: BillInput, assetEnabled: Boolean,
+        initialTags: List<String>? = null,
     ): WriteResult {
         val db = Db.get()
         val dao = db.externalBillDao()
         val old = dao.find("yimu_mcp", remoteId)
-        val previousTags = old?.tagNames() ?: db.mcpWriteAuditDao().activeForBill(localId)
+        val previousTags = initialTags ?: old?.tagNames() ?: db.mcpWriteAuditDao().activeForBill(localId)
             .firstNotNullOfOrNull { audit ->
                 val after = runCatching { JsonParser.parseString(audit.afterJson) }.getOrNull()
                 after?.takeIf { it.field("tags") != null }?.bill()?.tagNames()
@@ -58,14 +59,16 @@ class YiMuMcpClient private constructor(
         val tags = input.tags.toSet()
         val add = tags - previousTags.toSet()
         val remove = previousTags.toSet() - tags
-        val type = input.type.takeIf { it != old?.type && input.category.isNotBlank() }
+        val type = input.type.takeIf { (initialTags != null || it != old?.type) && input.category.isNotBlank() }
         val patch = BillPatch(
             type = type, category = input.category, subCategory = input.subCategory,
             amount = input.amount, time = input.time, remark = input.remark, book = input.book,
             account = input.account.takeIf { assetEnabled || it.isNotBlank() },
         )
         val mirror = input.params().bill().copy(
-            id = old?.id ?: 0L, remoteId = remoteId, origin = "self_written",
+            id = old?.id ?: 0L, remoteId = remoteId,
+            origin = if (localId > 0) "self_written" else old?.origin ?: "external_auto",
+            reviewState = old?.reviewState ?: "none", suggestedPatchJson = old?.suggestedPatchJson.orEmpty(),
             account = patch.account ?: old?.account.orEmpty(), tagsJson = McpJsonRpc.gson.toJson(previousTags),
             isExcluded = old?.isExcluded ?: false, isReimburse = old?.isReimburse ?: false,
             refundedAmount = old?.refundedAmount ?: 0.0, fee = old?.fee ?: 0.0,
@@ -157,7 +160,8 @@ class YiMuMcpClient private constructor(
             "keyword" to keyword, "min_amount" to minAmount, "max_amount" to maxAmount, "ids" to ids,
             "include_excluded" to includeExcluded, "sort" to sort, "limit" to limit, "offset" to offset,
         ))
-        BillPage(data.items("bills").map { it.bill() }, data.flag("truncated"), data.str("next_offset", "nextOffset").toIntOrNull())
+        val bills = data.items("bills").map { it.bill(it.requiredMoney("amount", "money")) }
+        BillPage(bills, data.flag("truncated"), data.str("next_offset", "nextOffset").toIntOrNull())
     }
 
     suspend fun queryAllBills(query: BillQuery = BillQuery()) = buildList {
@@ -201,12 +205,14 @@ class YiMuMcpClient private constructor(
             InvestmentRecord(it.str("id"), it.date(), it.str("type"), it.number("amount"))
         }
 
-    private fun JsonElement.overview() = Overview(
-        number("expense", "total_expense"), number("income", "total_income"),
+    private fun JsonElement.overview(requireTotals: Boolean = false) = Overview(
+        if (requireTotals) requiredMoney("expense", "total_expense") else number("expense", "total_expense"),
+        if (requireTotals) requiredMoney("income", "total_income") else number("income", "total_income"),
         number("balance", "net"), number("count", "bill_count").toInt(),
     )
 
-    suspend fun getOverview(period: Period) = http.callTool("get_overview", period.params()).overview()
+    suspend fun getOverview(period: Period) =
+        http.callTool("get_overview", period.params()).overview(requireTotals = true)
 
     private suspend fun stats(method: String, params: JsonObject, field: String) =
         http.callTool(method, params).items("stats", field).map {

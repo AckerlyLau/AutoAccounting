@@ -214,7 +214,7 @@ abstract class YiMuWrites internal constructor(
 
     /** 只回滚该步修改的字段。退款由 RefundExecutor 整组结算，不能再单独冲减。 */
     private suspend fun restoreEdit(row: McpWriteAuditModel) {
-        if (row.localBillId <= 0 || row.action !in listOf("update_bill", "set_bill_tags")) return
+        if (row.action !in listOf("update_bill", "set_bill_tags")) return
         val db = Db.get()
         if (db.refundMatchDao().hasActiveLink(row.localBillId, row.remoteBillId)) return
         val dao = db.externalBillDao()

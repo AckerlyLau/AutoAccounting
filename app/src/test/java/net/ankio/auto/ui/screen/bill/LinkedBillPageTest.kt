@@ -9,13 +9,14 @@ import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
+import net.ankio.auto.testing.field
+import net.ankio.auto.utils.PrefManager
+import net.ankio.auto.ui.screen.billeditor.BillEditorTags
 import net.ankio.auto.ui.page.BillPage
 import net.ankio.auto.ui.page.settings.McpAuditPage
 import net.ankio.auto.ui.screen.common.BillRowTags
 import net.ankio.auto.ui.screen.common.ConfirmTags
 import net.ankio.auto.ui.utils.ToastUtils
-import net.ankio.auto.utils.PrefManager
-import okhttp3.mockwebserver.MockResponse
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
@@ -30,20 +31,19 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
-import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class LinkedBillPageTest : AppServerTestBase() {
     @get:Rule val compose = createComposeRule()
+    private lateinit var ledger: LedgerTestServer
     private val row = BillInfoModel(time = System.currentTimeMillis(), money = 23.0, cateName = "餐饮",
         state = BillState.Synced, type = BillType.Expend)
 
     @Before fun prepare() {
         ToastUtils.init(app)
-        PrefManager.yimuMcpEnabled = true
-        PrefManager.yimuMcpUrl = license.url("/mcp").toString()
-        PrefManager.yimuMcpToken = "synthetic"
+        ledger = LedgerTestServer(license)
+        ledger.rows = """[{"id":"remote1","time":${row.time},"type":"expense","amount":41.75,"remark":"revised"}]"""
         runBlocking {
             row.id = BillAPI.put(row)
             db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = row.id, writeLogId = "w1",
@@ -54,9 +54,7 @@ class LinkedBillPageTest : AppServerTestBase() {
     }
 
     private fun respond(data: String) {
-        license.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":1,"result":{}}"""))
-        license.enqueue(MockResponse().setResponseCode(202))
-        license.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":2,"result":{"structuredContent":$data}}"""))
+        ledger.reply = data
     }
 
     private fun await(condition: () -> Boolean) = compose.waitUntil(6000) {
@@ -87,10 +85,41 @@ class LinkedBillPageTest : AppServerTestBase() {
         assertNull(db.externalBillDao().find("yimu_mcp","remote1"))
     }
 
+    @Test fun saveProjectedBillUsesRemoteFieldsAndLatestTagsWithOriginalLocalIdentity() {
+        PrefManager.manualSync = false
+        PrefManager.delayedSyncThreshold = 0
+        ledger.rows = """[{"id":"remote1","type":"expense","amount":47,"time":${row.time},"tags":["current"],"category":"new"}]"""
+        runBlocking {
+            val local = row.copy(ruleName = "rule", shopName = "shop", app = "source", auto = true)
+            BillAPI.put(local)
+            val dao = db.externalBillDao()
+            dao.update(dao.find("yimu_mcp", "remote1")!!.copy(tagsJson = """["stale"]"""))
+        }
+        val page = BillPage()
+        compose.setContent { page.Render(null) }
+        val tag = BillRowTags.row(row.id)
+        waitTag(tag)
+        compose.onNodeWithTag(tag).performClick()
+        waitTag(BillEditorTags.SAVE)
+        compose.field(BillEditorTags.REMARK).performTextReplacement("revised")
+        compose.onNodeWithTag(BillEditorTags.SAVE).performScrollTo().assertIsDisplayed().performClick()
+        await { ledger.tools.size >= 3 }
+        assertEquals(listOf("query_bills", "update_bill", "query_bills"), ledger.tools)
+        val saved = runBlocking { BillAPI.get(row.id)!! }
+        assertEquals(47.0, saved.money, 0.0)
+        assertEquals("new", saved.cateName)
+        assertEquals("current", saved.tags)
+        assertEquals("revised", saved.remark)
+        assertEquals("rule", saved.ruleName)
+        assertEquals("source", saved.app)
+        assertTrue(saved.auto)
+        assertEquals(BillState.Synced, saved.state)
+    }
+
     @Test fun uncheckedByDefaultOnlyRemovesLocalBill() {
         confirmDelete(false)
         await { runBlocking { BillAPI.get(row.id) == null } }
-        assertEquals(0, license.requestCount)
+        assertEquals(listOf("query_bills"), ledger.tools)
         assertNotNull(runBlocking { YiMuMcpAPI.activeWrite(row.id) })
     }
 
@@ -99,10 +128,8 @@ class LinkedBillPageTest : AppServerTestBase() {
         confirmDelete(true)
         await { runBlocking { BillAPI.get(row.id) == null } }
         assertGone()
-        repeat(2) { license.takeRequest(1, TimeUnit.SECONDS) }
-        val sent = requireNotNull(license.takeRequest(1, TimeUnit.SECONDS)).body.readUtf8()
-        assertTrue("delete_bill" in sent && "remote1" in sent)
-        assertEquals(3, license.requestCount)
+        assertEquals(listOf("delete_bill"), ledger.tools.filterNot { it == "query_bills" })
+        assertTrue("remote1" in ledger.updated)
     }
 
     @Test fun checkedAlreadyDeletedStillRemovesLocalBill() {
@@ -113,10 +140,10 @@ class LinkedBillPageTest : AppServerTestBase() {
     }
 
     @Test fun authenticationFailureNeverDeletesLocalRowOrFallsBackToUri() {
-        license.enqueue(MockResponse().setResponseCode(401))
+        ledger.refuseWrite = true
         confirmDelete(true)
         await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.yimu_delete_unavailable) }
-        assertEquals(1, license.requestCount)
+        assertEquals(listOf("query_bills", "delete_bill"), ledger.tools)
         assertEquals(row, runBlocking { BillAPI.get(row.id) })
         assertNotNull(runBlocking { YiMuMcpAPI.activeWrite(row.id) })
     }

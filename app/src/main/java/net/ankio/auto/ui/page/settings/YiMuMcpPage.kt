@@ -150,6 +150,12 @@ class YiMuMcpPage : PrefsPage() {
             PrefSection(R.string.yimu_connection, listOf(
                 SwitchPref("enabled", icon, R.string.yimu_enabled, R.string.yimu_enabled_note,
                     { PrefManager.yimuMcpEnabled }, { PrefManager.yimuMcpEnabled = it; probeResult = null; configureSync() }, available),
+                ChoicePref("localBillCacheDays", icon, R.string.yimu_cache_days, { ctx ->
+                    listOf(7, 30).map { ctx.getString(R.string.yimu_days, it) to it.toString() }
+                }, { PrefManager.localBillCacheDays.toString() }, {
+                    PrefManager.localBillCacheDays = it.toInt()
+                    net.ankio.auto.App.pruneBillCache()
+                }, available, summaryRes = R.string.yimu_cache_note),
                 TextPref("paste", icon, R.string.yimu_paste, { it.getString(R.string.yimu_paste_note) },
                     { "" }, ::paste, multiLine = true, enabled = available),
                 TextPref("endpoint", icon, R.string.yimu_url, { PrefManager.yimuMcpUrl },
