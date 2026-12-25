@@ -16,6 +16,7 @@
 package net.ankio.auto.ui.screen.bill
 
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -47,6 +48,8 @@ import net.ankio.auto.ui.screen.common.FilterDropdown
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.SearchField
 import net.ankio.theme.AnkioTheme
+import net.ankio.theme.compat.ThemeCheckbox
+import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
 import net.ankio.theme.settings.ThemeSectionHeader
@@ -125,7 +128,17 @@ fun BillScreen(
         }
     }
     vm.pendingDelete?.let {
-        ConfirmSheet(stringResource(R.string.delete_title), stringResource(R.string.delete_bill_message), vm::confirmDeletePending, vm::cancelDelete)
+        ConfirmSheet(stringResource(R.string.delete_title), stringResource(R.string.delete_bill_message),
+            vm::confirmDeletePending, vm::cancelDelete) {
+            if (vm.canDeleteRemote) {
+                Row(Modifier.clickable { vm.selectRemoteDelete(!vm.deleteRemote) },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemeCheckbox(vm.deleteRemote, vm::selectRemoteDelete, Modifier.testTag("bill.deleteRemote"))
+                    ThemeText(stringResource(R.string.yimu_delete_linked), AnkioTheme.textStyles.body1,
+                        AnkioTheme.colorScheme.onSurface)
+                }
+            }
+        }
     }
     if (vm.confirmClear) {
         ConfirmSheet(stringResource(R.string.delete_data), stringResource(R.string.delete_msg), vm::clearAll, vm::cancelClear)

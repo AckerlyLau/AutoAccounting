@@ -26,6 +26,12 @@ interface McpWriteAuditDao {
     """)
     suspend fun hasUnconfirmedAdd(id: Long): Boolean
 
+    @Query("SELECT * FROM mcp_write_audit WHERE localBillId=:id AND :id>0 AND undone=0 ORDER BY id DESC")
+    suspend fun activeForBill(id: Long): List<McpWriteAuditModel>
+
+    @Query("UPDATE mcp_write_audit SET undone=1 WHERE localBillId=:id AND :id>0 AND undone=0")
+    suspend fun dismissForBill(id: Long): Int
+
     @Query("UPDATE mcp_write_audit SET undone=1 WHERE writeLogId=:writeLogId AND writeLogId!=''")
     suspend fun markUndone(writeLogId: String): Int
 

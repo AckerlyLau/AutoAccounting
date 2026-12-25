@@ -3,6 +3,8 @@ package org.ezbook.server.ledger.yimu
 import org.ezbook.server.log.ServerLog
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.LedgerCapabilities
@@ -39,6 +41,45 @@ class YiMuMcpClient private constructor(
         } ?: "***"
         ServerLog.i("YiMu syncBill MCP ok localBillId=${bill.id} remoteId=${id(result.remoteId)} " +
             "writeLogId=${id(result.writeLogId)}")
+    }
+
+    /** 更新回执落地后再提交标签差集。第二步若失败，镜像仍反映已生效字段和原有标签。 */
+    internal suspend fun updateLinkedBill(
+        remoteId: String, localId: Long, input: BillInput, assetEnabled: Boolean,
+    ): WriteResult {
+        val db = Db.get()
+        val dao = db.externalBillDao()
+        val old = dao.find("yimu_mcp", remoteId)
+        val previousTags = old?.tagNames() ?: db.mcpWriteAuditDao().activeForBill(localId)
+            .firstNotNullOfOrNull { audit ->
+                val after = runCatching { JsonParser.parseString(audit.afterJson) }.getOrNull()
+                after?.takeIf { it.field("tags") != null }?.bill()?.tagNames()
+            }.orEmpty()
+        val tags = input.tags.toSet()
+        val add = tags - previousTags.toSet()
+        val remove = previousTags.toSet() - tags
+        val type = input.type.takeIf { it != old?.type && input.category.isNotBlank() }
+        val patch = BillPatch(
+            type = type, category = input.category, subCategory = input.subCategory,
+            amount = input.amount, time = input.time, remark = input.remark, book = input.book,
+            account = input.account.takeIf { assetEnabled || it.isNotBlank() },
+        )
+        val mirror = input.params().bill().copy(
+            id = old?.id ?: 0L, remoteId = remoteId, origin = "self_written",
+            account = patch.account ?: old?.account.orEmpty(), tagsJson = McpJsonRpc.gson.toJson(previousTags),
+            isExcluded = old?.isExcluded ?: false, isReimburse = old?.isReimburse ?: false,
+            refundedAmount = old?.refundedAmount ?: 0.0, fee = old?.fee ?: 0.0,
+        ).withFingerprint()
+        val update = updateBill(remoteId, patch, localId, mirror)
+        if (add.isEmpty() && remove.isEmpty()) return update
+        // 标签或权限不存在不意味着原账单已删除，只有 update_bill 本身的 NOT_FOUND 才可解绑。
+        return try {
+            setBillTags(listOf(remoteId), add.toList(), remove.toList(), true, localId,
+                mirror.copy(tagsJson = McpJsonRpc.gson.toJson(tags)))
+        } catch (e: McpException) {
+            if (e.toolFailure != McpException.ToolFailure.NOT_FOUND) throw e
+            throw McpException(McpException.Kind.TOOL, "标签修改失败，请核对后重试")
+        }
     }
 
     suspend fun probeCapabilities(): LedgerCapabilities {

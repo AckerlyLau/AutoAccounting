@@ -143,7 +143,7 @@ object BillTool {
 
     fun syncBills() {
         App.launch {
-            batchSync.withLock { syncPendingBills() }
+            YiMuMcpAPI.withSyncBatch { batchSync.withLock { syncPendingBills() } }
         }
     }
 
@@ -158,13 +158,16 @@ object BillTool {
 
         var syncedCount = 0
         var reviewReceipt = false
+        var remoteMissing = false
         billsToSync.forEachIndexed { index, bill ->
             try {
                 val result = AppAdapterManager.adapter().syncBill(bill, ::prepareBillForSync)
                 if (result.success) {
                     syncedCount++
                     if (result.channel == LedgerChannel.URI && index < billsToSync.lastIndex) delay(3000L)
-                } else if (result.writeLogId.isNotBlank()) {
+                } else if (result.remoteMissing) {
+                    remoteMissing = true
+                } else if (result.needsReview || result.writeLogId.isNotBlank()) {
                     reviewReceipt = true
                 }
             } catch (e: CancellationException) {
@@ -175,7 +178,9 @@ object BillTool {
         }
         val pendingCount = BillAPI.sync().size
         if (pendingCount == 0) PendingSyncNotification.cancel(autoApp)
-        if (reviewReceipt) {
+        if (remoteMissing) {
+            ToastUtils.warn(R.string.yimu_remote_missing)
+        } else if (reviewReceipt) {
             ToastUtils.info(R.string.sync_review_receipt)
         } else if (pendingCount == 0) {
             ToastUtils.info(autoApp.resources.getQuantityString(R.plurals.sync_completed, syncedCount, syncedCount))
@@ -243,7 +248,8 @@ object BillTool {
                         val result = syncBill(bill)
                         messageId = when {
                             result.success -> R.string.auto_success
-                            result.writeLogId.isNotBlank() -> R.string.sync_review_receipt
+                            result.remoteMissing -> R.string.yimu_remote_missing
+                            result.needsReview || result.writeLogId.isNotBlank() -> R.string.sync_review_receipt
                             result.channel == LedgerChannel.URI -> R.string.pending_sync_saved
                             else -> R.string.yimu_pending_sync
                         }
@@ -265,7 +271,7 @@ object BillTool {
 
                 // 在UI线程执行回调
                 App.launch {
-                    if (PrefManager.showSuccessPopup) {
+                    if (PrefManager.showSuccessPopup || messageId == R.string.yimu_remote_missing) {
                         ToastUtils.info(autoApp.getString(messageId, bill.money.toString()))
                     }
 

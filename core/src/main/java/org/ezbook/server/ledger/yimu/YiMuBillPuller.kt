@@ -44,6 +44,10 @@ class YiMuBillPuller(
     private companion object { val pulling = Mutex() }
 
     suspend fun pullAndReview(days: Int? = null): PullResult = pulling.withLock {
+        YiMuSyncBatch.run { pull(days) }
+    }
+
+    private suspend fun pull(days: Int?): PullResult {
         require(days == null || days in 1..90)
         val started = System.nanoTime()
         val state = Db.get().ledgerSyncStateDao()
@@ -61,7 +65,7 @@ class YiMuBillPuller(
         val fresh = incoming.mapNotNull { pipeline.process(it, queryStarted) }
         state.billsSynced(end)
         val windowDays = TimeUnit.MILLISECONDS.toDays((end - start - 1).coerceAtLeast(0)) + 1
-        PullResult(fresh, incoming.size).also {
+        return PullResult(fresh, incoming.size).also {
             ServerLog.i("YiMu pullAndReview windowDays=$windowDays windowMs=${end - start} fetched=${rows.size} " +
                 "new=${fresh.size} pending=${it.pending} ms=${(System.nanoTime() - started) / 1_000_000}")
         }

@@ -25,8 +25,7 @@ class InteractionPreferencePage : PrefsPage() {
     override val titleRes = R.string.setting_title_interaction
     override fun createController() = InteractionPrefs.controller(
         InteractionPrefs.store(),
-        // 双击背部触发 OCR 由 CoreService 承载，运行中时重启以即时生效
-        onBackTapChanged = { if (CoreService.isRunning(requireContext())) CoreService.restart(requireActivity()) },
+        onBackTapChanged = { CoreService.refreshChildServices(requireContext()) },
         openPageSignatures = { appNav().navigate(R.id.pageSignaturesPage) },
     )
 }

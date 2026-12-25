@@ -2,7 +2,7 @@ package org.ezbook.server.refund
 
 import org.ezbook.server.log.ServerLog
 import androidx.room.withTransaction
-import com.google.gson.JsonParser
+import org.ezbook.server.ledger.yimu.auditIds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
@@ -24,9 +24,10 @@ import org.ezbook.server.ledger.yimu.YiMuConnection
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.ledgerMutation
+import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import java.math.RoundingMode
 
-fun RefundMatchModel.writeIds(): List<String> = JsonParser.parseString(writeLogIdsJson).asJsonArray.map { it.asString }
+fun RefundMatchModel.writeIds(): List<String> = auditIds()
 
 class RefundExecutor(
     private val config: YiMuMcpConfig,
@@ -71,6 +72,9 @@ class RefundExecutor(
             return result
         }
 
+        if (YiMuSyncBatch.detached(bill.id)) {
+            return@withLock reject("detached", "关联已变更，请核对后重新保存")
+        }
         val previous = if (bill.id > 0) matches.byLocalBill(bill.id) else emptyList()
         val pending = previous.firstOrNull { it.status == "confirmed" || it.status == "failed" && it.writeIds().isNotEmpty() }
         if (pending != null || bill.id > 0 && db.mcpWriteAuditDao().hasUnconfirmedAdd(bill.id)) {
@@ -133,7 +137,8 @@ class RefundExecutor(
                         val deleted = try {
                             client.deleteBill(target.remoteId, bill.id)
                         } catch (e: McpException) {
-                            if (e.kind != McpException.Kind.TOOL) throw e
+                            if (e.kind != McpException.Kind.TOOL ||
+                                e.toolFailure == McpException.ToolFailure.TARGET_MISMATCH) throw e
                             match = match.copy(strategy = B, reason = "${match.reason} $DELETE_REFUSED".trim())
                             persist("confirmed")
                             null
@@ -194,13 +199,7 @@ class RefundExecutor(
                 require(match.status in listOf("applied", "failed", "confirmed") && ids.isNotEmpty())
                 McpAuditService(YiMuConnection.client(config)).undo(ids)
                 db.withTransaction {
-                    if (match.status == "applied") {
-                        val dao = db.externalBillDao()
-                        dao.find("yimu_mcp", match.targetRemoteId)?.let {
-                            dao.update(it.copy(refundedAmount = (it.refundedAmount - match.refundAmount).coerceAtLeast(0.0)))
-                        }
-                    }
-                    matches.update(match.copy(status = "undone", updatedAt = System.currentTimeMillis()))
+                    McpAuditService.finishRefund(match)
                 }
                 logStepResult("undo", match.localBillId, match.strategy, ids.size, fallbackToB)
             } catch (e: CancellationException) {

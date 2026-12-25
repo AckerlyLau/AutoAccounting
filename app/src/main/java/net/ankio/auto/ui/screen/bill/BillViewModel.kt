@@ -20,10 +20,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import net.ankio.auto.R
+import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.http.api.YiMuMcpAPI
+import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.ledger.mcp.McpException
 import net.ankio.auto.ui.models.OrderGroup
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.BillInfoModel
@@ -33,11 +39,17 @@ interface BillRepository {
     /** year/month 为空表示全部时间 */
     suspend fun grouped(states: List<String>, year: Int?, month: Int?, keyword: String): List<OrderGroup>
     suspend fun remove(id: Long)
+    suspend fun linkedReceipt(id: Long): String? = null
+    suspend fun removeLinked(bill: BillInfoModel, receipt: String) { error("No remote bill") }
     suspend fun clear()
 
     object Default : BillRepository {
         override suspend fun grouped(states: List<String>, year: Int?, month: Int?, keyword: String) =
             BillAPI.listGrouped(states.toMutableList(), year, month, keyword)
+        override suspend fun linkedReceipt(id: Long) =
+            if (PrefManager.yimuMcpEnabled) YiMuMcpAPI.deletableWrite(id)?.writeLogId else null
+        override suspend fun removeLinked(bill: BillInfoModel, receipt: String) =
+            AppAdapterManager.deleteLinkedBill(bill, receipt)
         override suspend fun remove(id: Long) { BillAPI.remove(id) }
         override suspend fun clear() { BillAPI.clear() }
     }
@@ -61,6 +73,7 @@ class BillViewModel(
     private val confirmDelete: () -> Boolean = { true },
     now: Calendar = Calendar.getInstance(),
     private val searchDebounceMs: Long = 300,
+    private val onDeleteFailure: (Int) -> Unit = {},
 ) : ViewModel() {
     var groups by mutableStateOf<List<OrderGroup>>(emptyList()); private set
     var loaded by mutableStateOf(false); private set
@@ -70,6 +83,10 @@ class BillViewModel(
     var keyword by mutableStateOf(""); private set
     var searching by mutableStateOf(false); private set
     var pendingDelete by mutableStateOf<BillInfoModel?>(null); private set
+    private var deleteReceipt by mutableStateOf<String?>(null)
+    val canDeleteRemote get() = deleteReceipt != null
+    var deleteRemote by mutableStateOf(false); private set
+    private var deleting = false
     var confirmClear by mutableStateOf(false); private set
 
     private var loadJob: Job? = null
@@ -94,14 +111,62 @@ class BillViewModel(
 
     fun updated(bill: BillInfoModel) { groups = replaceBill(groups, bill) }
 
-    fun requestDelete(bill: BillInfoModel) { if (confirmDelete()) pendingDelete = bill else delete(bill) }
-    fun cancelDelete() { pendingDelete = null }
-    fun confirmDeletePending() { pendingDelete?.let(::delete); pendingDelete = null }
-    private fun delete(bill: BillInfoModel) {
-        groups = removeBill(groups, bill.id)
-        viewModelScope.launch { repo.remove(bill.id) }
+    fun requestDelete(bill: BillInfoModel) {
+        if (deleting || pendingDelete != null) return
+        val expected = bill.copy()
+        deleting = true
+        viewModelScope.launch {
+            try {
+                val receipt = repo.linkedReceipt(expected.id)
+                // 即使普通删单免确认，有远端关联时也让用户选择，默认只删本地。
+                if (receipt != null || confirmDelete()) {
+                    deleteReceipt = receipt
+                    deleteRemote = false
+                    pendingDelete = expected
+                } else {
+                    repo.remove(expected.id)
+                    groups = removeBill(groups, expected.id)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                onDeleteFailure(R.string.yimu_delete_failed)
+            } finally {
+                deleting = false
+            }
+        }
     }
 
+    fun selectRemoteDelete(selected: Boolean) { deleteRemote = selected && canDeleteRemote }
+
+    fun cancelDelete() {
+        pendingDelete = null
+        deleteReceipt = null
+        deleteRemote = false
+    }
+
+    fun confirmDeletePending() {
+        val bill = pendingDelete ?: return
+        val receipt = deleteReceipt.takeIf { deleteRemote }
+        cancelDelete()
+        deleting = true
+        viewModelScope.launch {
+            try {
+                if (receipt != null) repo.removeLinked(bill, receipt) else repo.remove(bill.id)
+                groups = removeBill(groups, bill.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onDeleteFailure(when ((e as? McpException)?.kind) {
+                    McpException.Kind.TOOL -> R.string.yimu_delete_denied
+                    McpException.Kind.AUTH, McpException.Kind.CONNECTION -> R.string.yimu_delete_unavailable
+                    else -> R.string.yimu_delete_failed
+                })
+            } finally {
+                deleting = false
+            }
+        }
+    }
     fun requestClear() { confirmClear = true }
     fun cancelClear() { confirmClear = false }
     fun clearAll() {

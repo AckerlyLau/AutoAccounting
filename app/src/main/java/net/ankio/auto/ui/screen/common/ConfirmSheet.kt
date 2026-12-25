@@ -42,6 +42,7 @@ fun ConfirmSheet(
     onDismiss: () -> Unit,
     confirmText: String = stringResource(R.string.ok),
     cancelText: String = stringResource(R.string.close),
+    content: (@Composable () -> Unit)? = null,
 ) {
     val colors = AnkioTheme.colorScheme
     val text = AnkioTheme.textStyles
@@ -49,6 +50,7 @@ fun ConfirmSheet(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ThemeText(title, text.title2, colors.onSurface)
             ThemeText(message, text.body1, colors.onSurface)
+            content?.invoke()
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ThemeSecondaryButton(onClick = onDismiss, text = cancelText,
                     modifier = Modifier.weight(1f).testTag(ConfirmTags.CANCEL))

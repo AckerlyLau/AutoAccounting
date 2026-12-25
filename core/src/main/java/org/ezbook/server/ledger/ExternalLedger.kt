@@ -60,6 +60,9 @@ data class LedgerSyncResult(
     val reason: String = "",
     val bills: List<BookBillModel> = emptyList(),
     val defaultBook: String = "",
+    /** 本次只清理了不存在的远端关联；不得在同一次同步中自动新增。 */
+    val remoteMissing: Boolean = false,
+    val needsReview: Boolean = false,
 ) {
     companion object {
         fun uri(started: Boolean) = LedgerSyncResult(

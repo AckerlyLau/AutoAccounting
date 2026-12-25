@@ -6,6 +6,7 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.BillQuery
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
+import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.ledger.yimu.ledgerMutation
 import org.ezbook.server.ledger.yimu.localDate
 import org.ezbook.server.ledger.yimu.mergeRemote
@@ -19,7 +20,9 @@ internal fun ExternalBillModel.eligible(bill: BillInfoModel) =
         money - refundedAmount + 0.005 >= bill.money
 
 class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
-    suspend fun find(bill: BillInfoModel): List<ExternalBillModel> {
+    suspend fun find(bill: BillInfoModel) = YiMuSyncBatch.run { findCandidates(bill) }
+
+    private suspend fun findCandidates(bill: BillInfoModel): List<ExternalBillModel> {
         val dao = Db.get().externalBillDao()
         val keywords = listOf(bill.shopName, bill.shopItem, bill.remark)
             .flatMap { it.split(Regex("退款|退货|原路退回|[\\s，,：:]+")) }.filter { it.length >= 2 }
@@ -37,8 +40,10 @@ class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
                 val valid = rows.filter { it.time >= start && it.eligible(bill) }.distinctBy { it.remoteId }
                 val mirrors = if (remote == null) emptyMap() else valid.map { it.remoteId }
                     .chunked(500).flatMap { dao.findRemote(it) }.associateBy { it.remoteId }
-                val selected = valid.map { row ->
-                    row.mergeRemote(mirrors[row.remoteId], queryStarted)
+                val selected = valid.mapNotNull { row ->
+                    val previous = mirrors[row.remoteId]
+                    if (remote != null && YiMuSyncBatch.stale(row.remoteId)) previous
+                    else row.mergeRemote(previous, queryStarted)
                 }.filter { it.eligible(bill) }
                     .sortedWith(compareByDescending<ExternalBillModel> { score(it, bill, keywords) }.thenByDescending { it.time })
                     .take(12)

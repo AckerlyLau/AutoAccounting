@@ -70,6 +70,18 @@ object BillAPI {
         }
     }
 
+    /** 删除远端期间用户可能重新编辑，只有弹窗确认的原版本可以被一起删除。 */
+    suspend fun removeIfCurrent(expected: BillInfoModel): Boolean = coreCall(false) {
+        val db = Db.get()
+        db.withTransaction {
+            val bills = db.billInfoDao()
+            if (bills.queryId(expected.id) != expected) return@withTransaction false
+            bills.deleteId(expected.id)
+            bills.deleteGroup(expected.id)
+            true
+        }
+    }
+
     suspend fun get(id: Long): BillInfoModel? = coreCall(null) { dao.queryId(id) }
 
     private fun monthBounds(year: Int, month: Int): Pair<Long, Long> {

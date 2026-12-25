@@ -150,6 +150,42 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
         }
     }
 
+    @Test fun auditCannotExposeAnyPartOfQuotedTokenInBearerText() = runBlocking<Unit> {
+        MockWebServer().use { server ->
+            val cfg = YiMuMcpConfig(server.url("/mcp").toString(), token, enabled = true)
+            server.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":1,"result":{}}"""))
+            server.enqueue(MockResponse().setResponseCode(202))
+            val audit = args("summary" to "Authorization: Bearer $token", "write_log_id" to "W1",
+                "bill_id" to "B1", "before" to args("reason" to "Bearer $token"),
+                "after" to args("detail" to "response $token", "nested" to args("token" to token).toString()))
+            server.enqueue(MockResponse().setBody(args("jsonrpc" to "2.0", "id" to 2,
+                "result" to args("structuredContent" to audit)).toString()))
+            assertTrue(YiMuAdapter { cfg }.syncBill(bill, LedgerSyncOptions(), UriLauncher { false }).success)
+            val record = requireNotNull(db.mcpWriteAuditDao().find("W1"))
+            val stored = record.summary + record.beforeJson + record.afterJson
+            for (part in listOf("test-key-", "quotes", "slashes", "Bearer", "Authorization")) {
+                assertFalse(stored.contains(part))
+            }
+            assertTrue(stored.contains("***"))
+            logsUntil { rows -> rows.any { "tool=add_bill" in it.message } }
+        }
+    }
+
+    @Test fun auditRedactsGsonAndPercentEscapedCredentialsBeforeStorage() {
+        val gson = com.google.gson.Gson()
+        for (secret in listOf(token + "==", "privateKey123==")) {
+            val client = McpHttpClient(token = secret)
+            val nested = gson.toJson(mapOf("token" to secret))
+            val encoded = java.net.URLEncoder.encode(secret, "UTF-8")
+            for (text in listOf(nested, gson.toJson(nested), gson.toJson(secret), encoded)) {
+                assertEquals("***", client.redact(text))
+                val before = args("detail" to text)
+                assertEquals("""{"detail":"***"}""", client.auditJson(before))
+            }
+            assertEquals("W42", client.redact("W42"))
+        }
+    }
+
     @Test fun receiptDiagnosticsRejectNormalizedMerchantRemarkAndAccountEchoes() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
             val adapter = YiMuAdapter { fake.config() }

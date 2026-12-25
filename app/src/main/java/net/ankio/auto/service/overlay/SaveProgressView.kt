@@ -136,11 +136,8 @@ class SaveProgressView {
     private fun forceCloseInternal() {
         floatView?.let { view ->
             runCatching {
-                if (view.isAttachedToWindow) {
-                    windowManager?.removeViewImmediate(view)
-                } else {
-                    windowManager?.removeView(view)
-                }
+                // addView 成功后窗口已经注册，即使首次布局还没执行也必须同步移除。
+                windowManager?.removeViewImmediate(view)
                 Logger.d("保活悬浮窗已被强制关闭")
             }.onFailure {
                 Logger.e("强制关闭保活悬浮窗失败: ${it.message}")

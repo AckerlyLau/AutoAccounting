@@ -118,8 +118,13 @@ internal class FakeYiMuMcpServer : Closeable {
             if (delayWrite) Thread.sleep(40)
             val n = count.incrementAndGet()
             current.decrementAndGet()
-            args("write_log_id" to "L$n", "bill_id" to (params.str("id").ifBlank { "R$n" }),
-                "bill_ids" to if (name == "add_bills") listOf("B1", "B2") else null,
+            args("write_log_id" to "L$n",
+                "bill_id" to if (name == "set_bill_tags") null else params.str("id").ifBlank { "R$n" },
+                "bill_ids" to when (name) {
+                    "add_bills" -> listOf("B1", "B2")
+                    "set_bill_tags" -> params["ids"]
+                    else -> null
+                },
                 "summary" to "金额 15.6 Bearer $SECRET", "before" to args("auth" to SECRET),
                 "after" to args("remark" to "Bearer $SECRET", "amount" to 15.6)).toString()
         }

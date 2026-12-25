@@ -57,9 +57,7 @@ class SystemPreferencePage : PrefsPage() {
             RecentsUtils.apply(requireActivity(), enabled)
         }
         override fun applyKeepAliveOverlay(enabled: Boolean) {
-            if (CoreService.isRunning(requireContext())) {
-                CoreService.restart(requireActivity())
-            }
+            CoreService.refreshChildServices(requireContext())
         }
         override fun applyNoForegroundService(enabled: Boolean) {
             if (enabled) {

@@ -3,11 +3,13 @@ package org.ezbook.server.ledger.yimu
 import androidx.room.withTransaction
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.ezbook.server.db.Db
+import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.McpHttpClient
@@ -47,7 +49,12 @@ abstract class YiMuWrites internal constructor(
         "time" to minute(time), "remark" to remark,
     ), localBillId, bookName, repayment)
 
-    suspend fun updateBill(id: String, patch: BillPatch, localBillId: Long = 0): WriteResult {
+    suspend fun updateBill(id: String, patch: BillPatch, localBillId: Long = 0) =
+        updateBill(id, patch, localBillId, null)
+
+    protected suspend fun updateBill(
+        id: String, patch: BillPatch, localBillId: Long, mirror: ExternalBillModel?,
+    ): WriteResult {
         val params = with(patch) {
             args(
                 "id" to id, "type" to type, "amount" to amount, "time" to time?.let(::minute),
@@ -56,18 +63,23 @@ abstract class YiMuWrites internal constructor(
             )
         }
         require(id.isNotBlank() && params.size() > 1)
-        return write("update_bill", params, localBillId)
+        return write("update_bill", params, localBillId, mirror = mirror)
     }
 
     suspend fun setBillTags(
         ids: List<String>, add: List<String> = emptyList(), remove: List<String> = emptyList(),
         createTags: Boolean = true, localBillId: Long = 0,
+    ) = setBillTags(ids, add, remove, createTags, localBillId, null)
+
+    protected suspend fun setBillTags(
+        ids: List<String>, add: List<String>, remove: List<String>, createTags: Boolean,
+        localBillId: Long, mirror: ExternalBillModel?,
     ): WriteResult {
         require(ids.size in 1..100 && ids.none(String::isBlank))
         require(add.isNotEmpty() || remove.isNotEmpty())
         return write("set_bill_tags", args(
             "ids" to ids, "add" to add, "remove" to remove, "create_tags" to createTags,
-        ), localBillId)
+        ), localBillId, mirror = mirror)
     }
 
     suspend fun deleteBill(id: String, localBillId: Long = 0): WriteResult {
@@ -110,7 +122,12 @@ abstract class YiMuWrites internal constructor(
             it.isJsonPrimitive && !it.asJsonPrimitive.isBoolean
         }?.asString?.trim() ?: invalidResponse()
         if (logId.isBlank() || transport.redact(logId) != logId) invalidResponse()
-        val ids = receiptIds(data, params)
+        // 单笔编辑、删除与标签操作的目标由请求确定，响应中的通用 id 可能是日志 ID。
+        val ids = when {
+            params.has("ids") -> params.items("ids").map { it.asString }
+            params.has("id") -> listOf(params.str("id"))
+            else -> receiptIds(data, params)
+        }
         val summary = data.str("summary", "message").ifBlank {
             listOf(params.str("amount"), params.str("category"), params.str("remark")).filter(String::isNotBlank).joinToString(" ")
         }
@@ -122,8 +139,22 @@ abstract class YiMuWrites internal constructor(
     }
 
     // 发出写请求后，即使页面销毁也要完成本地审计；已提交的操作绝不因本地落库失败再次调起 URI。
+    // 一木有时只返回日志 ID。用写入前的镜像补全可撤销字段，服务端明确提供的原值优先。
+    private fun editSnapshot(action: String, row: ExternalBillModel?, remote: String): String {
+        if (row == null) return remote
+        val snapshot = if (action == "set_bill_tags") args("tags" to row.tagNames()) else args(
+            "type" to row.type, "category" to row.category, "sub_category" to row.subCategory,
+            "amount" to row.money, "time" to row.time, "account" to row.account,
+            "book" to row.bookName, "remark" to row.remark,
+        )
+        val fields = runCatching { JsonParser.parseString(remote).asJsonObject }.getOrNull()
+        fields?.entrySet()?.forEach { (key, value) -> if (!value.isJsonNull) snapshot.add(key, value) }
+        return transport.auditJson(snapshot)
+    }
+
     private suspend fun write(
         action: String, params: JsonObject, localBillId: Long, book: String = "", repayment: Boolean = false,
+        mirror: ExternalBillModel? = null,
     ): WriteResult = guardedWrite(if (action.startsWith("add_")) localBillId else 0L) {
         withContext(NonCancellable) {
             val db = Db.get()
@@ -132,7 +163,7 @@ abstract class YiMuWrites internal constructor(
                 if (isCurrent?.invoke() == false) {
                     throw McpException(McpException.Kind.AUDIT, "本地账单已变更，已取消本次写入")
                 }
-            })
+            }, verifyTarget = YiMuWriteTarget.verifier(params, action, mirror?.tagNames()))
             val result = result(data, params)
             val now = System.currentTimeMillis()
             val inputs = when (action) {
@@ -146,15 +177,19 @@ abstract class YiMuWrites internal constructor(
             try {
                 db.withTransaction {
                     // 已收到写入日志却缺少账单 ID 时，仅保留可撤销凭证，不猜测账单映射。
+                    // 编辑每一步都在同一事务内写审计和镜像，打标失败不影响已提交的字段。
+                    val previous = mirror?.let { db.externalBillDao().find("yimu_mcp", it.remoteId) }
+                    if (mirror != null) db.externalBillDao().upsert(mirror)
                     val count = if (complete) ids.size else 1
                     repeat(count) { index ->
                         val id = if (complete) ids[index] else ""
                         val input = inputs.getOrNull(index)
                         db.mcpWriteAuditDao().insert(McpWriteAuditModel(
                             writeLogId = result.writeLogId, remoteBillId = id, localBillId = localBillId,
-                            action = action, summary = result.summary, beforeJson = result.beforeJson,
+                            action = action, summary = result.summary,
+                            beforeJson = editSnapshot(action, previous, result.beforeJson),
                             afterJson = if (complete && action == "add_bills" && input != null && data.field("after") == null)
-                                transport.auditJson(input) else result.afterJson, createdAt = now,
+                                transport.auditJson(input) else editSnapshot(action, mirror, result.afterJson), createdAt = now,
                         ))
                         if (input != null && id.isNotBlank()) {
                             val row = input.bill()
@@ -169,11 +204,37 @@ abstract class YiMuWrites internal constructor(
             } catch (_: Exception) {
                 throw McpException(McpException.Kind.AUDIT, "一木已写入，本地记录保存失败，请核对后再操作")
             }
+            if (mirror != null) YiMuSyncBatch.mirrorChanged(mirror.remoteId)
             if (!complete) {
                 throw McpException(McpException.Kind.AUDIT, "一木未完整确认本次写入，请查看撤销记录并核对账单")
             }
             result
         }
+    }
+
+    /** 只回滚该步修改的字段。退款由 RefundExecutor 整组结算，不能再单独冲减。 */
+    private suspend fun restoreEdit(row: McpWriteAuditModel) {
+        if (row.localBillId <= 0 || row.action !in listOf("update_bill", "set_bill_tags")) return
+        val db = Db.get()
+        if (db.refundMatchDao().hasActiveLink(row.localBillId, row.remoteBillId)) return
+        val dao = db.externalBillDao()
+        val current = dao.find("yimu_mcp", row.remoteBillId) ?: return
+        val before = runCatching { JsonParser.parseString(row.beforeJson).asJsonObject }.getOrNull() ?: return
+        val original = before.bill()
+        if (row.action == "set_bill_tags") {
+            if (before.field("tags") != null) dao.update(current.copy(tagsJson = original.tagsJson))
+            return
+        }
+        fun field(name: String, fallback: String) =
+            before.field(name)?.takeIf { it.isJsonPrimitive }?.asString ?: fallback
+        dao.update(current.copy(
+            type = original.type.ifBlank { current.type },
+            money = original.money.takeIf { it > 0 } ?: current.money,
+            time = original.time.takeIf { it > 0 } ?: current.time,
+            category = field("category", current.category), subCategory = field("sub_category", current.subCategory),
+            bookName = field("book", current.bookName), account = field("account", current.account),
+            remark = field("remark", current.remark),
+        ).withFingerprint())
     }
 
     suspend fun undoWrite(id: String) = undoWrites(listOf(id))
@@ -186,11 +247,10 @@ abstract class YiMuWrites internal constructor(
             val rows = audits.forWrite(id)
             if (rows.isNotEmpty() && rows.all { it.undone }) continue
             withContext(NonCancellable) {
-                val response = transport.callChecked("undo_write", args("id" to id)) { layer ->
-                    // 即使同时返回日志 ID 或 success=true，显式的撤销拒绝也优先。
-                    if (layer.has("undone") && !layer.flag("undone")) McpJsonRpc.toolFailure(layer.toString())
-                    if (layer.has("undone_write_log_id") && layer.str("undone_write_log_id") != id) invalidResponse()
-                }
+                val targets = rows.map { it.remoteBillId }.filter(String::isNotBlank).toSet()
+                val response = transport.callChecked(
+                    "undo_write", args("id" to id), verifyTarget = YiMuWriteTarget.undoVerifier(id, targets),
+                )
                 val confirmed = response.flag("undone", "success", "ok") ||
                     response.str("status").lowercase() in setOf("ok", "undone", "success") ||
                     response.str("undone_write_log_id") == id
@@ -200,8 +260,12 @@ abstract class YiMuWrites internal constructor(
                     for (row in rows) {
                         if (row.action.startsWith("add_") && row.remoteBillId.isNotEmpty()) {
                             db.externalBillDao().delete("yimu_mcp", row.remoteBillId)
-                        }
+                        } else if (!row.undone) restoreEdit(row)
                     }
+                }
+                rows.forEach {
+                    YiMuSyncBatch.invalidate(it.localBillId)
+                    YiMuSyncBatch.mirrorChanged(it.remoteBillId)
                 }
             }
         }

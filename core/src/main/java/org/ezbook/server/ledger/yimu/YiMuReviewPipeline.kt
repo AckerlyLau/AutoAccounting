@@ -55,6 +55,7 @@ class YiMuReviewPipeline(
         val dao = db.externalBillDao()
         val row = ledgerMutation.withLock {
             YiMuWrites.guardedWrite(0) {
+                if (YiMuSyncBatch.stale(remote.remoteId)) return@guardedWrite null
                 val old = dao.find(remote.source, remote.remoteId)
                 val merged = remote.mergeRemote(old, queryStarted)
                 when {
@@ -85,6 +86,7 @@ class YiMuReviewPipeline(
         val reviewed = row.copy(reviewState = state, suggestedPatchJson = if (state == "none") "" else patch.toString())
         val id = ledgerMutation.withLock {
             YiMuWrites.guardedWrite(0) {
+                if (YiMuSyncBatch.stale(row.remoteId)) return@guardedWrite null
                 val latest = dao.find(row.source, row.remoteId)
                 if (latest != null && (latest.origin != "history" || latest.refundedAmount != row.refundedAmount)) null
                 else dao.upsert(reviewed)

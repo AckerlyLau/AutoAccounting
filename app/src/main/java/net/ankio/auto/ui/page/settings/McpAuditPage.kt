@@ -60,6 +60,7 @@ class McpAuditPage : ComposePage() {
         var page by remember { mutableStateOf<AuditPage?>(null) }
         var busy by remember { mutableStateOf(false) }
         var target by remember { mutableStateOf<McpWriteAuditModel?>(null) }
+        var unlink by remember { mutableStateOf(false) }
 
         suspend fun load(refresh: Boolean = false) {
             val start = page?.rows.orEmpty()
@@ -88,7 +89,7 @@ class McpAuditPage : ComposePage() {
                 items(snapshot.rows, key = { it.id }) { row ->
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val state = getString(when {
-                            row.undone -> R.string.yimu_undone
+                            row.undone -> R.string.yimu_closed
                             row.remoteBillId.isBlank() -> R.string.yimu_check_write
                             else -> R.string.yimu_written
                         })
@@ -108,7 +109,10 @@ class McpAuditPage : ComposePage() {
                         }
                         val needsFinalization = refund != null && refund.status != "undone"
                         if ((!row.undone || needsFinalization) && row.writeLogId.isNotEmpty()) {
-                            ThemeSecondaryButton({ target = row }, getString(if (refund != null) R.string.yimu_undo_refund else R.string.yimu_undo), enabled = !busy)
+                            ThemeSecondaryButton({ unlink = false; target = row },
+                                getString(if (refund != null) R.string.yimu_undo_refund else R.string.yimu_undo), enabled = !busy)
+                            ThemeSecondaryButton({ unlink = true; target = row },
+                                getString(R.string.yimu_dismiss), enabled = !busy)
                         }
                     }
                 }
@@ -122,16 +126,28 @@ class McpAuditPage : ComposePage() {
         }
         target?.let { row ->
             val refund = snapshot?.refunds?.get(row.writeLogId)
-            ConfirmSheet(getString(if (refund != null) R.string.yimu_undo_refund else R.string.yimu_confirm),
-                "${title(row)} ${row.summary}\n${getString(R.string.yimu_confirm_note)}",
+            val dismiss = unlink
+            val prompt = when {
+                !dismiss -> R.string.yimu_confirm_note
+                refund != null -> R.string.yimu_dismiss_refund_note
+                else -> R.string.yimu_dismiss_note
+            }
+            ConfirmSheet(getString(when {
+                dismiss -> R.string.yimu_dismiss_confirm
+                refund != null -> R.string.yimu_undo_refund
+                else -> R.string.yimu_confirm
+            }), "${title(row)} ${row.summary}\n${getString(prompt)}",
                 onConfirm = {
                     target = null
                     busy = true
                     scope.launch {
                         try {
-                            if (refund != null) YiMuMcpAPI.undoRefundMatch(PrefManager.yimuConfig(), refund.id)
-                            else YiMuMcpAPI.undo(PrefManager.yimuConfig(), row.writeLogId)
-                            ToastUtils.info(R.string.yimu_undone)
+                            when {
+                                dismiss -> YiMuMcpAPI.dismiss(row.writeLogId)
+                                refund != null -> YiMuMcpAPI.undoRefundMatch(PrefManager.yimuConfig(), refund.id)
+                                else -> YiMuMcpAPI.undo(PrefManager.yimuConfig(), row.writeLogId)
+                            }
+                            ToastUtils.info(if (dismiss) R.string.yimu_dismissed else R.string.yimu_undone)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -141,7 +157,7 @@ class McpAuditPage : ComposePage() {
                         }
                     }
                 },
-                onDismiss = { target = null }, confirmText = getString(R.string.yimu_undo))
+                onDismiss = { target = null }, confirmText = getString(if (dismiss) R.string.yimu_dismiss_confirm else R.string.yimu_undo))
         }
     }
 }

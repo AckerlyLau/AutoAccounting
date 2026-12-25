@@ -6,6 +6,7 @@
 package net.ankio.auto.service
 
 import android.content.Intent
+import androidx.annotation.MainThread
 import net.ankio.auto.service.api.ICoreService
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.PrefManager
@@ -27,25 +28,34 @@ class BackTapOcrTriggerService : ICoreService() {
 
     override fun onCreate(coreService: CoreService) {
         super.onCreate(coreService)
+        refreshTrigger()
+    }
+
+    @MainThread
+    fun refreshTrigger() {
         if (!PrefManager.ocrBackTapTrigger) {
-            Logger.d("BackTapOcrTrigger: disabled by preference")
+            stopDetector()
             return
         }
+        if (detector != null) return
         ensureTapLoggerHook()
-        detector = TapBackDetector(coreService) {
+        // stop() 后传感器线程投递的旧回调仍可能在主线程队列中。
+        lateinit var next: TapBackDetector
+        next = TapBackDetector(coreService) {
+            if (detector !== next || !PrefManager.ocrBackTapTrigger) return@TapBackDetector
             Logger.d("[TapBack→OCR] double tap, dispatching CoreService OCR intent")
             val intent = Intent(coreService, CoreService::class.java).apply {
                 putExtra("intentType", IntentType.OCR.name)
-                putExtra("manual", true)
+                putExtra("manual", false)
             }
             coreService.startService(intent)
-        }.also { d ->
-            d.start()
-            if (d.isStarted()) {
-                Logger.d("BackTapOcrTrigger: sensor listener started")
-            } else {
-                Logger.e("BackTapOcrTrigger: unavailable (no accelerometer/gyroscope)")
-            }
+        }
+        next.start()
+        detector = next
+        if (next.isStarted()) {
+            Logger.d("BackTapOcrTrigger: sensor listener started")
+        } else {
+            Logger.e("BackTapOcrTrigger: unavailable (no accelerometer/gyroscope)")
         }
     }
 
@@ -53,9 +63,12 @@ class BackTapOcrTriggerService : ICoreService() {
         // 仅依赖生命周期；OCR 由 Intent 分发给 [OcrService]
     }
 
-    override fun onDestroy() {
-        detector?.stop()
+    override fun onDestroy() = stopDetector()
+
+    private fun stopDetector() {
+        val previous = detector
         detector = null
+        previous?.stop()
     }
 
     /** 与 [net.ankio.auto.App] 一致：将 :tap 日志接入应用 Logger。 */

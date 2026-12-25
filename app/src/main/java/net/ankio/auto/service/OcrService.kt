@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.util.Base64
+import androidx.annotation.MainThread
 import androidx.core.graphics.scale
 import androidx.lifecycle.lifecycleScope
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
@@ -63,12 +64,17 @@ class OcrService : ICoreService() {
 
         Logger.i("OCR service initialized")
 
-        if (PrefManager.keepAliveOverlay) {
-            saveProgressView = SaveProgressView()
-            saveProgressView?.show(this, timeoutMs = 0L)
+        refreshKeepAliveOverlay()
+    }
+
+    @MainThread
+    fun refreshKeepAliveOverlay() {
+        if (!PrefManager.keepAliveOverlay) {
+            saveProgressView?.destroy()
+            saveProgressView = null
+        } else if (saveProgressView == null) {
+            saveProgressView = SaveProgressView().also { it.show(this, timeoutMs = 0L) }
         }
-
-
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) {
@@ -86,13 +92,10 @@ class OcrService : ICoreService() {
      * 服务销毁时的清理工作
      */
     override fun onDestroy() {
-        // 释放 OCR 引擎资源，确保跟随服务生命周期关闭。
-        ocrProcessor.close()
-        // 确保状态横幅被清理
-        ocrView.dismiss()
-
         saveProgressView?.destroy()
         saveProgressView = null
+        ocrView.dismiss()
+        ocrProcessor.close()
     }
 
     /* -------------------------------- 业务逻辑 ------------------------------- */
@@ -143,7 +146,8 @@ class OcrService : ICoreService() {
             return
         }
 
-        if (!OcrTools.requestPermission()) {
+        val accessible = if (manual) OcrTools.requestPermission() else OcrTools.hasPermission()
+        if (!accessible) {
             Logger.d("[TapBack→OCR] skip: accessibility not ready manual=$manual")
             if (manual) ocrView.showError(
                 coreService,

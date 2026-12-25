@@ -8,6 +8,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.atomic.AtomicReference
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
 import net.ankio.auto.R
@@ -21,7 +24,7 @@ import net.ankio.auto.utils.PrefManager
 /**
  * 核心服务类，作为应用程序的主要后台服务
  * 负责管理和协调其他子服务的生命周期
- * 包括：服务器服务、OCR服务和悬浮窗服务
+ * 包括 OCR、双击背部与悬浮窗服务
  */
 class CoreService : LifecycleService() {
 
@@ -51,6 +54,7 @@ class CoreService : LifecycleService() {
         Logger.i("CoreService created")
         // 初始化所有子服务
         initializeChildServices()
+        active.set(this)
     }
 
     private fun startForegroundNotification() {
@@ -155,6 +159,10 @@ class CoreService : LifecycleService() {
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        if (intent?.action == ACTION_REFRESH_SETTINGS) {
+            refreshSettings()
+            return START_STICKY
+        }
         startForegroundNotification()
         services.forEach { service ->
             try {
@@ -169,11 +177,22 @@ class CoreService : LifecycleService() {
         return START_STICKY
     }
 
-    /**
-     * 服务销毁时调用
-     * 停止前台服务并销毁所有子服务
-     */
+    /** 在主线程按当前偏好调整子服务，不中断正在处理的账单。 */
+    private fun refreshSettings() {
+        for (service in services) {
+            try {
+                when (service) {
+                    is OcrService -> service.refreshKeepAliveOverlay()
+                    is BackTapOcrTriggerService -> service.refreshTrigger()
+                }
+            } catch (e: Exception) {
+                Logger.e("Refresh ${service.javaClass.simpleName} failed: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
     override fun onDestroy() {
+        active.compareAndSet(this, null)
         Logger.i("CoreService destroying, cleaning up child services")
 
         // 停止前台服务
@@ -195,11 +214,24 @@ class CoreService : LifecycleService() {
     }
 
     companion object {
+        const val ACTION_REFRESH_SETTINGS = "net.ankio.auto.action.REFRESH_SETTINGS"
+        private val active = AtomicReference<CoreService?>()
+
+        /** 未运行时由下次 onCreate 读取最新偏好，不拉起已经关闭的前台服务。 */
+        fun refreshChildServices(context: Context) {
+            if (Looper.myLooper() == context.mainLooper) {
+                active.get()?.refreshSettings()
+            } else {
+                Handler(context.mainLooper).post { active.get()?.refreshSettings() }
+            }
+        }
+
         /**
          * 检查CoreService是否正在运行
          */
         @Suppress("DEPRECATION")
         fun isRunning(context: Context): Boolean {
+            if (active.get() != null) return true
             val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             for (service in manager.getRunningServices(Integer.MAX_VALUE)) {
                 if (CoreService::class.java.name == service.service.className) {
@@ -263,6 +295,7 @@ class CoreService : LifecycleService() {
         fun start(activity: Activity, intent: Intent? = null): Boolean {
             return try {
                 val targetIntent = Intent(activity, CoreService::class.java).apply {
+                    if (intent?.action == ACTION_REFRESH_SETTINGS) action = ACTION_REFRESH_SETTINGS
                     intent?.extras?.let(::putExtras)
                 }
                 activity.startForegroundService(targetIntent)
@@ -270,29 +303,6 @@ class CoreService : LifecycleService() {
 
             } catch (e: Exception) {
                 Logger.e("Start service failed: ${e.message}", e)
-                false
-            }
-        }
-
-        /**
-         * 重启核心服务
-         * 如果服务正在运行则先停止，然后启动。
-         * 等待与启动在后台线程执行，避免阻塞主线程导致页面切换卡顿。
-         */
-        fun restart(activity: Activity, intent: Intent? = null): Boolean {
-            return try {
-                if (isRunning(activity)) {
-                    Logger.i("CoreService running, stopping first")
-                    stop(activity)
-                }
-
-                Logger.i("Starting CoreService")
-                start(activity, intent)
-
-                true
-
-            } catch (e: Exception) {
-                Logger.e("Restart service failed: ${e.message}", e)
                 false
             }
         }

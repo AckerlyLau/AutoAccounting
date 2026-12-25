@@ -28,6 +28,7 @@ import net.ankio.auto.ui.dialog.DateTimePickerDialog
 import net.ankio.auto.ui.screen.bill.BillRepository
 import net.ankio.auto.ui.screen.bill.BillScreen
 import net.ankio.auto.ui.screen.bill.BillViewModel
+import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
 
@@ -43,7 +44,10 @@ class BillPage : ComposePage() {
     @Composable
     override fun Content() {
         val viewModel = viewModel<BillViewModel>(factory = viewModelFactory {
-            initializer { BillViewModel(BillRepository.Default, confirmDelete = { PrefManager.confirmDeleteBill }) }
+            initializer {
+                BillViewModel(BillRepository.Default, confirmDelete = { PrefManager.confirmDeleteBill },
+                    onDeleteFailure = ToastUtils::error)
+            }
         }).also { if (vm == null) { vm = it; it.reload() } }
         BillScreen(
             viewModel, onBack = null,

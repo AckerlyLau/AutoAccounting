@@ -22,6 +22,7 @@ import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.YiMuMcpConfigParser
 import org.ezbook.server.ledger.yimu.YiMuReviewPipeline
 import org.ezbook.server.ledger.yimu.ledgerMutation
+import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.refund.RefundCandidateFinder
 import org.ezbook.server.refund.RefundExecutor
 import org.ezbook.server.refund.RefundMatchTool
@@ -54,15 +55,29 @@ object YiMuMcpAPI {
         }
     }
 
-    /** 同一张本地账单已有未撤销的写入，不能用一次新的新增请求覆盖原回执。 */
-    suspend fun activeWrite(localBillId: Long) = Db.get().mcpWriteAuditDao().byLocalBill(localBillId)
-        .firstOrNull { !it.undone && it.remoteBillId.isNotBlank() && it.writeLogId.isNotBlank() }
+    /** 批次从排队开始观察解绑，避免旧快照在关联消失后被当成新账单。 */
+    suspend fun <T> withSyncBatch(block: suspend () -> T) = YiMuSyncBatch.run(block)
+
+    suspend fun activeWrite(localBillId: Long) = McpAuditService.activeWrite(localBillId)
+    suspend fun hasUnconfirmedAdd(localBillId: Long) =
+        localBillId > 0 && Db.get().mcpWriteAuditDao().hasUnconfirmedAdd(localBillId)
+
+    suspend fun dismiss(writeLogId: String) = McpAuditService.dismiss(writeLogId)
+
+    suspend fun deletableWrite(localBillId: Long) = McpAuditService.linkedBill(localBillId, forUpdate = false)
+
+    suspend fun deleteRemoteBill(
+        config: YiMuMcpConfig, localBillId: Long, expectedWriteLogId: String? = null,
+        isCurrent: (suspend () -> Boolean)? = null,
+    ) = call(config) { client ->
+        McpAuditService(client.forSync(isCurrent)).deleteRemoteBill(localBillId, expectedWriteLogId)
+    }
 
     suspend fun executeRefund(
         bill: BillInfoModel, config: YiMuMcpConfig, options: LedgerSyncOptions = LedgerSyncOptions(),
         launcher: UriLauncher = UriLauncher { false },
     ) = RefundExecutor(config, options.isCurrent).execute(bill) {
-        YiMuAdapter { config }.syncBill(bill.copy(extendData = ""), options, launcher)
+        YiMuAdapter { config }.syncLocked(bill.copy(extendData = ""), options, launcher)
     }
 
     suspend fun undoRefundMatch(config: YiMuMcpConfig, matchId: Long) = call(config) {

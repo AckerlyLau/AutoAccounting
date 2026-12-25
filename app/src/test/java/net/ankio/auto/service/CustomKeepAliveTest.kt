@@ -33,6 +33,7 @@ class CustomKeepAliveTest : AppServerTestBase() {
     @Test
     fun customDefaultsArePrivacyAndZeroOverlayFirst() {
         assertFalse(PrefManager.keepAliveOverlay)
+        assertFalse(PrefManager.ocrBackTapTrigger)
         assertFalse(PrefManager.hideFromRecents)
         assertFalse(PrefManager.noForegroundService)
         assertFalse(PrefManager.autoCheckAppUpdate)

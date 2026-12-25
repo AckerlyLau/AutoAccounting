@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -267,10 +268,116 @@ class PendingSyncTest : AppServerTestBase() {
         assertEquals("w1", retry.writeLogId)
         assertNull(shadowOf(app).nextStartedActivity)
         assertEquals(3, license.requestCount)
-        assertEquals(1, db.mcpWriteAuditDao().markUndone("w1"))
+        PrefManager.yimuMcpEnabled = true
+        toolResponse(3, """{"write_log_id":"w2","bill_id":"b1"}""")
+        assertTrue(BillTool.syncBill(edited).success)
+        val update = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
+        assertTrue("update_bill" in update && "b1" in update && "44.44" in update)
+        assertEquals(4, license.requestCount)
+        assertEquals(BillState.Synced, BillAPI.get(edited.id)!!.state)
+        // 已经人工处理并解除整条关联后才允许切回 URI 新增。
+        net.ankio.auto.http.api.YiMuMcpAPI.dismiss("w2")
+        edited.state = BillState.Edited
+        BillAPI.put(edited)
+        PrefManager.yimuMcpEnabled = false
         assertTrue(AppAdapterManager.adapter().syncBill(edited).success)
         assertEquals("yimu", shadowOf(app).nextStartedActivity.data?.scheme)
         assertEquals(edited.copy(state = BillState.Synced), BillAPI.get(edited.id))
+    }
+
+    private fun toolResponse(id: Int, data: String) {
+        license.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":$id,"result":{"structuredContent":$data}}"""))
+    }
+
+    @Test fun editedBillUsesOriginalReceiptAndLateUpdateConfirmsOnlyTheSentVersion() = drive {
+        enqueueReceipt()
+        val bill = save()
+        val revised = bill.copy(state = BillState.Edited, money = 44.44, remark = "edited")
+        assertTrue(BillTool.syncBill(bill).success)
+        BillAPI.put(revised)
+        repeat(3) { assertNotNull(license.takeRequest(2, TimeUnit.SECONDS)) }
+        val newer = revised.copy(money = 22.22, tags = "one")
+        coroutineScope {
+            val late = async { BillTool.syncBill(revised) }
+            val outgoing = requireNotNull(license.takeRequest(5, TimeUnit.SECONDS)).body.readUtf8()
+            assertTrue("update_bill" in outgoing && "b1" in outgoing && "44.44" in outgoing)
+            BillAPI.put(newer)
+            toolResponse(3, """{"write_log_id":"w2"}""")
+            assertFalse(late.await().success)
+        }
+        assertEquals(newer, BillAPI.sync().single())
+        toolResponse(4, """{"write_log_id":"w3"}""")
+        toolResponse(5, """{"write_log_id":"w4"}""")
+        assertTrue(BillTool.syncBill(newer).success)
+        val calls = List(2) { requireNotNull(license.takeRequest(5, TimeUnit.SECONDS)).body.readUtf8() }
+        assertTrue("update_bill" in calls[0] && "22.22" in calls[0])
+        assertTrue("set_bill_tags" in calls[1] && "b1" in calls[1])
+        assertEquals(1, db.mcpWriteAuditDao().byLocalBill(bill.id).count { it.action == "add_bill" })
+        assertEquals(BillState.Synced, BillAPI.get(bill.id)!!.state)
+        assertEquals(22.22, db.externalBillDao().find("yimu_mcp","b1")!!.money, 0.0)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun notFoundUpdatesOnlyUnlinkAndSecondExplicitSaveCanAdd() = drive {
+        enqueueReceipt()
+        val original = save(BillType.Income)
+        assertTrue(BillTool.syncBill(original).success)
+        val edited = original.copy(money = 3.75, state = BillState.Edited)
+        BillAPI.put(edited)
+        toolResponse(3, """{"success":false,"error":"bill not found"}""")
+        val result = BillTool.syncBill(edited)
+        assertTrue(result.remoteMissing && !result.success)
+        assertEquals(app.getString(R.string.yimu_remote_missing), result.reason)
+        assertEquals(edited, BillAPI.sync().single())
+        assertNull(db.externalBillDao().find("yimu_mcp", "b1"))
+        assertEquals(4, license.requestCount)
+        toolResponse(4, """{"write_log_id":"new","bill_id":"new-id"}""")
+        assertTrue(BillTool.syncBill(edited).success)
+        assertEquals("new-id", db.mcpWriteAuditDao().activeForBill(original.id).single().remoteBillId)
+        assertTrue(BillAPI.sync().isEmpty())
+    }
+
+    @Test fun simultaneousBatchSharesFailedEditWithoutAutomaticAddOrRetry() = drive {
+        enqueueReceipt()
+        val original = save()
+        assertTrue(BillTool.syncBill(original).success)
+        repeat(3) { assertNotNull(license.takeRequest(2, TimeUnit.SECONDS)) }
+        val edited = original.copy(state = BillState.Edited, money = 18.12)
+        BillAPI.put(edited)
+        for (reason in listOf("Currency not found", "原账单已删除")) {
+            coroutineScope {
+                val first = async { BillTool.syncBill(edited) }
+                val request = requireNotNull(license.takeRequest(3, TimeUnit.SECONDS)).body.readUtf8()
+                assertTrue("update_bill" in request)
+                val copy = BillAPI.sync().single()
+                val queued = async(start = CoroutineStart.UNDISPATCHED) { BillTool.syncBill(copy) }
+                assertFalse(queued.isCompleted)
+                toolResponse(license.requestCount - 1, """{"success":false,"error":"$reason"}""")
+                val result = first.await()
+                assertFalse(result.success)
+                assertEquals(reason == "原账单已删除", result.remoteMissing)
+                assertEquals(result, queued.await())
+            }
+            assertEquals(edited, BillAPI.sync().single())
+            assertEquals(if (reason == "原账单已删除") 5 else 4, license.requestCount)
+        }
+        toolResponse(5, """{"write_log_id":"fresh","bill_id":"fresh-bill"}""")
+        assertTrue(BillTool.syncBill(edited).success)
+        assertTrue(requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8().contains("add_bill"))
+    }
+
+    @Test fun handshakeCannotClaimThatTheRemoteTargetDisappeared() = drive {
+        enableMcp()
+        val bill = save()
+        db.mcpWriteAuditDao().insert(org.ezbook.server.db.model.McpWriteAuditModel(
+            writeLogId = "linked", remoteBillId = "existing", action = "add_bill", localBillId = bill.id,
+        ))
+        val error = """{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"bill not found"}}"""
+        license.enqueue(MockResponse().setBody(error))
+        assertTrue(runCatching { AppAdapterManager.deleteLinkedBill(bill, "linked") }.isFailure)
+        assertEquals("existing", db.mcpWriteAuditDao().activeForBill(bill.id).single().remoteBillId)
+        assertEquals(bill, BillAPI.get(bill.id))
+        assertEquals(1, license.requestCount)
     }
 
     @Test fun receiptDiagnosticsCheckTheOriginalAccountEvenWhenSyncOmitsIt() = drive {

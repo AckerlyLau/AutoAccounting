@@ -95,9 +95,24 @@ class McpHttpClient private constructor(
     @Volatile private var version: String? = null
     @Volatile private var initialization: JsonObject? = null
 
+    private val credential = Regex(
+        """(?i)\b(?:bearer\s+|(?:authorization|access_token|api_key|token)\s*["']?\s*[:=])"""
+    )
+    private val encoded = Regex("""\\(?:u([0-9a-fA-F]{4})|(["\\/]))|%([0-9a-fA-F]{2})""")
+
+    /** 只为检测凭据解码。命中后遮盖整个字段，绝不把解码后的文本写回审计或日志。 */
     internal fun redact(value: String): String {
-        val masked = value.replace(Regex("(?i)Bearer\\s+[^\\s\"',}]+"), "Bearer ***")
-        return if (token.isNotBlank()) masked.replace(token, "***") else masked
+        var text = value
+        repeat(5) {
+            if (token.isNotBlank() && text.contains(token) || credential.containsMatchIn(text)) return "***"
+            if (!encoded.containsMatchIn(text)) return value
+            // 兼容嵌套 JSON、Gson 的 HTML 安全转义（如等号）和百分号转义。
+            text = encoded.replace(text) { match ->
+                val (unicode, literal, percent) = match.destructured
+                literal.ifEmpty { (unicode + percent).toInt(16).toChar().toString() }
+            }
+        }
+        return "***"
     }
 
     // 先脱敏后序列化，避免 JSON 转义让含引号或反斜线的凭证漏过替换。
@@ -170,7 +185,7 @@ class McpHttpClient private constructor(
         name: String,
         arguments: JsonObject,
         beforeSend: (suspend () -> Unit)? = null,
-        validate: (JsonObject) -> Unit = {},
+        verifyTarget: ((JsonObject) -> Unit)? = null,
     ): JsonElement {
         initialize()
         beforeSend?.invoke()
@@ -178,13 +193,15 @@ class McpHttpClient private constructor(
             addProperty("name", name)
             add("arguments", arguments)
         }
-        return rpc("tools/call", params, tool = name) { McpJsonRpc.toolData(it, validate) }
+        return rpc("tools/call", params, tool = name, verifyTarget = verifyTarget) {
+            McpJsonRpc.toolData(it)
+        }
     }
 
     /** 先校验 RPC 和工具业务回执，避免把 HTTP 200 的拒绝响应误记为成功。 */
     private suspend fun <T> rpc(
         method: String, params: JsonObject? = null, notification: Boolean = false,
-        tool: String? = null, decode: (JsonObject) -> T,
+        tool: String? = null, verifyTarget: ((JsonObject) -> Unit)? = null, decode: (JsonObject) -> T,
     ): T {
         val attempt = McpAttempt()
         val started = System.nanoTime()
@@ -195,12 +212,18 @@ class McpHttpClient private constructor(
             attempt.httpCode?.let { append(" httpCode=$it") }
         }
         val value = try {
-            decode(exchange(method, params, notification, attempt))
+            val id = if (notification) null else ids.incrementAndGet()
+            val envelope = exchange(method, params, id, attempt)
+            decode(if (id == null) envelope else McpJsonRpc.result(envelope, id, verifyTarget))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             val failure = e as? McpException ?: McpException(McpException.Kind.PROTOCOL, "MCP 响应格式无效")
             ServerLog.w(redact("${summary()} reason=${failure.reason}"))
+            // 初始化、会话和工具目录的错误不能作为账单已删除的凭据。
+            if (method != "tools/call" && failure.kind == McpException.Kind.TOOL) {
+                throw McpException(McpException.Kind.PROTOCOL, "一木 MCP 协议请求失败", failure.code)
+            }
             throw failure
         }
         if (!notification) ServerLog.i(redact("${summary()} ok"))
@@ -208,12 +231,11 @@ class McpHttpClient private constructor(
     }
 
     private suspend fun exchange(
-        method: String, params: JsonObject?, notification: Boolean, attempt: McpAttempt,
+        method: String, params: JsonObject?, id: Long?, attempt: McpAttempt,
     ): JsonObject {
         if (token.isEmpty() || token.any { it.code !in 33..126 }) {
             throw McpException(McpException.Kind.AUTH, "请检查 MCP 令牌")
         }
-        val id = if (notification) null else ids.incrementAndGet()
         val body = McpJsonRpc.request(method, id, params).toString().toByteArray().toRequestBody("application/json".toMediaType())
         val request = Request.Builder().url(url).post(body).tag(McpAttempt::class.java, attempt)
             .header("Authorization", "Bearer $token")
@@ -277,12 +299,12 @@ class McpHttpClient private constructor(
                 val data = line.substring(5).trim()
                 if (data.isEmpty() || data == "[DONE]") continue
                 val message = McpJsonRpc.parse(data)
-                if (message["id"]?.asString == id.toString()) return McpJsonRpc.result(message, id)
+                if (message["id"]?.asString == id.toString()) return message
             }
             invalidResponse()
         }
         if (source.request(8L * 1024 * 1024 + 1)) invalidResponse()
-        return McpJsonRpc.result(McpJsonRpc.parse(body.string()), id)
+        return McpJsonRpc.parse(body.string())
     }
 }
 

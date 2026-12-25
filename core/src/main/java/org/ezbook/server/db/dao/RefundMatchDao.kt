@@ -17,6 +17,13 @@ interface RefundMatchDao {
     @Query("SELECT * FROM refund_match WHERE targetRemoteId=:remoteId ORDER BY id DESC")
     suspend fun byTarget(remoteId: String): List<RefundMatchModel>
 
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM refund_match WHERE
+            ((:localId>0 AND localBillId=:localId) OR (:remoteId!='' AND targetRemoteId=:remoteId))
+            AND (status IN ('confirmed','applied') OR (status='failed' AND writeLogIdsJson!='[]')))
+    """)
+    suspend fun hasActiveLink(localId: Long, remoteId: String): Boolean
+
     @Query("SELECT * FROM refund_match WHERE status=:status ORDER BY id DESC")
     suspend fun byStatus(status: String): List<RefundMatchModel>
 

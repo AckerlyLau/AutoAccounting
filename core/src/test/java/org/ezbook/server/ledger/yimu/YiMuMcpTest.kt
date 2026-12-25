@@ -138,7 +138,8 @@ class YiMuMcpTest : CoreTestBase() {
 
     @Test fun addTransferAndRefundAreSilentAndMirroredWithAudit() = scenario {
         val adapter = YiMuAdapter { config() }
-        suspend fun write(type: BillType) = adapter.syncBill(local.copy(type = type), options) { error("URI") }
+        var nextId = 5L
+        suspend fun write(type: BillType) = adapter.syncBill(local.copy(id = nextId++, type = type), options) { error("URI") }
         val result = write(BillType.Expend)
         assertEquals(LedgerChannel.MCP, result.channel)
         assertEquals("R1", result.remoteId)
@@ -163,7 +164,7 @@ class YiMuMcpTest : CoreTestBase() {
         assertEquals("退款", refund.str("category"))
         assertTrue(refund.items("tags").any { it.asString == "退款" })
         assertEquals(5, db.externalBillDao().count())
-        assertEquals(5, db.mcpWriteAuditDao().byLocalBill(5).size)
+        for (id in 5L..9L) assertEquals(1, db.mcpWriteAuditDao().byLocalBill(id).size)
     }
 
     @Test fun noServiceAtEndpointFallsBackOrLeavesPending() = runBlocking {
