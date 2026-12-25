@@ -10,8 +10,22 @@ data class BillContext(
     @Embedded val local: BillInfoModel,
 )
 
+data class LedgerLink(val localBillId: Long, val remoteBillId: String)
+
 @Dao
 interface McpWriteAuditDao {
+    // 对账不能依赖 BillInfoModel 仍存在。识别缓存到期后，已确认的一木写入仍有归属。
+    // 空目标只保留待核对的新增，退款在原账单上的标记和冲减不构成同笔关联。
+    @Query("""
+        SELECT DISTINCT a.localBillId, a.remoteBillId FROM mcp_write_audit a
+        WHERE a.undone=0 AND a.localBillId>0 AND a.action!='delete_bill'
+          AND (a.localBillId IN (:localIds) OR a.remoteBillId IN (:remoteIds))
+          AND (a.remoteBillId!='' OR a.action IN ('add_bill','add_bills','add_transfer'))
+          AND NOT EXISTS (SELECT 1 FROM refund_match r WHERE r.localBillId=a.localBillId
+              AND r.targetRemoteId=a.remoteBillId AND r.targetRemoteId!='' AND r.status!='undone')
+    """)
+    suspend fun ledgerLinks(localIds: List<Long>, remoteIds: List<String>): List<LedgerLink>
+
     // 只取当前窗口仍有识别上下文的关联。退款给原消费打标不代表两者是同一笔。
     @Query("""
         SELECT a.remoteBillId, a.writeLogId, b.* FROM mcp_write_audit a

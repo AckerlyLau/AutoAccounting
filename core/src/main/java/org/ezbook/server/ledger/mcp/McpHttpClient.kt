@@ -37,6 +37,26 @@ class McpHttpClient private constructor(
         this(endpoint, token, true, transport.newBuilder().socketFactory(sockets).build())
 
     companion object {
+        private val credential = Regex(
+            """(?i)\b(?:bearer\s+|(?:authorization|access_token|api_key|token)\s*["']?\s*[:=])"""
+        )
+        private val encoded = Regex("""\\(?:u([0-9a-fA-F]{4})|(["\\/]))|%([0-9a-fA-F]{2})""")
+
+        /** 只为检测凭据解码。命中后遮盖整个字段，绝不把解码后的文本写回审计或日志。 */
+        internal fun redactCredential(value: String, token: String): String {
+            var text = value
+            repeat(5) {
+                if (token.isNotBlank() && text.contains(token) || credential.containsMatchIn(text)) return "***"
+                if (!encoded.containsMatchIn(text)) return value
+                // 兼容嵌套 JSON、Gson 的 HTML 安全转义（如等号）和百分号转义。
+                text = encoded.replace(text) { match ->
+                    val (unicode, literal, percent) = match.destructured
+                    literal.ifEmpty { (unicode + percent).toInt(16).toChar().toString() }
+                }
+            }
+            return "***"
+        }
+
         const val DEFAULT_ENDPOINT = "http://127.0.0.1:8067/mcp"
 
         fun isPrivateIpv4(host: String): Boolean {
@@ -95,25 +115,7 @@ class McpHttpClient private constructor(
     @Volatile private var version: String? = null
     @Volatile private var initialization: JsonObject? = null
 
-    private val credential = Regex(
-        """(?i)\b(?:bearer\s+|(?:authorization|access_token|api_key|token)\s*["']?\s*[:=])"""
-    )
-    private val encoded = Regex("""\\(?:u([0-9a-fA-F]{4})|(["\\/]))|%([0-9a-fA-F]{2})""")
-
-    /** 只为检测凭据解码。命中后遮盖整个字段，绝不把解码后的文本写回审计或日志。 */
-    internal fun redact(value: String): String {
-        var text = value
-        repeat(5) {
-            if (token.isNotBlank() && text.contains(token) || credential.containsMatchIn(text)) return "***"
-            if (!encoded.containsMatchIn(text)) return value
-            // 兼容嵌套 JSON、Gson 的 HTML 安全转义（如等号）和百分号转义。
-            text = encoded.replace(text) { match ->
-                val (unicode, literal, percent) = match.destructured
-                literal.ifEmpty { (unicode + percent).toInt(16).toChar().toString() }
-            }
-        }
-        return "***"
-    }
+    internal fun redact(value: String): String = redactCredential(value, token)
 
     // 先脱敏后序列化，避免 JSON 转义让含引号或反斜线的凭证漏过替换。
     internal fun auditJson(value: JsonElement?): String {
@@ -185,6 +187,7 @@ class McpHttpClient private constructor(
         name: String,
         arguments: JsonObject,
         beforeSend: (suspend () -> Unit)? = null,
+        inspectEnvelope: ((JsonObject) -> Unit)? = null,
         verifyTarget: ((JsonObject) -> Unit)? = null,
     ): JsonElement {
         initialize()
@@ -194,7 +197,7 @@ class McpHttpClient private constructor(
             add("arguments", arguments)
         }
         return rpc("tools/call", params, tool = name, verifyTarget = verifyTarget) {
-            McpJsonRpc.toolData(it)
+            McpJsonRpc.toolData(it, inspectEnvelope)
         }
     }
 

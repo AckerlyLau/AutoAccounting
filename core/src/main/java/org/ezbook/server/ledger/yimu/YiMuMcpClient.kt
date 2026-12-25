@@ -7,6 +7,7 @@ import com.google.gson.JsonParser
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.ReceiptIdFilter
 import org.ezbook.server.ledger.mcp.McpHttpClient
@@ -161,26 +162,36 @@ class YiMuMcpClient private constructor(
         }
     }
 
-    suspend fun queryBills(query: BillQuery = BillQuery()): BillPage = with(query) {
-        val data = http.callTool("query_bills", args(
+    suspend fun queryBills(query: BillQuery = BillQuery()): BillPage = queryBills(query) { it }
+
+    /** 助手可在逗号分词前检查原始文本，不改变普通查账、镜像或写入使用的字段。 */
+    internal suspend fun queryBills(query: BillQuery, protectTags: (String) -> String): BillPage = with(query) {
+        val pagination = BillPagination()
+        val data = http.callChecked("query_bills", args(
             "month" to month?.toString(), "start_date" to startDate?.toString(), "end_date" to endDate?.toString(),
             "book" to book, "type" to type, "category" to category, "tag" to tag, "account" to account,
             "keyword" to keyword, "min_amount" to minAmount, "max_amount" to maxAmount, "ids" to ids,
             "include_excluded" to includeExcluded, "sort" to sort, "limit" to limit, "offset" to offset,
-        ))
-        val bills = data.items("bills").map { it.bill(it.requiredMoney("amount", "money")) }
-        BillPage(bills, data.flag("truncated"), data.str("next_offset", "nextOffset").toIntOrNull())
+        ), inspectEnvelope = pagination::inspect)
+        val bills = data.items("bills").map { it.bill(it.requiredMoney("amount", "money"), protectTags) }
+        pagination.page(bills, offset)
     }
 
     suspend fun queryAllBills(query: BillQuery = BillQuery()) = buildList {
         var offset = query.offset
+        var total: Int? = null
         while (true) {
             val page = queryBills(query.copy(offset = offset))
+            if (total != null && page.total != null && page.total != total) invalidResponse()
+            if (total == null) total = page.total
             addAll(page.bills)
-            if (!page.truncated) break
-            val next = page.nextOffset ?: (offset + page.bills.size)
-            if (next <= offset || size > 1_000_000 || page.bills.isEmpty()) invalidResponse()
-            offset = next
+            if (!page.truncated) {
+                // 中间页声明了总数时，末页省略总数也不能把缺页当作查完。
+                if (total != null && query.offset == 0 && map { it.remoteId }.toSet().size != total) invalidResponse()
+                break
+            }
+            if (size > 1_000_000) invalidResponse()
+            offset = page.nextOffset ?: invalidResponse()
         }
     }
 
@@ -195,17 +206,17 @@ class YiMuMcpClient private constructor(
 
     suspend fun listDebts(book: String? = null) =
         http.callTool("list_debts", args("book" to book)).items("debts").map {
-            Debt(it.str("id"), it.str("account", "name"), it.str("type"), it.number("amount"), it.number("remaining", "balance"))
+            Debt(it.str("id"), it.str("account", "name"), it.str("type"), it.requiredMoney("amount"), it.optionalMoney("remaining", "balance"))
         }
 
     suspend fun listReimbursements(book: String? = null) =
         http.callTool("list_reimbursements", args("book" to book)).items("reimbursements").map {
-            Reimbursement(it.str("bill_id", "id"), it.number("amount"), it.str("status"), it.str("remark"))
+            Reimbursement(it.str("bill_id", "id"), it.requiredMoney("amount"), it.str("status"), it.str("remark"))
         }
 
     suspend fun listInvestments(book: String? = null) =
         http.callTool("list_investments", args("book" to book)).items("investments").map {
-            Investment(it.str("id"), it.str("name"), it.number("balance", "amount"), it.number("profit"))
+            Investment(it.str("id"), it.str("name"), it.requiredMoney("balance", "amount"), it.optionalMoney("profit"))
         }
 
     suspend fun queryInvestmentRecords(account: String, period: Period) =
@@ -213,19 +224,28 @@ class YiMuMcpClient private constructor(
             InvestmentRecord(it.str("id"), it.date(), it.str("type"), it.number("amount"))
         }
 
-    private fun JsonElement.overview(requireTotals: Boolean = false) = Overview(
-        if (requireTotals) requiredMoney("expense", "total_expense") else number("expense", "total_expense"),
-        if (requireTotals) requiredMoney("income", "total_income") else number("income", "total_income"),
-        number("balance", "net"), number("count", "bill_count").toInt(),
-    )
+    private fun JsonElement.overview(comparison: Boolean = false): Overview {
+        // 部分一木版本的周期对比只提供支出。保留缺失标记，不能向模型报告虚构的零收入。
+        val out = optionalMoney("expense", "total_expense")
+        val incoming = optionalMoney("income", "total_income")
+        if (out == null && incoming == null || !comparison && (out == null || incoming == null)) invalidResponse()
+        val expense = out ?: 0.0
+        val income = incoming ?: 0.0
+        val balance = optionalMoney("balance", "net") ?: (income.toBigDecimal() - expense.toBigDecimal()).toDouble()
+        if (!balance.isFinite()) invalidResponse()
+        return Overview(expense, income, balance, billCount(), out != null, incoming != null)
+    }
 
-    suspend fun getOverview(period: Period) =
-        http.callTool("get_overview", period.params()).overview(requireTotals = true)
+    suspend fun getOverview(period: Period) = http.callTool("get_overview", period.params()).overview()
 
     private suspend fun stats(method: String, params: JsonObject, field: String) =
         http.callTool(method, params).items("stats", field).map {
-            Stat(it.str("name", "category", "tag", "date", "period", "time"), it.number("amount", "total"),
-                it.number("count").toInt(), it.number("expense"), it.number("income"))
+            val amount = it.optionalMoney("amount", "total")
+            val expense = it.optionalMoney("expense", "total_expense")
+            val income = it.optionalMoney("income", "total_income")
+            val name = it.str("name", "category", "tag", "date", "period", "time", "day", "week", "month")
+            if (name.isBlank() || amount == null && expense == null && income == null) invalidResponse()
+            Stat(name, amount ?: 0.0, it.billCount(), expense, income, amount != null)
         }
 
     suspend fun getCategoryStats(period: Period, type: String = "expense") =
@@ -238,20 +258,24 @@ class YiMuMcpClient private constructor(
 
     suspend fun getBudget(month: YearMonth, book: String? = null) =
         http.callTool("get_budget", args("month" to month.toString(), "book" to book)).run {
-            Budget(number("total", "budget"), number("spent", "used"), number("remaining"))
+            val total = requiredMoney("total", "budget")
+            val spent = requiredMoney("spent", "used")
+            val remaining = optionalMoney("remaining") ?: (total.toBigDecimal() - spent.toBigDecimal()).toDouble()
+            if (!remaining.isFinite()) invalidResponse()
+            Budget(total, spent, remaining)
         }
 
     suspend fun comparePeriods(current: Period, previous: Period): Comparison {
         val result = http.callTool("compare_periods", args("current" to current.params(), "previous" to previous.params()))
         return Comparison(
-            result.field("current", "period_a")?.overview() ?: invalidResponse(),
-            result.field("previous", "period_b")?.overview() ?: invalidResponse(),
+            result.field("current", "period_a")?.overview(comparison = true) ?: invalidResponse(),
+            result.field("previous", "period_b")?.overview(comparison = true) ?: invalidResponse(),
         )
     }
 
     suspend fun getUpcoming(days: Int = 7, book: String? = null) =
         http.callTool("get_upcoming", args("days" to days, "book" to book)).items("upcoming", "events").map {
-            Upcoming(it.str("name", "title"), it.date(), it.number("amount"), it.str("type"))
+            Upcoming(it.str("name", "title"), it.date(), it.optionalMoney("amount"), it.str("type"))
         }
 
     suspend fun listWriteLog(limit: Int = 50): List<WriteLog> {
@@ -259,5 +283,55 @@ class YiMuMcpClient private constructor(
         return http.callTool("list_write_log", args("limit" to limit)).items("logs", "write_logs").map {
             WriteLog(it.str("write_log_id", "id"), it.str("action"), http.redact(it.str("summary")), it.flag("undone"), it.date())
         }
+    }
+}
+
+/** 分页只读取响应包装层，绝不从账单正文、标签和备注推断完整性。 */
+private class BillPagination {
+    private var more: Boolean? = null
+    private var cursor: Int? = null
+    private var total: Int? = null
+
+    fun inspect(envelope: JsonObject) = read(envelope, depth = 0)
+
+    private fun read(fields: JsonObject, depth: Int) {
+        if (depth >= 12) invalidResponse()
+        fun <T> agree(old: T?, value: T): T {
+            if (old != null && old != value) invalidResponse()
+            return value
+        }
+        for ((key, item) in fields.entrySet()) {
+            fun text() = item.takeIf { it.isJsonPrimitive }?.asString ?: invalidResponse()
+            fun count() = text().toIntOrNull()?.takeIf { it >= 0 } ?: invalidResponse()
+            when (McpJsonRpc.fieldKey(key)) {
+                // 分页可以在 meta.pagination 等多层信封中，沿已知元数据字段合并证据。
+                // 不遍历 bills/items 等业务数据，以免把账单自带的 total 当作总笔数。
+                "pagination", "pageinfo", "paging", "pager", "meta", "metadata" -> if (!item.isJsonNull) {
+                    if (!item.isJsonObject) invalidResponse()
+                    read(item.asJsonObject, depth + 1)
+                }
+                "page" -> if (item.isJsonObject) read(item.asJsonObject, depth + 1)
+                "truncated", "hasmore" -> more = agree(more, when (text().lowercase()) {
+                    "true", "1", "是" -> true
+                    "false", "0", "否" -> false
+                    else -> invalidResponse()
+                })
+                "nextoffset" -> if (!item.isJsonNull) cursor = agree(cursor, count())
+                "total", "totalcount" -> if (!item.isJsonNull) total = agree(total, count())
+            }
+        }
+    }
+
+    fun page(bills: List<ExternalBillModel>, offset: Int): BillPage {
+        val end = offset.toLong() + bills.size
+        val expected = total
+        val remaining = expected?.let { it > end }
+        if (remaining != null && more != null && more != remaining) invalidResponse()
+        if (expected != null && bills.isNotEmpty() && expected < end) invalidResponse()
+        val truncated = more ?: remaining ?: (cursor != null)
+        if (!truncated) return BillPage(bills, false, null, expected)
+        val next = cursor ?: end.takeIf { it <= Int.MAX_VALUE }?.toInt() ?: invalidResponse()
+        if (next <= offset || bills.isEmpty() || expected != null && next >= expected) invalidResponse()
+        return BillPage(bills, true, next, expected)
     }
 }

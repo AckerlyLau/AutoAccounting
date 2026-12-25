@@ -31,19 +31,22 @@ internal suspend fun AppDatabase.samples(days: Int, now: Long): List<Sample> {
     val local = billInfoDao().getBillsByTimeRange(start, now).filterNot { it.id in localIds }.map { Sample(it) }
     val mirrors = external.map { row ->
         val info = linked[row.remoteId].takeIf { row.source == "yimu_mcp" } ?: BillInfoModel()
-        Sample(info.copy(
-            type = when (row.type) {
-                "expense" -> BillType.Expend
-                "income" -> BillType.Income
-                else -> BillType.Transfer
-            },
-            money = row.money, time = row.time,
-            bookName = row.bookName, accountNameFrom = row.account, accountNameTo = row.toAccount,
-            cateName = listOf(row.category, row.subCategory).filter(String::isNotBlank).joinToString(" - "),
-        ), row)
+        row.sample(info)
     }
     return (local + mirrors).sortedByDescending { it.bill.time }
 }
+
+internal fun ExternalBillModel.sample(info: BillInfoModel = BillInfoModel()): Sample =
+    Sample(info.copy(
+        type = when (this.type) {
+            "expense" -> BillType.Expend
+            "income" -> BillType.Income
+            else -> BillType.Transfer
+        },
+        money = this.money, time = this.time,
+        bookName = this.bookName, accountNameFrom = this.account, accountNameTo = this.toAccount,
+        cateName = listOf(this.category, this.subCategory).filter(String::isNotBlank).joinToString(" - "),
+    ), this)
 
 internal data class Preview(val impacts: List<ChangeImpact>, val corrections: List<HistoryCorrection>)
 
@@ -145,6 +148,44 @@ class DryRunEvaluator(
         return result
     }
 
+    private data class Decision(val book: String, val category: String, val mapping: RuleRow?, val matched: Boolean)
+
+    private fun resolve(
+        b: BillInfoModel, i: Int, rules: List<RuleRow>, categories: List<RuleRow>,
+        matches: Map<RuleRow, Map<Int, Destination>>, winners: MutableSet<Pair<RuleTable, Long>>, catalog: Catalog,
+    ): Decision {
+        val rule = rules.firstNotNullOfOrNull { row ->
+            matches[row]?.get(i)?.also { winners += row.key }
+        }
+        // 与 BillService.categorize 一致，先合并再查精确映射。“其他/其它”不能覆盖已有的有效分类。
+        // 没有命中规则时，原样使用历史分类，不能凭空生成“其他”来匹配一笔无分类的历史单。
+        val category = if (rule == null) b.cateName else pickRuleCategory(rule.category.orEmpty(), b.cateName)
+        val mapping = categories.firstOrNull { it.name == category }
+        if (mapping != null) winners += mapping.key
+        // 分类映射是全局的，某账本中的合法目标仍可能不适用于实际命中的另一个账本或方向。
+        // 旧规则可以返回“默认账本”、旧名称或空值。用本次目录快照解析，避免跳过收支校验。
+        val book = catalog.effectiveBook(if (rule == null) b.bookName else rule.book.orEmpty())
+        val destination = if (rule == null && mapping == null) category else
+            catalog.resolve(book, b.type, mapping?.mapName ?: category)
+        return Decision(book, destination, mapping, rule != null)
+    }
+
+    /** 对账只执行已启用的分类脚本和既有映射。没有规则命中时，不将目录兜底当作规则建议。 */
+    internal suspend fun predictions(db: AppDatabase, samples: List<Sample>): List<String?> = withContext(Dispatchers.Default) {
+        val rules = db.categoryRuleDao().loadEnabled().map {
+            RuleRow(RuleTable.RULE, it.id, sort = it.sort, js = it.js, element = it.element)
+        }
+        if (rules.isEmpty() || samples.isEmpty()) return@withContext List(samples.size) { null }
+        val categories = db.categoryMapDao().loadWithoutLimit().filter { it.mapName.isNotEmpty() }
+            .sortedByDescending { it.id }.map { RuleRow(RuleTable.CATEGORY, it.id, it.name, it.mapName) }
+        val catalog = db.catalog()
+        val matches = matches(rules, samples)
+        samples.mapIndexed { i, (bill) ->
+            val result = resolve(bill, i, rules, categories, matches, mutableSetOf(), catalog)
+            result.category.takeIf { result.matched }
+        }
+    }
+
     internal suspend fun compare(
         db: AppDatabase, catalog: Catalog, rows: List<RuleRow>, changes: List<Mutation>,
     ): Preview = withContext(Dispatchers.Default) {
@@ -169,14 +210,7 @@ class DryRunEvaluator(
                 else emptyList()
             return samples.mapIndexed { i, (b) ->
                 val winners = mutableSetOf<Pair<RuleTable, Long>>()
-                val rule = rules.firstNotNullOfOrNull { row ->
-                    matches[row]?.get(i)?.also { winners += row.key }
-                }
-                // 与 BillService.categorize 一致，先合并再查精确映射。“其他/其它”不能覆盖已有的有效分类。
-                // 没有命中规则时，原样使用历史分类，不能凭空生成“其他”来匹配一笔无分类的历史单。
-                val category = if (rule == null) b.cateName else pickRuleCategory(rule.category.orEmpty(), b.cateName)
-                val mapping = categories.firstOrNull { it.name == category }
-                if (mapping != null) winners += mapping.key
+                val decision = resolve(b, i, rules, categories, matches, winners, catalog)
                 fun asset(raw: String, original: String, isTo: Boolean): String {
                     if (!compareAssets) return original
                     val source = raw.ifBlank { original }
@@ -189,13 +223,8 @@ class DryRunEvaluator(
                         if (source.endsWith("支付")) source else assetsMap.findByCardNumber(catalog.assetRows, source) ?: source
                     }
                 }
-                // 分类映射是全局的，某账本中的合法目标仍可能不适用于实际命中的另一个账本或方向。
-                // 旧规则可以返回“默认账本”、旧名称或空值。用本次目录快照解析，避免跳过收支校验。
-                val book = catalog.effectiveBook(if (rule == null) b.bookName else rule.book.orEmpty())
-                val destination = if (rule == null && mapping == null) category else
-                    catalog.resolve(book, b.type, mapping?.mapName ?: category)
-                Outcome(book, destination, asset(b.rawAccountNameFrom, b.accountNameFrom, isTo = false),
-                    asset(b.rawAccountNameTo, b.accountNameTo, isTo = true), winners, mapping)
+                Outcome(decision.book, decision.category, asset(b.rawAccountNameFrom, b.accountNameFrom, isTo = false),
+                    asset(b.rawAccountNameTo, b.accountNameTo, isTo = true), winners, decision.mapping)
             }
         }
         val initial = outcomes()

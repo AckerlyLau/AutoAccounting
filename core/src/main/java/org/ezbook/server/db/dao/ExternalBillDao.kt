@@ -27,6 +27,19 @@ interface ExternalBillDao {
     @Query("SELECT * FROM external_bill WHERE time BETWEEN :start AND :end ORDER BY time DESC, id DESC")
     suspend fun range(start: Long, end: Long): List<ExternalBillModel>
 
+    // 先按整个缓存确定同一编号的权威来源，再限制查询窗口。MCP 改月后不能复活原月的导入副本。
+    @Query("""
+        SELECT e.* FROM external_bill e WHERE e.time BETWEEN :start AND :end
+          AND (e.source='yimu_mcp' OR e.remoteId='' OR NOT EXISTS (
+              SELECT 1 FROM external_bill m WHERE m.source='yimu_mcp' AND m.remoteId=e.remoteId
+          ))
+        ORDER BY e.time DESC, e.id DESC
+    """)
+    suspend fun ledgerRange(start: Long, end: Long): List<ExternalBillModel>
+
+    @Query("SELECT DISTINCT remoteId FROM external_bill WHERE remoteId IN (:ids)")
+    suspend fun cachedIds(ids: List<String>): List<String>
+
     @Query("SELECT * FROM external_bill WHERE fingerprint=:fingerprint ORDER BY time DESC")
     suspend fun byFingerprint(fingerprint: String): List<ExternalBillModel>
 

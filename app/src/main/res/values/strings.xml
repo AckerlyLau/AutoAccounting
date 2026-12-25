@@ -1332,11 +1332,11 @@
     <string name="yimu_selected_expense">Linked expense</string>
     <string name="yimu_matching_now">Looking for the original expense…</string>
 
-    <string name="agent_title">AI rule assistant</string>
-    <string name="agent_open">Open AI rule assistant</string>
+    <string name="agent_title">AI ledger assistant</string>
+    <string name="agent_open">Open AI ledger assistant</string>
     <string name="agent_config">Assistant model settings</string>
     <string name="agent_tune">Tune with AI</string>
-    <string name="agent_privacy">The model can read your rules, catalog and masked bill samples when you send a request. You choose which changes to apply.</string>
+    <string name="agent_privacy">Your model can read financial totals, masked bill samples, rules and catalog entries. Inquiries and reconciliation are read-only. You approve rule changes.</string>
     <string name="agent_custom">Separate model</string>
     <string name="agent_custom_note">Turn off to use the accounting AI provider, endpoint, key and model. Assistant tool and reasoning settings stay separate.</string>
     <string name="agent_model">Model</string>
@@ -1363,7 +1363,7 @@
     <string name="agent_limit">Request limit reached. Try a narrower question.</string>
     <string name="agent_history">Rule change history</string>
     <string name="agent_clear">Clear conversation</string>
-    <string name="agent_welcome">Which rules would you like to change?</string>
+    <string name="agent_welcome">Review your finances or tune your rules</string>
     <string name="agent_example_rule">Suggest a drinks rule based on recent coffee purchases</string>
     <string name="agent_example_asset">Suggest mappings for unassigned accounts</string>
     <string name="agent_mapping_prompt">Review my %1$s and suggest changes</string>
@@ -1371,9 +1371,14 @@
     <string name="agent_catalog">Checking your catalog…</string>
     <string name="agent_rules">Reading category rules…</string>
     <string name="agent_maps">Looking up mappings…</string>
+    <string name="agent_example_compare">Compare spending with last month and show which categories grew most</string>
+    <string name="agent_example_reconcile">Check this month for discrepancies and misclassified bills, then suggest rule changes</string>
+    <string name="agent_stats">Checking YiMu financial statistics…</string>
+    <string name="agent_bills">Searching YiMu bills…</string>
+    <string name="agent_reconcile">Reconciling bills and checking categories…</string>
     <string name="agent_samples">Looking up recent samples…</string>
     <string name="agent_dry_run">Previewing the last 30 days…</string>
-    <string name="agent_placeholder">Describe a rule</string>
+    <string name="agent_placeholder">Ask about bills or rules</string>
     <string name="agent_stop">Stop</string>
     <string name="agent_send">Send</string>
     <string name="agent_voice">Dictate</string>

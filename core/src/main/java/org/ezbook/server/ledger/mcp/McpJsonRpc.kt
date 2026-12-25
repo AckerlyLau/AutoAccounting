@@ -180,8 +180,9 @@ object McpJsonRpc {
             (error != null && error.toString() !in listOf("false", "\"\"", "0"))
     }
 
-    internal fun toolData(result: JsonObject): JsonElement {
+    internal fun toolData(result: JsonObject, inspectEnvelope: ((JsonObject) -> Unit)? = null): JsonElement {
         if (isRejected(result)) toolFailure(result)
+        inspectEnvelope?.invoke(result)
         val text = result["content"]?.takeIf { it.isJsonArray }?.asJsonArray?.firstOrNull()
             ?.takeIf { it.isJsonObject }?.asJsonObject?.get("text")?.takeIf { it.isJsonPrimitive }?.asString
         var value = result.get("structuredContent")?.takeUnless { it.isJsonNull } ?: text?.let {
@@ -191,7 +192,11 @@ object McpJsonRpc {
         repeat(12) {
             if (!value.isJsonObject) return value
             val obj = value.asJsonObject
-            if (obj !== result && isRejected(obj)) toolFailure(result)
+            if (obj !== result) {
+                if (isRejected(obj)) toolFailure(result)
+                // 在同名字段被内层覆盖之前逐层收集声明，分页冲突不允许被静默覆盖。
+                inspectEnvelope?.invoke(obj)
+            }
             val data = obj["data"]?.takeUnless { it.isJsonNull } ?: return obj
             if (data.isJsonArray) return obj
             if (!data.isJsonObject) return data

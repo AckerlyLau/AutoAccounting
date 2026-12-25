@@ -1296,11 +1296,11 @@
     <string name="yimu_selected_expense">已关联原单</string>
     <string name="yimu_matching_now">正在匹配原单…</string>
 
-    <string name="agent_title">AI 规则助手</string>
-    <string name="agent_open">打开 AI 规则助手</string>
+    <string name="agent_title">AI 账务助手</string>
+    <string name="agent_open">打开 AI 账务助手</string>
     <string name="agent_config">AI 助手模型配置</string>
     <string name="agent_tune">AI 帮我调</string>
-    <string name="agent_privacy">发送后，所选模型可按需读取规则、目录和脱敏账单样本。变更需你勾选确认。</string>
+    <string name="agent_privacy">发送后，所选模型可按需读取财务统计、脱敏账单样本、规则和目录。查账和巡检只读，修改规则需你勾选确认。</string>
     <string name="agent_custom">使用独立强模型</string>
     <string name="agent_custom_note">关闭时复用记账 AI 的服务、地址、密钥和模型。助手的思考与工具设置独立生效。</string>
     <string name="agent_model">模型名称</string>
@@ -1327,7 +1327,7 @@
     <string name="agent_limit">已达到本轮调用或内容上限，请缩小范围后重试。</string>
     <string name="agent_history">规则变更记录</string>
     <string name="agent_clear">清空会话</string>
-    <string name="agent_welcome">想调整哪些规则？</string>
+    <string name="agent_welcome">想查账，还是调整规则？</string>
     <string name="agent_example_rule">看看最近的咖啡消费，建议一条饮品分类规则</string>
     <string name="agent_example_asset">检查尚未映射的账户，给我一份调整建议</string>
     <string name="agent_mapping_prompt">帮我检查「%1$s」并提出调整建议</string>
@@ -1335,9 +1335,14 @@
     <string name="agent_catalog">正在核对账本和分类目录…</string>
     <string name="agent_rules">正在查询分类规则…</string>
     <string name="agent_maps">正在查询映射…</string>
+    <string name="agent_example_compare">对比本月和上月支出，分析主要增长分类</string>
+    <string name="agent_example_reconcile">巡检本月对账差异和分错类的账单，给出调整方案</string>
+    <string name="agent_stats">正在查询一木财务统计…</string>
+    <string name="agent_bills">正在检索一木账单明细…</string>
+    <string name="agent_reconcile">正在对账并巡检账单…</string>
     <string name="agent_samples">正在查找近期账单样本…</string>
     <string name="agent_dry_run">正在试跑近 30 天账单…</string>
-    <string name="agent_placeholder">描述想调整的规则</string>
+    <string name="agent_placeholder">查账、对账或调整规则</string>
     <string name="agent_stop">停止</string>
     <string name="agent_send">发送</string>
     <string name="agent_voice">语音输入</string>

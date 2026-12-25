@@ -18,6 +18,7 @@ import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.agent.AgentEvent
 import org.ezbook.server.agent.AgentLoop
+import org.ezbook.server.agent.AgentToolRegistry
 import org.ezbook.server.agent.AppliedChanges
 import org.ezbook.server.agent.ConversationPair
 import org.ezbook.server.agent.RuleChangeExecutor
@@ -90,7 +91,7 @@ internal class AgentChatViewModel : ViewModel() {
         running = true
         generation = viewModelScope.launch {
             try {
-                val loop = AgentLoop(AgentSettings.client())
+                val loop = AgentLoop(AgentSettings.client(), AgentToolRegistry(yimuConfig = PrefManager::yimuConfig))
                 loop.run(turn.question, previous).flowOn(Dispatchers.IO).collect { event ->
                     when (event) {
                         is AgentEvent.TextDelta -> {

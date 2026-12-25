@@ -2,6 +2,7 @@ package org.ezbook.server.agent
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -11,11 +12,15 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AssetsMapModel
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
+import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
 import org.ezbook.server.testing.CoreTestBase
@@ -24,6 +29,8 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.robolectric.shadows.ShadowLog
+import java.net.ServerSocket
+import java.net.SocketException
 import java.util.concurrent.TimeUnit
 
 class AgentLoopTest : CoreTestBase() {
@@ -120,7 +127,7 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals("调整分类", events.filterIsInstance<AgentEvent.PlanReady>().single().plan.summary)
         assertEquals(6, events.filterIsInstance<AgentEvent.ToolRunning>().size)
         val first = next()
-        assertEquals(6, first.getAsJsonArray("tools").size())
+        assertEquals(9, first.getAsJsonArray("tools").size())
         assertEquals("enabled", first["thinking"].asJsonObject["type"].asString)
         val sent = next().getAsJsonArray("messages").toList()
         assertEquals(4, sent.count { it.asJsonObject["role"].asString == "tool" })
@@ -206,10 +213,218 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals(2, server.requestCount)
     }
 
-    @Test fun hardCapSixRequestsEvenOnInfiniteToolCalls() = runBlocking {
-        repeat(6) { enqueue(choice(obj("tool_calls" to listOf(call("list_catalog"))))) }
+    @Test fun monthlyReviewThroughNativeAndReactIsReadOnlyUntilExplicitApply() = runBlocking {
+        val validator = RuleChangeValidator(db, DryRunEvaluator(hostJs))
+        val executor = RuleChangeExecutor(db, validator)
+        val responses = listOf(RECONCILE to obj(), "list_catalog" to obj(), "search_category_rules" to obj(),
+            PROPOSE to obj("summary" to "调整咖啡消费", "operations" to listOf(createRule())))
+        FakeYiMuMcpServer().use { mcp ->
+            mcp.respond = { _, _ -> obj("bills" to listOf(obj("bill_id" to "secret-id", "type" to "expense",
+                "category" to "其他", "time" to System.currentTimeMillis(), "amount" to 16.8, "remark" to "咖啡"))).toString() }
+            val tools = AgentToolRegistry(db, validator, mcp::config)
+            for (mode in listOf("native", "react")) {
+                for ((tool, args) in responses) {
+                    if (mode == "native") enqueue(choice(obj("tool_calls" to listOf(call(tool, args.toString())))))
+                    else enqueue(reply(obj("action" to "tool", "name" to tool, "args" to args).toString()))
+                }
+                val events = AgentLoop(client(mode), tools).run("巡检").toList()
+                assertEquals(responses.map { it.first }, events.filterIsInstance<AgentEvent.ToolRunning>().map { it.name })
+                val plan = events.filterIsInstance<AgentEvent.PlanReady>().single().plan
+                val history = List(4) { next() }.last().toString()
+                assertTrue("misclassifiedCandidates" in history && "咖啡" in history)
+                assertFalse("secret-id" in history)
+                assertTrue(db.ruleRows().isEmpty())
+                assertTrue(executor.history().all { it.undone })
+                val applied = executor.apply(plan, setOf(1))
+                assertEquals(1, db.categoryRuleDao().loadEnabled().size)
+                executor.rollback(applied.auditId)
+                assertTrue(db.ruleRows().isEmpty())
+                assertTrue(executor.history().all { it.undone })
+            }
+            assertEquals(listOf("query_bills", "query_bills"), mcp.calls.map { it.first })
+        }
+    }
+
+    @Test fun credentialsNeverReturnToModelInToolCallsResultsOrValidationFailures() = runBlocking {
+        val token = "ledger-part\"two\\third=="
+        val tools = AgentToolRegistry(db) { YiMuMcpConfig(token = token) }
+        db.externalBillDao().insert(ExternalBillModel(source = YIMU, remoteId = "privateID", type = "expense",
+            time = System.currentTimeMillis(), category = json.toJson(mapOf("text" to token)), remark = key,
+            account = "Authorization: Bearer $key", bookName = "13800001234", tagsJson = json.toJson(listOf(key))))
+        for (mode in listOf("native", "react")) {
+            val inputs = listOf(obj("keyword" to token), obj("keyword" to key), obj())
+            for (args in inputs) {
+                if (mode == "native") enqueue(choice(obj("tool_calls" to listOf(call(BILLS, args.toString())))))
+                else enqueue(reply(obj("action" to "tool", "name" to BILLS, "args" to args).toString()))
+            }
+            enqueue(reply(if (mode == "native") "OK" else """{"action":"final","answer":"OK"}"""))
+            val events = AgentLoop(client(mode), tools).run("明细").toList()
+            assertEquals(AgentEvent.Finished, events.last())
+            val body = List(4) { next().toString() }.joinToString()
+            assertTrue("invalid_arguments" in body && "local_cache" in body)
+            for (hidden in listOf("ledger-part", "two\\", "third", "mock-credential", "slash", "Authorization",
+                "Bearer", "privateID", "1380000")) assertFalse(hidden in body)
+        }
+    }
+
+    @Test fun splitCredentialsNeverReachTheNextTurnAsIndividualTags() = runBlocking {
+        val modelKey = "firstModelSegment,secondModelSegment"
+        val ledgerKey = "firstLedgerSegment,secondLedgerSegment"
+        val at = System.currentTimeMillis()
+        val tags = (modelKey + "," + ledgerKey).split(",")
+        db.externalBillDao().insert(ExternalBillModel(source = YIMU, remoteId = "test", type = "expense",
+            time = at, category = "餐饮", tagsJson = json.toJson(tags + "咖啡")))
+        db.billInfoDao().insert(BillInfoModel(time = at, tags = ledgerKey, cateName = modelKey.replace(",", "-")))
+        FakeYiMuMcpServer().use { mcp ->
+            mcp.respond = { _, _ -> obj("bills" to listOf(
+                obj("bill_id" to "first", "type" to "income", "amount" to 10, "time" to at, "tags" to modelKey),
+                obj("bill_id" to "second", "type" to "income", "amount" to 10, "time" to at, "tags" to "咖啡,早餐")
+            )).toString() }
+            for (mode in listOf("native", "react")) for (online in listOf(true, false)) {
+                val model = AgentLlmClient(AgentProfile("DeepSeek", server.url("/v1").toString(), modelKey, "test", mode = mode))
+                val tools = AgentToolRegistry(db) {
+                    if (online) mcp.config() else YiMuMcpConfig(token = ledgerKey)
+                }
+                if (mode == "native") enqueue(choice(obj("tool_calls" to listOf(call(BILLS)))))
+                else enqueue(reply(obj("action" to "tool", "name" to BILLS, "args" to obj()).toString()))
+                enqueue(reply(if (mode == "native") "OK" else """{"action":"final","answer":"OK"}"""))
+                val events = AgentLoop(model, tools).run("查账").toList()
+                assertEquals(AgentEvent.Finished, events.last())
+                next()
+                val result = next().toString()
+                assertTrue("咖啡" in result)
+                if (online) assertTrue("早餐" in result)
+                tags.forEach { assertFalse(it in result) }
+            }
+        }
+    }
+
+    @Test fun middlePageMetadataCannotHideLinkedBillsFromTheModel() = runBlocking {
+        val at = System.currentTimeMillis()
+        val id = db.billInfoDao().insert(BillInfoModel(time = at, money = 10.0, state = BillState.Synced))
+        db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = id, action = "add_bill",
+            remoteBillId = "row-2", writeLogId = "receipt"))
+        FakeYiMuMcpServer().use { mcp ->
+            mcp.respond = { _, args ->
+                val offset = args["offset"].asInt
+                val row = obj("bill_id" to "row-$offset", "type" to "expense", "amount" to 10, "time" to at)
+                obj("bills" to listOf(row)).apply {
+                    when (offset) {
+                        0 -> addProperty("truncated", true)
+                        1 -> add("meta", obj("pagination" to obj("total" to 3, "has_more" to true, "next_offset" to 2)))
+                        else -> addProperty("truncated", false)
+                    }
+                }.toString()
+            }
+            val tools = AgentToolRegistry(db, RuleChangeValidator(db, DryRunEvaluator(hostJs)), mcp::config)
+            enqueue(choice(obj("tool_calls" to listOf(call(RECONCILE)))))
+            enqueue(reply("OK"))
+            assertEquals(AgentEvent.Finished, AgentLoop(client(), tools).run("巡检本月").toList().last())
+            assertEquals(listOf(0, 1, 2), mcp.calls.map { it.second["offset"].asInt })
+            next()
+            val tool = next()["messages"].asJsonArray.last().asJsonObject
+            val report = JsonParser.parseString(tool["content"].asString).asJsonObject
+            assertTrue(report["yimuOnline"].asBoolean)
+            assertEquals(0, report["summary"].asJsonObject["missingInYiMu"].asInt)
+            assertEquals(2, report["summary"].asJsonObject["yimuOnly"].asInt)
+        }
+    }
+
+    @Test fun eightParallelCallsShareTheSameLimitAsSequentialSteps() = runBlocking {
+        enqueue(choice(obj("tool_calls" to List(8) { call("list_catalog", index = it) })))
+        enqueue(reply("完成"))
+        val events = AgentLoop(client(), registry).run("读目录").toList()
+        assertEquals(8, events.filterIsInstance<AgentEvent.ToolRunning>().size)
+        assertEquals(AgentEvent.Finished, events.last())
+        assertTrue(db.ruleChangeAuditDao().list().isEmpty())
+    }
+
+    @Test fun geminiDeclaresAndRunsFinancialQueryWithRealCrossMonthComparison() = runBlocking {
+        FakeYiMuMcpServer().use { mcp ->
+            val tools = AgentToolRegistry(db, yimuConfig = mcp::config)
+            fun frame(part: JsonObject) = obj("candidates" to listOf(obj("content" to obj("parts" to listOf(part)))))
+            enqueue(frame(obj("functionCall" to obj("name" to STATS, "args" to obj("metric" to "compare_periods")))))
+            enqueue(frame(obj("text" to "支出减少了")), frame(obj("text" to "5 元")))
+            val events = AgentLoop(client(provider = "Gemini"), tools).run("对比").toList()
+            assertEquals("支出减少了5 元", events.filterIsInstance<AgentEvent.TextDelta>().joinToString("") { it.text })
+            val declarations = next()["tools"].asJsonArray.single().asJsonObject["functionDeclarations"].asJsonArray
+            assertTrue(declarations.map { it.asJsonObject.string("name") }.containsAll(listOf(RECONCILE, STATS, BILLS)))
+            val sent = next()["contents"].toString()
+            assertTrue("previous" in sent && "yimu_mcp" in sent && "10.0" in sent)
+        }
+    }
+
+    @Test fun cancellationClosesSocketDuringEveryLedgerToolNotOnlyTheCollector() = runBlocking {
+        for (tool in listOf(STATS, BILLS, RECONCILE)) {
+            ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { socket ->
+                val ready = CompletableDeferred<Unit>()
+                val peer = async(Dispatchers.IO) {
+                    socket.soTimeout = 4000
+                    socket.accept().use { connection ->
+                        connection.soTimeout = 4000
+                        val input = connection.getInputStream().bufferedReader()
+                        val output = connection.getOutputStream()
+                        fun step(status: Int, body: String, more: Int = 0) {
+                            var size = 0
+                            while (true) {
+                                val line = input.readLine() ?: error("early close")
+                                if (line.isEmpty()) break
+                                if (line.startsWith("Content-Length:", true)) size = line.substringAfter(":").trim().toInt()
+                            }
+                            repeat(size) { check(input.read() >= 0) }
+                            output.write(("HTTP/1.1 $status OK\r\nContent-Type: application/json\r\n" +
+                                "Content-Length: ${body.length + more}\r\n\r\n$body").toByteArray())
+                            output.flush()
+                        }
+                        step(200, """{"jsonrpc":"2.0","id":1,"result":{}}""")
+                        step(202, "")
+                        step(200, "{", more = 300)
+                        ready.complete(Unit)
+                        try { input.read() == -1 } catch (_: SocketException) { true }
+                    }
+                }
+                val tools = AgentToolRegistry(db) {
+                    YiMuMcpConfig("http://127.0.0.1:${socket.localPort}/mcp", "mock-ledger", enabled = true)
+                }
+                enqueue(choice(obj("tool_calls" to listOf(call(tool, if (tool == STATS) """{"metric":"overview"}""" else "{}")))))
+                val job = async(Dispatchers.IO) { AgentLoop(client(), tools).run("cancel").toList() }
+                withTimeout(4000) { ready.await() }
+                withTimeout(1500) {
+                    job.cancelAndJoin()
+                    assertTrue(peer.await())
+                }
+                assertTrue(job.isCancelled)
+            }
+        }
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test fun cancelDuringSseAfterCrossMonthQueryAndContinue() = runBlocking {
+        FakeYiMuMcpServer().use { mcp ->
+            val tools = AgentToolRegistry(db, yimuConfig = mcp::config)
+            enqueue(choice(obj("tool_calls" to listOf(call(STATS, """{"metric":"compare_periods"}""")))))
+            val head = "data: ${reply("支出")}\n\n"
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody(head + ":".repeat(16384) + "\n\ndata: [DONE]\n\n")
+                .throttleBody(8192, 2, TimeUnit.SECONDS))
+            val first = CompletableDeferred<Unit>()
+            val loop = AgentLoop(client(), tools)
+            val job = async(Dispatchers.IO) {
+                loop.run("对比").collect { if (it == AgentEvent.TextDelta("支出")) first.complete(Unit) }
+            }
+            withTimeout(4000) { first.await() }
+            withTimeout(1500) { job.cancelAndJoin() }
+            assertTrue(job.isCancelled)
+            assertEquals("compare_periods", mcp.calls.single().first)
+            enqueue(reply("next"))
+            assertEquals(AgentEvent.Finished, loop.run("继续").toList().last())
+        }
+    }
+
+    @Test fun hardCapEightRequestsEvenOnInfiniteToolCalls() = runBlocking {
+        repeat(8) { enqueue(choice(obj("tool_calls" to listOf(call("list_catalog"))))) }
         val events = AgentLoop(client(), registry).run("repeat").toList()
-        assertEquals(6, server.requestCount)
+        assertEquals(8, server.requestCount)
         assertEquals(AgentEvent.Failed("limit"), events.last())
     }
 

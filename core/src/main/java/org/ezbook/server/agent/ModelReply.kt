@@ -54,7 +54,7 @@ internal class ModelReply(private val thinking: Boolean) {
                 }
             }
         }
-        if (functions.size > 6 || body.length + thought.length > 256_000) throw AgentFailure("limit")
+        if (functions.size > AgentLoop.maxSteps || body.length + thought.length > 256_000) throw AgentFailure("limit")
     }
 
     private fun reasoning(piece: String, emit: (AgentDelta) -> Unit) {

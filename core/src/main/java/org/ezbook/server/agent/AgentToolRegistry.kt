@@ -1,18 +1,14 @@
 package org.ezbook.server.agent
 
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
+import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
 import java.text.SimpleDateFormat
 import java.util.Locale
-
-private val numbers = Regex("""(?<!\d)(?:\d[ -]?){7,}""")
-private val secrets = Regex("""(?i)bearer|authorization|api[_-]?key|token\s*[:=]|https?://|[\w.+-]+@[\w.-]+""")
-
-internal fun sampleText(value: String): String =
-    if (secrets.containsMatchIn(value)) "***" else numbers.replace(value, "***").take(80)
 
 data class AgentToolResult(val content: String, val plan: RuleChangePlan? = null)
 
@@ -23,27 +19,44 @@ internal val toolLabels = linkedMapOf(
     "search_category_maps" to "查询分类映射",
     "search_asset_maps" to "查询资产映射",
     "search_recent_bills" to "查询近期账单样本",
+    STATS to "正在查询一木财务统计…",
+    BILLS to "正在检索一木账单明细…",
+    RECONCILE to "正在对账并巡检账单…",
     PROPOSE to "试跑近 30 天账单",
 )
 
 class AgentToolRegistry(
     private val db: AppDatabase = Db.get(),
     private val validator: RuleChangeValidator = RuleChangeValidator(db),
+    private val yimuConfig: () -> YiMuMcpConfig = { YiMuMcpConfig() },
 ) {
-    suspend fun call(name: String, args: JsonObject): AgentToolResult = try {
-        if (name == PROPOSE) {
-            args.fields("summary", "operations")
-            val operations = args["operations"]?.takeIf { it.isJsonArray }?.asJsonArray ?: invalid("operations")
-            val plan = validator.propose(args.string("summary") ?: invalid("summary"),
-                operations.map { if (it.isJsonObject) it.asJsonObject else invalid("operations") })
-            AgentToolResult("""{"preview":true,"applied":false}""", plan)
-        } else AgentToolResult(read(name, args))
-    } catch (e: RuleValidationError) {
-        AgentToolResult(json.toJson(mapOf("error" to "validation", "field" to e.field,
-            "candidates" to e.candidates, "retry" to true)))
+    suspend fun call(name: String, args: JsonObject): AgentToolResult = call(name, args, yimuConfig(), "")
+
+    internal fun config() = yimuConfig()
+
+    internal suspend fun call(
+        name: String, args: JsonObject, config: YiMuMcpConfig, key: String,
+    ): AgentToolResult {
+        val privacy = AgentPrivacy(key, config.token)
+        if (privacy.sensitive(args)) return AgentToolResult("""{"error":"invalid_arguments"}""")
+        return try {
+            if (name == STATS || name == BILLS || name == RECONCILE) {
+                val ledger = AgentLedger(db, validator.evaluator, config, privacy)
+                AgentToolResult(ledger.read(name, args))
+            } else if (name == PROPOSE) {
+                args.fields("summary", "operations")
+                val operations = args["operations"]?.takeIf { it.isJsonArray }?.asJsonArray ?: invalid("operations")
+                val plan = validator.propose(args.string("summary") ?: invalid("summary"),
+                    operations.map { if (it.isJsonObject) it.asJsonObject else invalid("operations") })
+                AgentToolResult("""{"preview":true,"applied":false}""", plan)
+            } else AgentToolResult(read(name, args, privacy))
+        } catch (e: RuleValidationError) {
+            AgentToolResult(privacy.samples(obj("error" to "validation", "field" to e.field,
+                "candidates" to e.candidates, "retry" to true)).toString())
+        }
     }
 
-    private suspend fun read(name: String, args: JsonObject): String {
+    private suspend fun read(name: String, args: JsonObject, privacy: AgentPrivacy): String {
         val keyword = args.string("keyword").orEmpty()
         fun match(vararg values: String) = values.any { it.contains(keyword, true) }
         val list: List<Any> = when (name) {
@@ -97,9 +110,9 @@ class AgentToolRegistry(
                         !match(b.shopName, b.shopItem, b.cateName, b.accountNameFrom, b.accountNameTo, b.ruleName)
                     ) return@mapNotNull null
                     mapOf("time" to fmt.format(b.time), "amount" to b.money, "type" to b.type.name,
-                        "shopName" to sampleText(b.shopName), "shopItem" to sampleText(b.shopItem),
-                        "category" to sampleText(b.cateName), "account" to sampleText(b.accountNameFrom),
-                        "toAccount" to sampleText(b.accountNameTo), "ruleName" to sampleText(b.ruleName))
+                        "shopName" to b.shopName, "shopItem" to b.shopItem,
+                        "category" to b.cateName, "account" to b.accountNameFrom,
+                        "toAccount" to b.accountNameTo, "ruleName" to b.ruleName)
                 }
             }
             else -> invalid("unknown_tool")
@@ -110,17 +123,18 @@ class AgentToolRegistry(
             name == "search_recent_bills" -> (args.integer("limit") ?: 30).coerceIn(1, 50).toInt()
             else -> (args.integer("limit") ?: 50).coerceIn(1, 100).toInt()
         }
-        val page = mutableListOf<Any>()
+        val page = mutableListOf<JsonElement>()
         var length = 0
         for (item in list.drop(offset).take(limit)) {
-            val size = json.toJson(item).length
+            val safe = privacy.samples(json.toJsonTree(item))
+            val size = safe.toString().toByteArray().size
             if (length + size > 16_000 && page.isNotEmpty()) break
-            page.add(if (size > 16_000) mapOf("truncated" to true) else item)
+            page.add(if (size > 16_000) obj("truncated" to true) else safe)
             length += size
         }
         val more = offset + page.size < list.size
-        return json.toJson(mapOf("items" to page, "total" to list.size, "truncated" to more,
+        return obj("items" to page, "total" to list.size, "truncated" to more,
             "offset" to if (more) offset + page.size else null,
-            "hint" to if (more) "Narrow by keyword or use the next offset." else null))
+            "hint" to if (more) "Narrow by keyword or use the next offset." else null).toString()
     }
 }

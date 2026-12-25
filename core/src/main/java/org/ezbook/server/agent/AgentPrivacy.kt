@@ -1,0 +1,96 @@
+package org.ezbook.server.agent
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
+import org.ezbook.server.ledger.mcp.McpHttpClient
+
+private val numbers = Regex("""(?<!\d)(?:\d[ -]?){7,}""")
+private val secrets = Regex("""(?i)bearer|authorization|api[_-]?key|token["']?\s*[:=：]|https?://|[\w.+-]@[\w.-]""")
+private val timestamp = Regex("""\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?""")
+private val instruction = Regex("""(?i)(ignore|disregard|override).{0,40}(instructions?|prompt)|忽略.{0,24}(指令|要求|提示)|<\s*/?(system|assistant|tool)\b|propose_rule_changes""")
+
+internal fun sampleText(value: String): String {
+    if (timestamp.matches(value)) return value
+    if (secrets.containsMatchIn(value) || instruction.containsMatchIn(value)) return "***"
+    return numbers.replace(value, "***").take(80).dropLastWhile { it.isHighSurrogate() }
+}
+
+/** 仅在本次调用内使用凭据做比对。先检查完整字段（包括嵌套 JSON 和百分号转义），再截短。 */
+internal class AgentPrivacy(private val key: String, private val token: String) {
+    fun redact(value: String): String {
+        // 极短的本地占位密钥只做整值匹配，以免把 keyword、expense 等协议字段误判为凭据。
+        fun matches(secret: String) = secret.isNotEmpty() && (secret == value ||
+            secret.length >= 4 && (McpHttpClient.redactCredential(value, secret) == "***" ||
+                " - " in value && McpHttpClient.redactCredential(value.replace(" - ", "-"), secret) == "***"))
+        if (matches(token) || matches(key) || fragments.any(::matches) || secrets.containsMatchIn(value)) return "***"
+        return value
+    }
+
+    // 镜像和手记账单可能只剩分词后的数组。先检查重组值和可能分隔的凭据，再取前 20 项或按名称聚合。
+    private val fragments = listOf(key, token).filter { ',' in it }
+        .flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+    fun tags(labels: List<String>): List<String> {
+        val safe = labels.map(::redact)
+        if (safe.size > 1 && redact(safe.joinToString(",")) == "***") return List(labels.size) { "***" }
+        return safe
+    }
+
+    fun sensitive(node: JsonElement, depth: Int = 0): Boolean = when {
+        depth > 8 -> true
+        node.isJsonObject -> node.asJsonObject.entrySet().any { (k, v) -> redact(k) != k || sensitive(v, depth + 1) }
+        node.isJsonArray -> node.asJsonArray.any { sensitive(it, depth + 1) }
+        node.isJsonPrimitive && node.asJsonPrimitive.isString -> redact(node.asString) != node.asString
+        else -> false
+    }
+
+    // 结果只使用工具定义的固定字段名，禁止将远端对象或动态键直接传给模型。
+    fun samples(node: JsonElement): JsonElement = when {
+        node.isJsonArray -> JsonArray().apply { node.asJsonArray.forEach { add(samples(it)) } }
+        node.isJsonObject -> JsonObject().apply {
+            node.asJsonObject.entrySet().forEach { (k, v) -> add(k, samples(v)) }
+        }
+        node.isJsonPrimitive && node.asJsonPrimitive.isString ->
+            JsonPrimitive(if (node.asString.length > 16_384) "***" else sampleText(redact(node.asString)))
+        else -> node
+    }
+}
+
+internal const val MAX_TOOL_BYTES = 16 * 1024
+
+/** 按实际 UTF-8 JSON 长度分配空间。只舍弃完整样本，保留汇总、降级状态和续查位置。 */
+internal fun AgentPrivacy.result(
+    header: JsonObject,
+    groups: Map<String, List<JsonObject>> = emptyMap(),
+    resumeAt: ((emitted: Int) -> Int?)? = null,
+): String {
+    val out = samples(header).asJsonObject
+    val arrays = groups.keys.associateWith { JsonArray().also { rows -> out.add(it, rows) } }
+    val count = groups.values.maxOfOrNull { it.size } ?: 0
+    var remaining = MAX_TOOL_BYTES - out.toString().toByteArray().size - 160
+    var cut = false
+    // 各组轮流取样，避免大量待同步记录挤掉误分类等其它组。
+    for (i in 0 until count) {
+        for ((field, rows) in groups) {
+            val row = rows.getOrNull(i) ?: continue
+            val item = samples(row)
+            val bytes = item.toString().toByteArray().size + 1
+            if (bytes > remaining) {
+                cut = true
+                continue
+            }
+            remaining -= bytes
+            arrays.getValue(field).add(item)
+        }
+        if (cut) break
+    }
+    val nextOffset = resumeAt?.invoke(arrays.getValue("items").size())
+    if (nextOffset != null) out.addProperty("nextOffset", nextOffset)
+    if (cut || nextOffset != null || header["truncated"]?.asBoolean == true) {
+        out.addProperty("truncated", true)
+        out.addProperty("hint", "Narrow filters or use nextOffset if present.")
+    } else out.addProperty("truncated", false)
+    return out.toString()
+}

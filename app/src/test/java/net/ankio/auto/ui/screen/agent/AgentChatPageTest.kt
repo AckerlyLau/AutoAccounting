@@ -33,6 +33,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowToast
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
@@ -80,6 +81,74 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.field("agent:input").performTextInput("帮我调一下")
         compose.onNodeWithTag("agent:send").performClick()
         waitUntil { exists("agent:apply") }
+    }
+
+    private fun tool(name: String) {
+        val args = if (name == "query_yimu_stats") """{"metric":"compare_periods"}""" else "{}"
+        val call = """{"id":"t1","type":"function","function":{"name":"$name","arguments":${Gson().toJson(args)}}}"""
+        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"tool_calls":[$call]}}]}"""))
+    }
+
+    private fun example(resource: Int) {
+        val prompt = app.getString(resource)
+        compose.onNodeWithText(prompt).performScrollTo().performClick()
+        compose.field("agent:input").assertTextContains(prompt)
+    }
+
+    @Test fun bothFinanceExamplesPopulateTheDraftAndUseTheSameChat() {
+        open()
+        for ((name, resource) in listOf("query_yimu_stats" to R.string.agent_example_compare,
+            "reconcile_ledger" to R.string.agent_example_reconcile)) {
+            val before = license.requestCount
+            example(resource)
+            assertEquals(before, license.requestCount)
+            tool(name)
+            license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"本地缓存"}}]}"""))
+            compose.onNodeWithTag("agent:send").performClick()
+            waitUntil { exists("agent:send") }
+            compose.onNodeWithText("本地缓存").assertExists()
+            assertTrue(license.takeRequest().body.readUtf8().contains(app.getString(resource)))
+            assertTrue(license.takeRequest().body.readUtf8().contains("local_cache"))
+            compose.onNodeWithTag("agent:clear").performClick()
+        }
+    }
+
+    @Test fun eachLedgerLookupShowsProgressAndStopsWithoutAFollowUpRequest() {
+        open()
+        PrefManager.yimuMcpEnabled = true
+        PrefManager.yimuMcpUrl = license.url("/mcp").toString()
+        for ((name, status) in listOf("query_yimu_stats" to R.string.agent_stats,
+            "query_yimu_bills" to R.string.agent_bills, "reconcile_ledger" to R.string.agent_reconcile)) {
+            PrefManager.yimuMcpToken = "mock-$name"
+            tool(name)
+            license.enqueue(MockResponse().setBody("""{"id":1,"jsonrpc":"2.0","result":{}}"""))
+            license.enqueue(MockResponse().setResponseCode(202))
+            license.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val before = license.requestCount
+            compose.field("agent:input").performTextInput("巡检")
+            compose.onNodeWithTag("agent:send").performClick()
+            waitUntil { license.requestCount == before + 4 }
+            compose.onNodeWithText(app.getString(status)).assertExists()
+            compose.onNodeWithTag("agent:stop").performClick()
+            waitUntil { exists("agent:send") }
+            compose.onNodeWithText(app.getString(status)).assertDoesNotExist()
+            assertEquals(before + 4, license.requestCount)
+        }
+        sendProposal()
+    }
+
+    @Test fun stopAfterFirstFinancialSseChunkAllowsNewMessage() {
+        open()
+        example(R.string.agent_example_compare)
+        tool("query_yimu_stats")
+        val frame = """data: {"choices":[{"delta":{"content":"对比结果"}}]}""" + "\n\n"
+        license.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+            .setBody(frame + ":".repeat(16384) + "\n\ndata: [DONE]\n\n").throttleBody(8192, 3, TimeUnit.SECONDS))
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { compose.onAllNodesWithText("对比结果").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("agent:stop").performClick()
+        waitUntil { exists("agent:send") }
+        sendProposal()
     }
 
     @Test fun contextualPromptModelChipAndVoiceUnavailable() {

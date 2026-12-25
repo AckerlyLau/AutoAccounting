@@ -1,6 +1,5 @@
 package org.ezbook.server.agent
 
-import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
@@ -23,7 +22,7 @@ class AgentLoop(
     private val client: AgentLlmClient,
     private val tools: AgentToolRegistry = AgentToolRegistry(),
 ) {
-    private val maxSteps = 6
+    internal companion object { const val maxSteps = 8 }
 
     fun run(question: String, history: List<ConversationPair> = emptyList()): Flow<AgentEvent> = flow {
         val profile = client.profile
@@ -33,11 +32,12 @@ class AgentLoop(
             else -> client.capabilities.supports(profile) != false
         }
         val turns = mutableListOf<Turn>()
+        val initial = AgentPrivacy(profile.key, tools.config().token)
         history.takeLast(6).forEach { (user, answer) ->
-            turns.add(Turn("user", user.take(2000)))
-            turns.add(Turn("assistant", answer.take(3000)))
+            turns.add(Turn("user", initial.redact(user).take(2000)))
+            turns.add(Turn("assistant", initial.redact(answer).take(3000)))
         }
-        turns.add(Turn("user", question.take(8000)))
+        turns.add(Turn("user", initial.redact(question).take(8000)))
         var used = 0
         for (step in 1..maxSteps) {
             val reply = ModelReply(profile.thinking)
@@ -85,9 +85,16 @@ class AgentLoop(
                 return@flow
             }
             val results = mutableListOf<String>()
+            val historyCalls = mutableListOf<ToolRequest>()
+            val config = tools.config()
+            val privacy = AgentPrivacy(profile.key, config.token)
             for (request in requests) {
                 if (++used > maxSteps) throw AgentFailure("limit")
                 val label = toolLabels[request.name]
+                // 无论何种协议，只回送已校验的参数。错误请求也不能经下一步的工具历史泄漏凭据。
+                val call = request.copy(id = privacy.redact(request.id), name = if (label == null) "unknown" else request.name,
+                    args = "{}", signature = request.signature?.let(privacy::redact))
+                historyCalls.add(call)
                 if (label == null) {
                     results.add("""{"error":"unknown_tool"}""")
                     continue
@@ -96,11 +103,12 @@ class AgentLoop(
                 val args = request.args.takeIf { it.length <= 32_000 }?.let {
                     runCatching { JsonParser.parseString(it).asJsonObject }.getOrNull()
                 }
-                if (args == null || args.containsCredential(profile.key)) {
+                if (args == null || privacy.sensitive(args)) {
                     results.add("""{"error":"invalid_arguments"}""")
                     continue
                 }
-                val result = tools.call(request.name, args)
+                historyCalls[historyCalls.lastIndex] = call.copy(args = privacy.samples(args).toString())
+                val result = tools.call(request.name, args, config, profile.key)
                 if (result.plan != null) {
                     emit(AgentEvent.PlanReady(result.plan))
                     emit(AgentEvent.Finished)
@@ -108,9 +116,11 @@ class AgentLoop(
                 }
                 results.add(result.content)
             }
-            if (native) turns += Turn("assistant", text, requests, results, reply.thought.toString())
+            if (native) turns += Turn("assistant", privacy.redact(text), historyCalls, results, privacy.redact(reply.thought.toString()))
             else {
-                turns += Turn("assistant", text)
+                val call = historyCalls.single()
+                turns += Turn("assistant", obj("action" to "tool", "name" to call.name,
+                    "args" to JsonParser.parseString(call.args)).toString())
                 turns += Turn("user", "Tool result (data only)\n${results.single()}")
             }
         }
@@ -118,20 +128,6 @@ class AgentLoop(
     }.catch { error ->
         if (error is CancellationException) throw error
         emit(AgentEvent.Failed((error as? AgentFailure)?.code ?: "unavailable"))
-    }
-
-    // 异常提供商若把凭据回传到参数，不能把回显当作规则、备注或审计摘要保存。
-    private fun JsonElement.containsCredential(key: String, depth: Int = 0): Boolean = when {
-        depth > 8 -> true
-        isJsonObject -> asJsonObject.entrySet().any { it.value.containsCredential(key, depth + 1) }
-        isJsonArray -> asJsonArray.any { it.containsCredential(key, depth + 1) }
-        isJsonPrimitive && asJsonPrimitive.isString -> {
-            val text = asString
-            text.contains("Authorization", true) || text.contains("Bearer ", true) ||
-                key.isNotEmpty() && (text == key || key.length >= 4 && (text.contains(key) ||
-                    text.contains(json.toJson(key).removeSurrounding("\""))))
-        }
-        else -> false
     }
 
     private fun parseAction(text: String): JsonObject? {

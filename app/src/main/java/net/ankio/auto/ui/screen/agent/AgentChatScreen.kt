@@ -85,7 +85,10 @@ internal fun AgentChatScreen(vm: AgentChatViewModel, back: () -> Unit, settings:
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ThemeText(stringResource(R.string.agent_welcome), text.title3, color.onSurface)
                     ThemeText(stringResource(R.string.agent_privacy), text.body2, color.onSurfaceVariant)
-                    listOf(R.string.agent_example_rule, R.string.agent_example_asset).forEach { example ->
+                    listOf(
+                        R.string.agent_example_rule, R.string.agent_example_asset,
+                        R.string.agent_example_compare, R.string.agent_example_reconcile,
+                    ).forEach { example ->
                         val prompt = stringResource(example)
                         ThemeText(prompt, text.body1, color.primary, Modifier.clip(corner).background(color.surfaceContainer)
                             .clickable { vm.input = prompt }.padding(14.dp))
@@ -115,6 +118,9 @@ internal fun AgentChatScreen(vm: AgentChatViewModel, back: () -> Unit, settings:
                 "search_category_rules" -> R.string.agent_rules
                 "search_asset_maps", "search_category_maps" -> R.string.agent_maps
                 "search_recent_bills" -> R.string.agent_samples
+                "query_yimu_stats" -> R.string.agent_stats
+                "query_yimu_bills" -> R.string.agent_bills
+                "reconcile_ledger" -> R.string.agent_reconcile
                 "propose_rule_changes" -> R.string.agent_dry_run
                 else -> R.string.loading
             }
