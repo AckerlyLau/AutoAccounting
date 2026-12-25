@@ -1,12 +1,13 @@
-![AutoAccounting](https://socialify.git.ci/AutoAccountingOrg/AutoAccounting/image?description=1&font=Bitter&forks=1&issues=1&logo=https%3A%2F%2Fcdn.jsdelivr.net%2Fgh%2FAutoAccountingOrg%2FAutoAccounting%404.0.1-Stable.20260216_0950%2Flogo%2Fapple-touch-icon.png&name=1&owner=1&pattern=Circuit%20Board&pulls=1&stargazers=1&theme=Auto)
+# AutoAccounting · 独立自用定制版（Android 15+ / 一木记账优化）
+
+> [!NOTE]
+> 本仓库是从开源项目 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting) Fork 而来的**独立自用分支（`custom`）**，现已脱离上游主线代码同步，**仅保留对上游云规则库（QuickJS 规则引擎）的兼容**。<br />
+> 项目重点针对 **Android 15+ 高版本非 Root 机型** 与 **一木记账** 使用场景进行长期精简、隐私加固与深度功能定制。
 
 <p align="center">
-  <b>AutoAccounting · Android 15+ 定制版</b><br />
-  <code>custom</code> 分支通过通知、短信和无障碍截图识别账单。支持本地规则和可选的 AI 辅助，无需 Root 或修改其他应用。
-</p>
-
-<p align="center">
-  <a href="https://ez-book.org/">📖 文档</a> • <a href="https://github.com/AutoAccountingOrg/AutoAccounting/issues">🐛 反馈</a> • <a href="https://github.com/orgs/AutoAccountingOrg/projects/1/views/2">📋 路线图</a>
+  <a href="https://github.com/AckerlyLau/AutoAccounting/releases">📦 下载 Release</a> •
+  <a href="ARCHITECTURE.md">🏗️ 架构文档</a> •
+  <a href="https://github.com/AutoAccountingOrg/AutoAccounting">🔗 原开源项目</a>
 </p>
 
 ---
@@ -18,88 +19,49 @@
 | ![image.png](assets/image_1771222480028_375268c1.png) | ![image.png](assets/image_1771222526926_c1ac91fa.png) | ![image.png](assets/image_1771222597800_30025ab3.png) |
 | ![image.png](assets/image_1771222779211_4868be41.png) | ![image.png](assets/image_1771222817301_36da5586.png) | ![image.png](assets/image_1771222865814_511ec9f6.png) |
 
-## ✨ 核心功能
+## ✨ 相对原版的核心定制
 
-| 功能                | 说明                                                                                       |
-|-------------------|------------------------------------------------------------------------------------------|
-| 🖥️ **屏幕识别（OCR）** | 通过无障碍服务截图，支持手动识别、双击背部和已记住页面自动识别 |
-| 📥 **通知与短信** | 按授权读取支付提醒，结合白名单、关键词和规则筛选账单 |
-| 🧠 **规则驱动记账**     | 通过自定义规则自动识别消费与收入信息，支持关键词匹配、正则表达式、金额提取等多种配置方式                                             |
-| 🤖 **AI 智能辅助**    | 集成 AI 识别技术，智能解析短信、推送、截图等内容，支持自动补全、智能纠错与分类建议                                              |
-| 🔐 **数据与备份** | 账单库保存在应用私有目录。系统云备份和设备迁移已关闭，换机前请在应用内导出并妥善保存 .pk 备份 |
+| 维度 | 定制内容 |
+|---|---|
+| 📱 **面向高版本安卓机（Android 15+）** | 全模块 `minSdk = 35`、仅保留 `arm64-v8a`；彻底移除 Xposed / LSPatch / Root / Shell 与旧系统兼容代码；禁用 V1 签名 |
+| 🔋 **低打扰后台与保活** | 默认关闭常驻 1px 透明悬浮窗（消除系统「正在其他应用上方显示」提醒）；新增「隐藏后台（最近任务）」与「无前台服务保活模式」（同进程浮窗宿主，可随时切回前台服务） |
+| 📒 **面向一木记账优化** | 补齐一木转账与信用卡还款的账本（`bookName`）与标签（`tags`）参数；持续规划一木本地 MCP 深度读写、历史账单回读与 AI 退款自动关联 |
+| 🔐 **隐私与安全加固** | 彻底移除 Bugly 上报与自动应用更新打扰；关闭系统云备份与设备迁移（`allowBackup=false`），保留应用内 `.pk` 手动备份与本地异常日志；本地服务严格锁定 `127.0.0.1` + 每次启动随机令牌校验 |
+| ⚡ **识账与性能提速** | 兼容上游 QuickJS 云规则库；AI 默认关思考模式加速识账并清洗 Markdown 围栏；卡尾号本地映射前置于 AI；配置同步合并为单次原子批处理 |
 
-启用远程 AI 服务后，识别所需的内容会发送给你配置的服务商。同步到记账软件时，应用会将账单字段交给所选软件。
+## 📥 账单采集与支持软件
 
-## 💸 支持的记账软件
+- **采集方式（免 Root）**：通知监听、银行/支付短信、无障碍截图 OCR（支持手动、磁贴、记忆页面自动触发与双击背部触发）。
+- **记账软件适配**：重点优化 **[一木记账](https://www.yimuapp.com/)**，同时保留本地账本、钱迹、一羽记账、小星记账的公开接口适配。
 
-自动记账是一个**账单信息采集插件**，需要配合专业记账软件使用才能实现完整的记账流程。目前支持：
+> 启用远程 AI 识账/分析时，仅会将必要的待识别内容发送给你自行配置的 AI 服务商。
 
-|                             软件名称                             |  兼容版本   |              备注              |
-|:------------------------------------------------------------:|:-------:|:----------------------------:|
-|               [钱迹记账](https://www.qianji.app/)                | 4.1.0+  | 使用公开记账接口 |
-| [一羽记账](https://www.coolapk.com/apk/com.github.nicekid1.yiyu) | v6.3.2+ |              —               |
-|               [一木记账](https://www.yimuapp.com/)               |    —    | 转账和还款支持账本与标签 |
-|    [小星记账](https://www.coolapk.com/apk/com.xstar.chenzhuo)    | v3.5.0+ |              —               |
+## 🗺️ 自用演进路线
 
-> 受限于各个软件的接口实现方式，功能支持情况有所不同，详见
-> 👉 [记账软件选择](https://www.ez-book.org/%E7%94%A8%E6%88%B7%E6%89%8B%E5%86%8C/%E5%87%86%E5%A4%87%E5%B7%A5%E4%BD%9C/%E8%AE%B0%E8%B4%A6%E8%BD%AF%E4%BB%B6%E9%80%89%E6%8B%A9.md)
+- **Phase 1（已完成）**：移除 Xposed/Root/旧版兼容、`minSdk = 35`、本地通信与隐私加固、卡尾号前置映射、一木参数补齐。
+- **Phase 2A（计划中）**：彻底移除本地 52045 HTTP 层（下线 Ktor/Netty 与 `:client`），演进为进程内直连 `:core` 架构与 `Flow` 流式输出。
+- **Phase 2B（计划中）**：接入一木记账本地 MCP（双向读写/目录同步/历史回读）+ Excel/CSV 增量导入 + 本地粗筛与 AI 二次裁决的自动退款关联。
+- **Phase 3（计划中）**：基于统一账本的跨月 AI 财务分析、消费洞察与自动对账。
 
-## 🚀 快速开始
+## ⬇️ 下载与安装
 
-1. 在 Android 15 或更高版本的 arm64 设备上安装定制版，按引导完成悬浮窗等权限设置。
-2. 按需授予通知使用权和短信权限。使用 OCR 时，在系统无障碍设置中开启对应服务。
-3. 选择目标记账软件，配置识别规则和同步选项。可从快捷设置磁贴或桌面快捷方式触发 OCR。
-4. 根据设备选择保活方式。无前台服务模式保留同进程账单浮窗，双击背部常驻监听需要前台服务。
+- 前往本仓库 [Releases](https://github.com/AckerlyLau/AutoAccounting/releases) 下载 `arm64-v8a` 正式签名 APK（要求 Android 15+）。
+- 后续同一分支发布的正式 Release 均使用同一签名证书，可直接覆盖安装保留本地数据与权限。
+- 备份兼容：支持应用内 `.pk`（v203）/ Room DB v21 备份与恢复（换机前请手动导出 `.pk` 并妥善保存）。
 
-## ⬇️ 上游版本下载
+## 🛠️ 本地编译
 
-以下链接指向上游版本。定制版请使用本分支的构建产物。
-
-|                                                                           版本                                                                            |                说明                 |
-|:-------------------------------------------------------------------------------------------------------------------------------------------------------:|:---------------------------------:|
-| [Canary](https://cloud.ankio.net/%E8%87%AA%E5%8A%A8%E8%AE%B0%E8%B4%A6/%E8%87%AA%E5%8A%A8%E8%AE%B0%E8%B4%A6/%E7%89%88%E6%9C%AC%E6%9B%B4%E6%96%B0/Canary) | 每隔 3 小时自动构建，可能有新功能或 bug 修复，不保证可用性 |
-|   [Beta](https://cloud.ankio.net/%E8%87%AA%E5%8A%A8%E8%AE%B0%E8%B4%A6/%E8%87%AA%E5%8A%A8%E8%AE%B0%E8%B4%A6/%E7%89%88%E6%9C%AC%E6%9B%B4%E6%96%B0/Beta)   |  测试版本，已通过小规模测试，具备高可用性，但仍可能存在 BUG  |
-| [Stable](https://cloud.ankio.net/%E8%87%AA%E5%8A%A8%E8%AE%B0%E8%B4%A6/%E8%87%AA%E5%8A%A8%E8%AE%B0%E8%B4%A6/%E7%89%88%E6%9C%AC%E6%9B%B4%E6%96%B0/Stable) |           稳定版本，只修复 bug            |
-
-## 🔍 常见问题自查
-
-> [!TIP]
-> 遇到问题时，请按以下步骤排查：
-> 1. 检查数据中是否有相关的支付数据（没有可能是 bug）
-> 2. 支付数据未被规则匹配？检查规则页面是否有对应规则（没有规则可长按首页更新按钮强制更新）
-> 3. 有对应规则还没匹配上？检查日志是否报错（有报错请反馈 GitHub Issue）
-> 4. 一切正常仍无法识别？点击数据页面的上传按钮上传数据到云端等待适配
-
-## 🛠️ 编译步骤
-
-在当前仓库的 `custom` 分支使用 JDK 21、Android SDK 37.1 和 Build-Tools 37.0.0。
+环境要求：JDK 21、Android SDK 37.1、Build-Tools 37.0.0。
 
 ```bash
 git submodule update --init --recursive
+./gradlew :server:testDebugUnitTest :client:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest
 ./gradlew :app:assembleRelease
 ```
 
-使用 [Android Studio](https://developer.android.com/studio) 打开项目，等待自动配置完成后，点击菜单
-`Build` → `Build Bundle(s) / APK(s)` → `Build APK(s)`。
+## 🙏 致谢与许可
 
-## 🎉 参与贡献
+本项目 Fork 自 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting)，感谢原作者 [Ankio](https://www.ankio.net) 及开源社区的卓越贡献。
 
-我们诚挚邀请开发者与用户参与到自动记账项目中来！
-
-- 🐛 **提交 Issue**：反馈使用问题或建议新功能
-- 🔧 **发起 Pull Request**：改进代码逻辑或完善文档
-- 📁 **分享规则配置**：帮助更多用户优化使用体验
-
-> [!IMPORTANT]
-> 提交代码/PR 前请**务必**先阅读 [贡献指南](CONTRIBUTING.md)。
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=AutoAccountingOrg/AutoAccounting&type=Date&theme=dark" />
-  <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=AutoAccountingOrg/AutoAccounting&type=Date" />
-  <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=AutoAccountingOrg/AutoAccounting&type=Date" />
-</picture>
-
-## 📝 License
-
-Copyright © 2026 [Ankio](https://www.ankio.net).<br />
-This project is [GPL3.0](https://github.com/AutoAccountingOrg/AutoAccounting/blob/master/LICENSE) licensed.
+Copyright © 2026 [Ankio](https://www.ankio.net) & AutoAccounting Custom Contributors.<br />
+This project is licensed under the [GPL-3.0 License](LICENSE).

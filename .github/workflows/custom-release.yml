@@ -163,20 +163,27 @@ jobs:
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           generate_release_notes: true
           body: |
-            基于 `compose-ui-modular`（Jetpack Compose + Miuix / Material 3）定制构建。
+            独立自用定制分支（Fork 自 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting) `custom` 分支），面向 **Android 15+ 非 Root 机型** 与 **一木记账** 专项优化，保留对上游云规则库的兼容。
 
-            ### 定制改动摘要
-            - **后台与保活（设置 → 系统设置 → 后台与保活）**：
-              - 关闭常驻 1px 透明悬浮窗保活（默认关闭，消除系统「正在其他应用上方显示」常驻提醒）
-              - 新增「隐藏后台」（在最近任务中隐藏卡片，即时生效）
-              - 新增「无前台服务保活模式」（进程级本地 52045 服务 + 同进程 Compose 浮窗宿主，可随时切回前台服务）
-            - 最低支持 Android 15，使用通知、短信与无障碍截图识别，保留双击背部触发。
-            - 本地服务仅监听回环地址，使用进程级随机令牌。关闭系统备份与设备迁移，保留手动备份和本地异常日志。
-            - 批量同步配置，优先按卡尾号映射账户，兼容 AI 返回的 Markdown，补齐一木转账和还款的账本及标签。
+            ### 本版核心改动（Phase 1）
+            - **高版本安卓精简（`minSdk = 35`）**：
+              - 彻底移除 `:hook` / Xposed / LSPatch / Root / Shell 子模块、`WorkMode` 分支与旧版系统兼容代码，仅保留 `arm64-v8a`，关闭 V1 签名
+              - 保留通知、短信、无障碍 OCR 截图识别与双击背部触发
+            - **后台与低打扰保活（设置 → 系统设置 → 后台与保活）**：
+              - 默认关闭常驻 1px 透明悬浮窗保活（消除系统「正在其他应用上方显示」提醒）
+              - 支持「隐藏后台（最近任务）」与「无前台服务保活模式」（同进程 Compose 浮窗宿主，可随时切回前台服务）
+              - 修复前台服务模式冷启动时首页状态卡短暂误报未运行的竞态
+            - **隐私与本地通信加固**：
+              - 彻底移除 Bugly，关闭系统云备份与设备迁移（`allowBackup=false`），保留应用内 `.pk` 手动备份与本地异常日志
+              - 本地 52045 服务锁定 `127.0.0.1`，全模式强制校验回环来源与每次启动随机生成的 `Authorize` 令牌
+            - **识账与一木记账优化**：
+              - 补齐一木记账转账与信用卡还款的 `bookName` 与 `tags` 参数
+              - 新增 `/setting/setBatch` 一次原子同步全部配置，卡尾号本地映射前置于 AI，兼容清洗 AI 返回的 Markdown 围栏
 
             ### 构建信息
             - Package ID: `net.ankio.auto`
             - Version: `${{ steps.meta.outputs.version_name }}` (`${{ steps.meta.outputs.version_code }}`)
+            - Min / Target SDK: `35` (Android 15) / `36` · ABI: `arm64-v8a`
             - Signing: `${{ steps.sign.outputs.signed_with }}`
             - Backup Compatibility: `.pk` version `203` / Room DB `v21`
           files: |
