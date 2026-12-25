@@ -97,7 +97,7 @@ jobs:
           echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
-        run: ./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest :test:test --no-daemon
 
       - name: Prepare release signing keystore
         id: sign
@@ -165,28 +165,28 @@ jobs:
           body: |
             独立自用定制分支（Fork 自 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting) `custom` 分支），面向 **Android 15+ 非 Root 机型** 与 **一木记账** 专项优化，保留对上游云规则库的兼容。
 
-            ### 本版核心改动（v4.0.2-custom.4 实机体验优化与止血修复）
-            - **彻底消除「正在其他应用上方显示」误弹与 `CoreService` 假重启**：
-              - 非交互气泡提示（记账成功/提醒/报错）统一改用 Android 原生 `Toast`，不再触发系统悬浮窗提醒，保留交互式倒计时浮条与编辑弹窗
-              - 修复 `CoreService.restart()` 假重启问题：设置页开关「1px 保活悬浮窗」与「双击背部触发 OCR」改为热刷新运行中的子服务立即生效；双击背部默认关闭且非手动触发时不再弹无障碍报错浮窗或跳转系统设置
-            - **一木 MCP 已同步账单原地更新、防死锁解绑与可选联动删单**：
-              - 修改已通过 MCP 同步到一木的收支账单并保存时，自动调用 `update_bill` 原地更新（仅标签变化时补调 `set_bill_tags`），不再报错拦截或重复记账
-              - 明确确认远端账单已在一木手动删除时自动解除关联，并在「MCP 写入与撤销记录」页新增拒撤后的一键「解除关联」出口，彻底根治死锁
-              - 账单页删除已同步账单时支持可选勾选「同时删除一木中对应的账单」（默认仅删本地），并强化回执目标 ID、嵌套状态冲突与凭据脱敏校验
-            - **原生左右拉窗换页动画、MCP 脱敏诊断日志与上游更新清理**：
-              - `NavHost` 默认 700ms 淡入淡出替换为 280ms/260ms 左右视差推拉动画（兼容 Android 15+ 预测性返回手势，底部 3 Tab 保持直切）
-              - 补齐一木 MCP 分阶段连接/读超时、拒连、HTTP 状态码、目录同步、哨兵补拉与退款执行的结构化脱敏诊断日志（严禁输出 Token 与账单正文）
-              - 停用上游 `cloud.ankio.net` 应用 APK 更新检查（消除日志 HTTP 500 报错，手动检查直达本 Fork GitHub Releases），完整保留上游云规则库自动更新
+            ### 本版核心改动（v4.0.2-custom.5 · Phase 2C + Phase 3A + Phase 3B）
+            - **Phase 2C · 一木 MCP 唯一事实来源与短期上下文缓存**：
+              - 启用一木 MCP 且服务在线时，账单页、首页最近账单与月度收支卡片直接以一木 MCP 为权威读源，融合本地待编辑/待同步记录与商户/商品识别上下文；离线自动平滑降级本地镜像并展示重试提示
+              - 支持直接原地编辑、删除一木端既有账单而不写入伪本地记录；退款候选粗筛严格界定在线窗口与离线回退边界
+              - 新增已同步本地账单短期缓存自动清理（默认保留 30 天，支持切 7 天；仅裁剪旧已同步组，永久保护待编辑、未确认新增与退款关联账单）
+            - **Phase 3A · 内置 AI 规则调优助手、双模型配置、安全护栏与一键回滚**：
+              - 首页、映射页与 AI 设置页直达统一「AI 账务助手」会话页，内置系统原生语音输入与顶部模型胶囊；支持复用记账 AI 或独立配置跨服务商强模型，独立控制思考模式并一键探测连通性与原生 `tools` 能力
+              - 自研轻量 `AgentLoop`（兼容 OpenAI / Gemini、原生工具调用与 JSON ReAct 自动降级、SSE 流式推理块与即时停止中断）；修复规则生成仅加载已启用分类规则，沉淀前后端共用确定性规则编译器 `CategoryRuleCompiler`
+              - 4 道确定性校验护栏 + QuickJS 隔离沙盒近 30~90 天 Dry-Run 影响预演；Diff 确认卡片支持逐项勾选后事务落库，Room `v22 → v23` 新增 `rule_change_audit` 审计表，支持整批幂等回滚与可选近 7 天一木历史分类修正
+            - **Phase 3B · 财务查账、跨期分析与五维对账巡检**：
+              - 同一会话窗口新增 3 个严格只读工具：`query_yimu_stats`（总览/分类/时间/标签/预算/跨期对比/待办/债务/报销/投资 10 项统计）、`query_yimu_bills`（多条件分页检索明细）与 `reconcile_ledger`（待同步、一木缺失、金额/分类漂移、一木独有与疑似误分类巡检）
+              - 巡检定位的疑似误分类账单可在同一轮对话直接串联规则调优草案与试跑预览；全链路严格凭据与敏感字段脱敏并限制 16 KiB UTF-8 输出，离线诚实降级本地缓存并标明独有指标不可用
 
-            ### 前序里程碑（Phase 2A + 2B + Android 17 BAL 修复）
-            - 进程内直连 `:core` 单 DEX 架构（约 30.6 MB）、一木本地 MCP 全 25 工具集成、三开关通知哨兵与新单复核、AI 退款二次语义匹配、Android 17 / ColorOS 17 后台进程内账单直达与 URI 防假同步
+            ### 前序里程碑（Phase 1 + 2A + 2B + Android 17 实机优化）
+            - Android 15+ 非 Root 单 DEX 架构（`minSdk = 35`、`arm64-v8a`、约 31 MB）、一木本地 MCP 全 25 工具集成、三开关通知哨兵与新单复核、AI 退款二次语义匹配、原生 Toast 消除悬浮窗提醒、左右视差拉窗换页动画、MCP 脱敏诊断日志与已同步账单原地更新/防死锁解绑
 
             ### 构建信息
             - Package ID: `net.ankio.auto`
             - Version: `${{ steps.meta.outputs.version_name }}` (`${{ steps.meta.outputs.version_code }}`)
             - Min / Target SDK: `35` (Android 15) / `36` · ABI: `arm64-v8a`
             - Signing: `${{ steps.sign.outputs.signed_with }}`
-            - Backup Compatibility: `.pk` version `203` / Room DB `v22`（兼容 v21 旧备份自动无损迁移）
+            - Backup Compatibility: `.pk` version `203` / Room DB `v23`（兼容 v21 / v22 旧备份自动无损迁移）
           files: |
             dist/*.apk
             dist/SHA256SUMS.txt
