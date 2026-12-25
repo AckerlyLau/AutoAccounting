@@ -74,7 +74,7 @@ class RuleManageViewModelTest {
         assertEquals(1, back.remove(0).conditions.size)
         assertEquals("common.isTimeInRange('1:0','2:30',time)", RuleConditions.time("1:0", "2:30", fmt)["js"])
         assertEquals("type === 'Income'", RuleConditions.billType(true, "收入", fmt)["js"])
-        assertEquals("shopItem.match(/a.b/)", RuleConditions.text("shopItem", true, "a.b", "x", fmt)!!["js"])
+        assertEquals("new RegExp(\"a.b\").test(shopItem)", RuleConditions.text("shopItem", true, "a.b", "x", fmt)!!["js"])
     }
 
     @Test fun description() {

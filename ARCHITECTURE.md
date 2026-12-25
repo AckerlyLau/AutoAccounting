@@ -63,6 +63,13 @@ flowchart TD
 
 `AiAPI.requestStreamFlow` 收集时调用提供商，按原样传递文本片段和错误。旧回调由同一 Flow 驱动。分析任务按起止时间防重，启动时恢复待处理任务，超过 30 分钟未更新的未完成任务标为失败。报告无法提取 JSON 对象时重试一次。
 
+## 规则调优助手
+
+- 首页、映射分段页和 AI 设置进入同一聊天页。会话只存在于页面的 ViewModel，系统语音识别结果先填入输入框。独立助手配置和记账服务商配置分别解析。助手密钥仅在 MMKV 持久化，手动备份包含该文件，端点与模型的能力缓存只存摘要和布尔值。
+- `AgentLoop` 限制六步，支持 OpenAI 兼容接口、Gemini、原生工具调用及 JSON ReAct。只读工具返回目录、结构化规则、映射和脱敏样本。模型没有应用、回滚或直接访问一木的工具。
+- 编辑器和助手共用 `CategoryRuleCompiler`。`RuleChangeValidator` 拒绝脚本字段并校验目录、方向和正则。`DryRunEvaluator` 在 QuickJS 中试跑，按优先级比较近 30 天识别记录与一木镜像。用户勾选后，`RuleChangeExecutor` 在事务内重验选中操作、写入记录和前后快照。后续修改过的记录不能被旧快照覆盖。
+- 近七天的一木修正另行确认，回读远端后只更新分类。撤销账单写入使用 MCP 审计页，规则回滚仅恢复规则及映射。
+
 ## 记账出口
 
 `AppAdapterManager` 桥接偏好、信用账户判断、账本数量查询和 URI 调起。适配器返回成功后，宿主更新同步状态。内置账本直接确认本地记录，钱迹、一羽和小星使用各自的 URI 协议。一木默认也使用 URI，转账和还款会保留非空账本名与标签。
@@ -97,13 +104,13 @@ flowchart TD
 
 ## 存储、安全与备份
 
-- Room 使用 `org.ezbook.server.db.AppDatabase` v22，保留 v21 的 14 张表并新增外部账单、退款匹配、写入审计和同步状态表，兼容原有实体、迁移和 `core/schemas/` 中的快照。宿主偏好通过 `SettingAPI.setBatch` 完整校验后一次写入。
+- Room 使用 `org.ezbook.server.db.AppDatabase` v23，保留 v22 的 18 张表并新增规则变更审计表，兼容原有实体、迁移和 `core/schemas/` 中的快照。宿主偏好通过 `SettingAPI.setBatch` 完整校验后一次写入。
 - `BackupFileManager` 保持 `.pk` v203，直接调用 `DatabaseAPI.export/import` 处理 `auto.db`。文件操作由互斥锁串行化。导出使用 `VACUUM INTO` 创建快照，在副本中清除日志并压缩。导入先在暂存副本上检查数据库身份、执行迁移，并让 Room 按真实的表、列和索引校验结构。校验通过后才替换当前库，替换失败会恢复旧库并重新初始化。临时文件使用保留路径，用户自定义名称的备份不会被前缀清理误删。
 - 禁止系统自动备份及设备迁移。用户可手动备份到本地或 WebDAV，备份可能包含敏感设置和账单，应妥善保管。
 
 ## 验证
 
-使用 JDK 21 和 Android SDK 37.1。单测使用 JUnit、Robolectric、内存 Room 和模拟外部提供商。数据库替换与回滚另用磁盘库验证。
+使用 JDK 21 和 Android SDK 37.1。单测使用 JUnit、Robolectric、内存 Room 和模拟外部提供商。数据库替换与回滚另用磁盘库验证。宿主 JVM 规则测试默认用 Node.js 执行合成 JS 脚本。安装 Python quickjs 包后可设置 AGENT_TEST_QUICKJS=1 交叉验证，Android 端只使用原有 QuickJS。
 
 ```bash
 ./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest :test:test :app:assembleRelease

@@ -35,7 +35,7 @@ class DatabaseApiTest {
         Db.get().logDao().insert(LogModel(message = "noise"))
         assertTrue(DatabaseAPI.export(exported))
         SQLiteDatabase.openDatabase(exported.path, null, SQLiteDatabase.OPEN_READWRITE).use { copy ->
-            assertEquals(22, copy.version)
+            assertEquals(23, copy.version)
             copy.rawQuery("SELECT value FROM SettingModel WHERE `key`='k'", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals("exported", it.getString(0))

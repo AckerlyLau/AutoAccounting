@@ -15,7 +15,8 @@
 
 package net.ankio.auto.ui.screen.billeditor
 
-import com.google.gson.Gson
+import org.ezbook.server.rule.CategoryRuleCompiler
+import org.ezbook.server.rule.CategoryRuleSpec
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CategoryRuleModel
@@ -102,7 +103,6 @@ object BillEditorLogic {
         .replace(Regex("[\\s\\-_/]+"), " ")
         .trim()
 
-    private fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
 
     /** 根据商户/商品自动生成分类规则；无可用关键词返回 null */
     fun autoCategoryRule(b: BillInfoModel): CategoryRuleModel? {
@@ -110,20 +110,14 @@ object BillEditorLogic {
         val shopItem = sanitizeForRule(b.shopItem.trim())
         if (shopName.isEmpty() && shopItem.isEmpty()) return null
         val elements = mutableListOf<Map<String, Any>>()
-        val conds = mutableListOf<String>()
-        if (shopName.isNotEmpty()) {
-            val js = "shopName.indexOf(\"${esc(shopName)}\")!==-1"
-            elements += mapOf("type" to "shopName", "js" to js, "text" to "商家包含【$shopName】", "select" to 0, "content" to shopName); conds += js
-        }
-        if (shopItem.isNotEmpty()) {
-            val js = "shopItem.indexOf(\"${esc(shopItem)}\")!==-1"
-            elements += mapOf("type" to "shopItem", "js" to js, "text" to "商品包含【$shopItem】", "select" to 0, "content" to shopItem); conds += js
-        }
-        elements += mapOf("book" to b.bookName, "category" to b.cateName, "id" to "-1")
+        if (shopName.isNotEmpty()) elements += CategoryRuleCompiler.text("shopName", false, shopName, "商家包含【$shopName】")
+        if (shopItem.isNotEmpty()) elements += CategoryRuleCompiler.text("shopItem", false, shopItem, "商品包含【$shopItem】")
+        val spec = CategoryRuleSpec(elements, b.bookName, b.cateName)
+        val (script, json) = CategoryRuleCompiler.compile(spec, includeRemark = false)
         return CategoryRuleModel().apply {
-            creator = "system"; enabled = true; sort = 0
-            element = Gson().toJson(elements)
-            js = "if(${conds.joinToString(" && ")}){ return { book:'${b.bookName}',category:'${b.cateName}'} }"
+            creator = "system"
+            element = json
+            js = script
         }
     }
 

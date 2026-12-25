@@ -62,6 +62,17 @@ open class JsExecutor : Closeable {
             it.message ?: ""
         }
 
+    /** 校验和试跑不注册宿主函数，不打印脚本、输入或异常。 */
+    internal suspend fun evaluateIsolated(code: String, data: String): String {
+        CoreProcess.ensureJsLoaded()
+        return quickJs.createJSRuntime().use { runtime ->
+            runtime.createJSContext().use { ctx ->
+                ctx.globalObject.setProperty("data", ctx.createJSString(data))
+                requireNotNull(ctx.evaluate(code, "preview.js", String::class.java))
+            }
+        }
+    }
+
     override fun close() {}
 }
 

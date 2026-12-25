@@ -144,7 +144,7 @@ object RuleGenerator {
     }
 
     suspend fun category(): String {
-        val categoryCustom = Db.get().categoryRuleDao().loadAll().joinToString("\n") {
+        val categoryCustom = Db.get().categoryRuleDao().loadEnabled().joinToString("\n") {
             it.js
         }
         val category = SettingUtils.jsCategory()

@@ -49,7 +49,11 @@ class PrefManagerTest {
         Boolean::class.javaPrimitiveType -> !(current as Boolean)
         Int::class.javaPrimitiveType -> if (p.name == "LocalBillCacheDays") 7 else (current as Int) + 7
         Long::class.javaPrimitiveType -> (current as Long) + 11L
-        else -> "v_${p.name}"
+        else -> when (p.name) {
+            "AgentTemperature" -> "1.1"
+            "AgentToolMode" -> "react"
+            else -> "v_${p.name}"
+        }
     }
 
     @Test fun everySettingRoundTripsAndUsesItsOwnKey() {
@@ -69,6 +73,16 @@ class PrefManagerTest {
         assertEquals("getter/setter 不一致的设置项", emptyList<String>(), mismatched)
         val reused = keyOwners.keys.filter { it.startsWith("<reused") }
         assertEquals("与其他设置项共用存储键的设置项", emptyList<String>(), reused)
+    }
+
+    @Test fun independentAgentDefaultsAndBounds() {
+        assertEquals(false, PrefManager.agentUseCustomModel)
+        assertEquals(true, PrefManager.agentThinkingEnabled)
+        assertEquals("", PrefManager.agentApiKey)
+        PrefManager.agentTemperature = "NaN"
+        PrefManager.agentToolMode = "other"
+        assertEquals("auto", PrefManager.agentToolMode)
+        assertEquals("0.2", PrefManager.agentTemperature)
     }
 
     @Test fun defaultsAreReturnedWhenUnset() {

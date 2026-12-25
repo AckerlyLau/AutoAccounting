@@ -60,10 +60,11 @@ class CategoryRuleEditViewModelTest {
         vm.toggleConnector(1); vm.setBook("B", "9"); vm.setCategory("C"); vm.setRemark(" x ")
         assertNull(vm.editor)
         vm.save(); advanceUntilIdle()
-        assertEquals("if(money == 5.0 || shopItem.match(/a+/)){ return { book:'B',category:'C',remark:'x'} }", saved.single().js)
+        assertEquals("if(money == 5.0 || new RegExp(\"a+\").test(shopItem)){ return { book:'B',category:'C',remark:'x'} }", saved.single().js)
         assertTrue(done)
         val reopened = CategoryRuleEditViewModel(saved.single(), {}, FMT, {}, {})
         assertEquals("9", reopened.spec.bookId); assertEquals(2, reopened.spec.conditions.size)
+        assertEquals(saved.single().js, reopened.spec.build().first)
     }
 }
 

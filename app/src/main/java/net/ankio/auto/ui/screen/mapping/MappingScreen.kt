@@ -58,11 +58,16 @@ fun MappingScreen(
     tabs: List<MappingTab>,
     initial: MappingTab,
     onBack: (() -> Unit)?,
+    onAgent: ((MappingTab) -> Unit)? = null,
     content: @Composable (MappingTab) -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(if (initial in tabs) initial else tabs.first()) }
     Column(Modifier.fillMaxSize()) {
-        BackTopBar(stringResource(R.string.title_mapping), onBack)
+        BackTopBar(stringResource(R.string.title_mapping), onBack) {
+            if (onAgent != null) net.ankio.theme.compat.ThemeSecondaryButton(
+                { onAgent(tab) }, stringResource(R.string.agent_tune),
+            )
+        }
         Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
             Segmented(tabs, tab, { tab = it }, label = { stringResource(it.title) }, tag = { MappingTags.tab(it) })
         }

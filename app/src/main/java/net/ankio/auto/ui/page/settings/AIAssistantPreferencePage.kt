@@ -23,5 +23,9 @@ import net.ankio.auto.ui.screen.prefs.AiAssistantPrefs
 class AIAssistantPreferencePage : PrefsPage() {
     override val titleRes = R.string.setting_title_ai_assistant
     override fun createController() =
-        AiAssistantPrefs.controller(AiAssistantPrefs.store(), openAiConfig = { appNav().navigate(R.id.aiConfigPage) })
+        AiAssistantPrefs.controller(AiAssistantPrefs.store(),
+            openAiConfig = { appNav().navigate(R.id.aiConfigPage) },
+            openChat = { appNav().navigate(R.id.aiAssistantChatPage) },
+            openAgentConfig = { appNav().navigate(R.id.aiAgentConfigPage) },
+        )
 }

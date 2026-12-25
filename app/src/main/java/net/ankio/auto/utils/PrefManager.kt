@@ -148,6 +148,12 @@ object PrefManager {
 
     /** 可同步到后端的设置项，与 PrefManager 属性一一对应，通过 entries 遍历 */
     private enum class SyncablePref(val key: String, val getValue: PrefManager.() -> String) {
+        AGENT_USE_CUSTOM_MODEL(Setting.AGENT_USE_CUSTOM_MODEL, { agentUseCustomModel.toString() }),
+        AGENT_API_PROVIDER(Setting.AGENT_API_PROVIDER, { agentApiProvider }),
+        AGENT_API_MODEL(Setting.AGENT_API_MODEL, { agentApiModel }),
+        AGENT_TEMPERATURE(Setting.AGENT_TEMPERATURE, { agentTemperature }),
+        AGENT_THINKING_ENABLED(Setting.AGENT_THINKING_ENABLED, { agentThinkingEnabled.toString() }),
+        AGENT_TOOL_MODE(Setting.AGENT_TOOL_MODE, { agentToolMode }),
         LOCAL_BILL_CACHE_DAYS(Setting.LOCAL_BILL_CACHE_DAYS, { localBillCacheDays.toString() }),
         YIMU_MCP_ENABLED(Setting.YIMU_MCP_ENABLED, { yimuMcpEnabled.toString() }),
         YIMU_MCP_URL(Setting.YIMU_MCP_URL, { yimuMcpUrl }),
@@ -401,6 +407,47 @@ object PrefManager {
 
     /** 仅在同时选择一木并启用 MCP 时，使用远端账本及短期识别缓存。 */
     fun usesYiMuLedger() = yimuMcpEnabled && bookApp == "com.wangc.bill"
+
+    // 独立密钥、端点和能力缓存仅随 MMKV 备份，不经 SettingAPI 写入 Room。
+    var agentUseCustomModel: Boolean
+        get() = getBoolean(Setting.AGENT_USE_CUSTOM_MODEL, DefaultData.AGENT_USE_CUSTOM_MODEL)
+        set(value) = putBoolean(Setting.AGENT_USE_CUSTOM_MODEL, value)
+
+    var agentApiProvider: String
+        get() = getString(Setting.AGENT_API_PROVIDER, DefaultData.AGENT_API_PROVIDER)
+        set(value) = putString(Setting.AGENT_API_PROVIDER, value)
+
+    var agentApiUri: String
+        get() = getString(Setting.AGENT_API_URI, DefaultData.AGENT_API_URI)
+        set(value) = pref.edit { putString(Setting.AGENT_API_URI, value) }
+
+    var agentApiKey: String
+        get() = getString(Setting.AGENT_API_KEY, DefaultData.AGENT_API_KEY)
+        set(value) = pref.edit { putString(Setting.AGENT_API_KEY, value) }
+
+    var agentApiModel: String
+        get() = getString(Setting.AGENT_API_MODEL, DefaultData.AGENT_API_MODEL)
+        set(value) = putString(Setting.AGENT_API_MODEL, value)
+
+    private fun validAgentTemperature(v: String) = v.takeIf { it.toDoubleOrNull()?.let { n -> n in 0.0..1.5 } == true } ?: DefaultData.AGENT_TEMPERATURE
+
+    var agentTemperature: String
+        get() = validAgentTemperature(getString(Setting.AGENT_TEMPERATURE, DefaultData.AGENT_TEMPERATURE))
+        set(value) = putString(Setting.AGENT_TEMPERATURE, validAgentTemperature(value))
+
+    var agentThinkingEnabled: Boolean
+        get() = getBoolean(Setting.AGENT_THINKING_ENABLED, DefaultData.AGENT_THINKING_ENABLED)
+        set(value) = putBoolean(Setting.AGENT_THINKING_ENABLED, value)
+
+    private fun validAgentToolMode(v: String) = v.takeIf { it in setOf("auto", "native", "react") } ?: DefaultData.AGENT_TOOL_MODE
+
+    var agentToolMode: String
+        get() = validAgentToolMode(getString(Setting.AGENT_TOOL_MODE, DefaultData.AGENT_TOOL_MODE))
+        set(value) = putString(Setting.AGENT_TOOL_MODE, validAgentToolMode(value))
+
+    var agentToolsCapabilityCache: String
+        get() = getString(Setting.AGENT_TOOLS_CAPABILITY_CACHE, DefaultData.AGENT_TOOLS_CAPABILITY_CACHE)
+        set(value) = pref.edit { putString(Setting.AGENT_TOOLS_CAPABILITY_CACHE, value) }
 
     var localBillCacheDays: Int
         get() = BillCacheCleaner.retentionDays(getInt(Setting.LOCAL_BILL_CACHE_DAYS, DefaultData.LOCAL_BILL_CACHE_DAYS))

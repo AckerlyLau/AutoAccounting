@@ -85,6 +85,14 @@ class YiMuMcpClient private constructor(
         }
     }
 
+    /** 复用编辑路径的写入锁、回执核对与镜像前后快照，支持逐笔 undo_write。 */
+    internal suspend fun correctCategory(row: org.ezbook.server.db.model.ExternalBillModel, path: String) {
+        val category = path.substringBefore(" - ")
+        val sub = path.substringAfter(" - ", "")
+        updateBill(row.remoteId, BillPatch(category = category, subCategory = sub), 0,
+            row.copy(category = category, subCategory = sub).withFingerprint())
+    }
+
     suspend fun probeCapabilities(): LedgerCapabilities {
         http.initialize()
         val tools = http.listTools().map { it.name }.toSet()

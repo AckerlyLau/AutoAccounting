@@ -1,0 +1,267 @@
+package org.ezbook.server.agent
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import org.ezbook.server.constant.Setting
+import org.ezbook.server.db.model.AssetsMapModel
+import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.CategoryRuleModel
+import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.rule.CategoryRuleCompiler
+import org.ezbook.server.rule.CategoryRuleSpec
+import org.ezbook.server.testing.CoreTestBase
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.robolectric.shadows.ShadowLog
+import java.util.concurrent.TimeUnit
+
+class AgentLoopTest : CoreTestBase() {
+    private val server = MockWebServer()
+    private val key = "mock-credential-\"slash\\segment=="
+    private var saved = ""
+    private val capabilities = AgentCapabilities({ saved }, { saved = it })
+    private lateinit var registry: AgentToolRegistry
+
+    @Before fun start() = runBlocking {
+        server.start()
+        db.seedDirectory()
+        registry = AgentToolRegistry(db, RuleChangeValidator(db, DryRunEvaluator(hostJs)))
+    }
+    @After fun end() = server.shutdown()
+
+    private fun client(mode: String = "auto", provider: String = "DeepSeek", thought: Boolean = true) =
+        AgentLlmClient(AgentProfile(provider, server.url("/v1").toString(), key, "model-A", true, 0.3, thought, mode),
+            capabilities)
+
+    private fun choice(delta: JsonObject) = obj("choices" to listOf(obj("index" to 0, "delta" to delta)))
+    private fun reply(text: String) = choice(obj("content" to text))
+    private fun enqueue(vararg frames: JsonObject) {
+        val sse = frames.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setChunkedBody(sse, 7))
+    }
+    private fun call(name: String, args: String = "{}", index: Int = 0) =
+        obj("index" to index, "id" to "fn$index", "type" to "function",
+            "function" to obj("name" to name, "arguments" to args))
+    private fun next() = JsonParser.parseString(server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()).asJsonObject
+
+    @Test fun profileUsesAccountingDefaultsOverridesAndIndependentGemini() = runBlocking {
+        db.settingDao().set(Setting.API_PROVIDER, "DeepSeek")
+        db.settingDao().set(Setting.API_KEY, "fast")
+        val default = AgentProfileResolver.resolve()
+        assertEquals("fast", default.key)
+        assertEquals("https://api.deepseek.com/v1/chat/completions", default.url().toString())
+        db.settingDao().set(Setting.API_URI, "https://example.invalid/compatible/v1/")
+        db.settingDao().set(Setting.API_MODEL, "override")
+        val shared = AgentProfileResolver.resolve(AgentOptions(false, "Gemini", "unused", key, "own", thinking = false))
+        assertEquals("override", shared.model)
+        assertEquals("/compatible/v1/chat/completions", shared.url().encodedPath)
+        assertFalse(shared.thinking)
+        val independent = AgentProfileResolver.resolve(AgentOptions(true, "Gemini", key = key))
+        assertTrue(independent.gemini && independent.thinking)
+        assertEquals(key, independent.key)
+        assertTrue(independent.url().encodedPath.startsWith("/v1beta/models/gemini"))
+        assertFalse(independent.toString().contains("mock-credential"))
+        assertEquals("fast", db.settingDao().query(Setting.API_KEY)!!.value)
+        assertEquals(0.2, independent.temperature, 0.0)
+        assertNotEquals(independent.cacheId(), shared.cacheId())
+    }
+
+    @Test fun realReadOnlyToolsRedactLimitAndNeverSendJsOrReceiptIds() = runBlocking {
+        val rule = CategoryRuleSpec(listOf(CategoryRuleCompiler.text("shopItem", false, "茶", "茶")), "日常", "餐饮")
+        db.categoryRuleDao().insert(CategoryRuleModel().apply {
+            js = "RAW_SCRIPT"
+            element = rule.build().second
+        })
+        for (i in 1..2) db.assetsMapDao().insert(AssetsMapModel().apply { name = "卡$i"; mapName = if (i == 1) "" else "现金" })
+        repeat(55) { db.billInfoDao().insert(BillInfoModel(time = System.currentTimeMillis() - it, shopName = "茶 6222022222222222",
+            shopItem = "Authorization Bearer $key", accountNameFrom = "卡", remark = "敏感备注", cateName = "餐饮")) }
+        db.externalBillDao().insert(ExternalBillModel(source = "yimu_mcp", remoteId = "HIDE_REMOTE", type = "expense",
+            time = System.currentTimeMillis(), category = "镜像", account = "卡", remark = "原始商户报文"))
+        suspend fun query(name: String, args: JsonObject = JsonObject()): String = registry.call(name, args).content
+        val directory = query("list_catalog")
+        assertTrue(directory.contains("餐饮 - 饮品"))
+        val rules = query("search_category_rules", obj("enabledOnly" to true, "keyword" to "茶"))
+        assertTrue("conditions" in rules && "RAW_SCRIPT" !in rules && "\"js\"" !in rules)
+        assertTrue("卡1" in query("search_asset_maps", obj("emptyOnly" to true)))
+        assertFalse("卡2" in query("search_asset_maps", obj("emptyOnly" to true)))
+        assertTrue("items" in query("search_category_maps"))
+        val recent = query("search_recent_bills", obj("account" to "卡", "limit" to 99))
+        assertEquals(50, JsonParser.parseString(recent).asJsonObject.getAsJsonArray("items").size())
+        assertEquals(30, JsonParser.parseString(query("search_recent_bills")).asJsonObject.getAsJsonArray("items").size())
+        assertTrue("镜像" in recent)
+        listOf("6222022", "HIDE_REMOTE", "敏感备注", "Authorization", "mock-credential", "原始商户报文").forEach {
+            assertFalse(recent.contains(it))
+        }
+        assertEquals(3, db.ruleRows().size)
+        assertEquals(0, db.ruleChangeAuditDao().list().size)
+    }
+
+    @Test fun nativeFragmentedArgumentsMultipleReadsAndInvalidProposalSelfCorrects() = runBlocking {
+        val calls = toolLabels.keys.take(4).mapIndexed { i, name -> call(name, index = i) }
+        enqueue(choice(obj("tool_calls" to calls, "reasoning_content" to "核查")))
+        fun proposal(category: String) = obj("summary" to "调整分类", "operations" to listOf(createRule(category = category))).toString()
+        enqueue(choice(obj("tool_calls" to listOf(call(PROPOSE, proposal("餐饮 - 饮"))))))
+        val valid = proposal("餐饮 - 饮品")
+        enqueue(choice(obj("tool_calls" to listOf(call(PROPOSE, valid.take(23))))),
+            choice(obj("tool_calls" to listOf(obj("index" to 0, "function" to obj("arguments" to valid.drop(23)))))))
+        val events = AgentLoop(client(), registry).run("调整").toList()
+        assertEquals(AgentEvent.Finished, events.last())
+        assertEquals("调整分类", events.filterIsInstance<AgentEvent.PlanReady>().single().plan.summary)
+        assertEquals(6, events.filterIsInstance<AgentEvent.ToolRunning>().size)
+        val first = next()
+        assertEquals(6, first.getAsJsonArray("tools").size())
+        assertEquals("enabled", first["thinking"].asJsonObject["type"].asString)
+        val sent = next().getAsJsonArray("messages").toList()
+        assertEquals(4, sent.count { it.asJsonObject["role"].asString == "tool" })
+        val retry = next().getAsJsonArray("messages").last().asJsonObject
+        assertTrue(retry["content"].asString.contains("餐饮 - 饮品"))
+        assertTrue(db.ruleRows().isEmpty())
+        assertTrue(db.ruleChangeAuditDao().list().isEmpty())
+    }
+
+    @Test fun reasoningAndThinkTagsSplitAcrossChunksDoNotEnterBody() = runBlocking {
+        enqueue(choice(obj("reasoning_content" to "思考")), reply("<th"), reply("ink>检查</thi"), reply("nk>正"), reply("文"))
+        val events = AgentLoop(client(), registry).run("测试").toList()
+        assertEquals("思考检查", events.filterIsInstance<AgentEvent.ThinkingDelta>().joinToString("") { it.text })
+        assertEquals("正文", events.filterIsInstance<AgentEvent.TextDelta>().joinToString("") { it.text })
+        assertEquals(AgentEvent.Finished, events.last())
+        assertEquals("Bearer $key", server.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test fun unsupportedToolsDowngradeOnceAndCacheByEndpointAndModel() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(422).setBody("""{"message":"tools are not supported here"}"""))
+        enqueue(reply("""{"action":"tool","name":"list_catalog","args":{}}"""))
+        enqueue(reply("{\"action\":\"final\",\"answer\":\"第一"), reply("行\\n第二行\"}"))
+        val events = AgentLoop(client(), registry).run("你好").toList()
+        assertEquals("第一行\n第二行", events.filterIsInstance<AgentEvent.TextDelta>().joinToString("") { it.text })
+        assertTrue(next().has("tools"))
+        assertFalse(next().has("tools"))
+        assertTrue(next().toString().contains("饮品"))
+        assertFalse(saved.contains("mock-credential"))
+        assertFalse(saved.contains("127.0.0.1"))
+        assertEquals(false, capabilities.supports(client().profile))
+        assertNull(capabilities.supports(AgentProfile("P", server.url("/v1").toString(), key, "other")))
+        enqueue(reply("""{"action":"final","answer":"OK"}"""))
+        AgentLoop(client(), registry).run("again").toList()
+        assertFalse(next().has("tools"))
+    }
+
+    @Test fun lateFallbackEncodesPastNativeCallsAsTextForBothProtocols() = runBlocking {
+        for (provider in listOf("DeepSeek", "Gemini")) {
+            enqueue(choice(obj("tool_calls" to listOf(call("list_catalog"), call("search_category_maps", index = 1)))))
+            server.enqueue(MockResponse().setResponseCode(422).setBody("function calls unsupported"))
+            enqueue(reply("""{"action":"final","answer":"已核对"}"""))
+            val events = AgentLoop(client(provider = provider), registry).run("test").toList()
+            assertEquals(AgentEvent.Finished, events.last())
+            assertEquals(2, events.filterIsInstance<AgentEvent.ToolRunning>().size)
+            repeat(2) { assertTrue(next().has("tools")) }
+            val fallback = next()
+            assertFalse(fallback.has("tools"))
+            val turns = fallback.getAsJsonArray(if (provider == "Gemini") "contents" else "messages")
+            assertTrue("饮品" in turns.toString())
+            assertTrue(turns.none { it.asJsonObject["role"].asString == "tool" })
+            for (token in listOf("tool_calls", "tool_call_id", "functionCall", "functionResponse", "thoughtSignature")) {
+                assertFalse(token in turns.toString())
+            }
+        }
+    }
+
+    @Test fun geminiFunctionResponseAndThoughtSignatureUseNativeProtocol() = runBlocking {
+        fun gemini(vararg parts: JsonObject) = obj("candidates" to listOf(obj("content" to obj("parts" to parts))))
+        enqueue(gemini(obj("functionCall" to obj("name" to "list_catalog", "args" to JsonObject()),
+            "thoughtSignature" to "signature")))
+        enqueue(gemini(obj("thought" to true, "text" to "核对"), obj("text" to "收到")))
+        val events = AgentLoop(client(provider = "Gemini"), registry).run("hi").toList()
+        assertEquals("核对", events.filterIsInstance<AgentEvent.ThinkingDelta>().single().text)
+        assertEquals("收到", events.filterIsInstance<AgentEvent.TextDelta>().single().text)
+        val request = server.takeRequest()
+        assertEquals(key, request.getHeader("x-goog-api-key"))
+        assertFalse(request.path!!.contains("mock-credential"))
+        assertTrue(request.path!!.endsWith("/models/model-A:streamGenerateContent?alt=sse"))
+        val next = next().toString()
+        assertTrue("functionResponse" in next && "thoughtSignature" in next && "饮品" in next)
+    }
+
+    @Test fun probeAndForcedReactHaveNoUnintendedCalls() = runBlocking {
+        enqueue(choice(obj("tool_calls" to listOf(call("list_catalog")))))
+        assertTrue(client().probe())
+        assertTrue(next().has("tools"))
+        assertEquals(true, capabilities.supports(client().profile))
+        enqueue(reply("""{"action":"final","answer":"OK"}"""))
+        AgentLoop(client(mode = "react", thought = false), registry).run("test").toList()
+        val req = next()
+        assertFalse(req.has("tools"))
+        assertEquals("disabled", req["thinking"].asJsonObject["type"].asString)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun hardCapSixRequestsEvenOnInfiniteToolCalls() = runBlocking {
+        repeat(6) { enqueue(choice(obj("tool_calls" to listOf(call("list_catalog"))))) }
+        val events = AgentLoop(client(), registry).run("repeat").toList()
+        assertEquals(6, server.requestCount)
+        assertEquals(AgentEvent.Failed("limit"), events.last())
+    }
+
+    @Test fun multilineSseWaitsForEntireObjectAndIgnoresCommentLines() = runBlocking {
+        val raw = "\uFEFF: ready\r\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\"多行消息\"}\r\n" +
+            ": ping\r\ndata: }]}\r\n\r\ndata: [DONE]\r\n\r\n"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setChunkedBody(raw, 3))
+        assertEquals(listOf(AgentEvent.TextDelta("多行消息"), AgentEvent.Finished),
+            AgentLoop(client(), registry).run("test").toList())
+    }
+
+    @Test fun sseSupportsUnterminatedFinalLineAndAdjacentDataFrames() = runBlocking {
+        val frames = "data: ${reply("A")}\ndata: ${reply("B")}"
+        for (suffix in listOf("", "\n\ndata: [DONE]", "\ndata: [DONE]")) {
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(frames + suffix))
+            assertEquals(listOf(AgentEvent.TextDelta("A"), AgentEvent.TextDelta("B"), AgentEvent.Finished),
+                AgentLoop(client(), registry).run("test").toList())
+        }
+    }
+
+    @Test fun cancelledReadDoesNotWaitForTimeout() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val work = async(Dispatchers.IO) { AgentLoop(client(), registry).run("cancel").toList() }
+        assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        withTimeout(1500) { work.cancelAndJoin() }
+        assertTrue(work.isCancelled)
+    }
+
+    @Test fun reflectedCredentialIsRejectedBeforeProposal() = runBlocking {
+        val args = obj("summary" to "echo $key", "operations" to listOf(assetOp()))
+        enqueue(choice(obj("tool_calls" to listOf(call(PROPOSE, args.toString())))))
+        enqueue(reply("end"))
+        val events = AgentLoop(client(), registry).run("test").toList()
+        assertTrue(events.none { it is AgentEvent.PlanReady })
+        assertTrue(db.ruleChangeAuditDao().list().isEmpty())
+    }
+
+    @Test fun reactStreamSurvivesSplitEscapes() {
+        val decoder = ReactAnswer()
+        val output = listOf("{\"action\":\"fi", "nal\",\"ans", "wer\":\"a\\", "u4e", "2d\\", "n\\\"", "x\"}")
+            .joinToString("") { decoder.delta(it) }
+        assertEquals("a中\n\"x", output)
+    }
+
+    @Test fun authenticationErrorsNeverEscapeOrTriggerFallback() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("Authorization: Bearer $key 敏感账单"))
+        val error = AgentLoop(client(), registry).run("test").toList()
+        assertEquals(AgentEvent.Failed("http_401"), error.single())
+        val output = error.toString() + ShadowLog.getLogs().joinToString { it.msg } +
+            db.logDao().loadPage(300, 0).joinToString { it.message }
+        for (secret in listOf("mock-credential", "Authorization", "Bearer ", "敏感账单")) assertFalse(secret in output)
+        assertEquals(1, server.requestCount)
+    }
+}

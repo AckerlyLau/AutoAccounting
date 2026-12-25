@@ -21,6 +21,16 @@ package org.ezbook.server.constant
  */
 object Setting {
 
+    const val AGENT_USE_CUSTOM_MODEL = "setting_agent_use_custom_model"
+    const val AGENT_API_PROVIDER = "setting_agent_api_provider"
+    const val AGENT_API_URI = "setting_agent_api_uri"
+    const val AGENT_API_KEY = "setting_agent_api_key"
+    const val AGENT_API_MODEL = "setting_agent_api_model"
+    const val AGENT_TEMPERATURE = "setting_agent_temperature"
+    const val AGENT_THINKING_ENABLED = "setting_agent_thinking_enabled"
+    const val AGENT_TOOL_MODE = "setting_agent_tool_mode"
+    const val AGENT_TOOLS_CAPABILITY_CACHE = "setting_agent_tools_capability_cache"
+
     const val LOCAL_BILL_CACHE_DAYS = "setting_local_bill_cache_days"
     const val YIMU_MCP_ENABLED = "setting_yimu_mcp_enabled"
     const val YIMU_MCP_URL = "setting_yimu_mcp_url"

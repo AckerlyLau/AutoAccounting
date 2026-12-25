@@ -608,28 +608,6 @@ class BillService(
     }
 
     /**
-     * 清洗用于“自定义分类规则匹配”的商户元数据。
-     *
-     * 设计目标：
-     * 1) 移除金额噪声（货币符号、金额单位）以提高规则稳定性
-     * 2) 保留业务数字特征（如 12306、iPhone15），避免过度清洗导致误伤
-     * 3) 与客户端自动记住分类的清洗逻辑保持一致
-     */
-    private fun sanitizeCategoryMetaForRule(inputRaw: String): String {
-        if (inputRaw.isEmpty()) return inputRaw
-        return inputRaw
-            // 清理金额格式：¥100.00 / $5.5
-            .replace(Regex("[¥$€£￥]\\s*\\d+(?:\\.\\d+)?"), "")
-            // 清理带金额单位的片段：100元 / 88.8块 / 30円
-            .replace(Regex("\\d+(?:\\.\\d+)?\\s*[元円块]"), "")
-            // 清理纯字母长串（订单号残余）
-            .replace(Regex("[A-Za-z]{6,}"), "")
-            // 清理多余空白和标点残留
-            .replace(Regex("[\\s\\-_/]+"), " ")
-            .trim()
-    }
-
-    /**
      * 格式化规则名称 - 添加数据类型前缀
      * @param rawRuleName 原始规则名称
      * @param dataType 数据类型
@@ -728,4 +706,27 @@ internal fun pickRuleCategory(ruleCategory: String, existing: String): String {
         valid(existing) -> existing.trim()
         else -> "其他"
     }
+}
+
+
+/**
+ * 清洗用于“自定义分类规则匹配”的商户元数据。
+ *
+ * 设计目标：
+ * 1) 移除金额噪声（货币符号、金额单位）以提高规则稳定性
+ * 2) 保留业务数字特征（如 12306、iPhone15），避免过度清洗导致误伤
+ * 3) 与客户端自动记住分类的清洗逻辑保持一致
+ */
+internal fun sanitizeCategoryMetaForRule(inputRaw: String): String {
+    if (inputRaw.isEmpty()) return inputRaw
+    return inputRaw
+        // 清理金额格式：¥100.00 / $5.5
+        .replace(Regex("[¥$€£￥]\\s*\\d+(?:\\.\\d+)?"), "")
+        // 清理带金额单位的片段：100元 / 88.8块 / 30円
+        .replace(Regex("\\d+(?:\\.\\d+)?\\s*[元円块]"), "")
+        // 清理纯字母长串（订单号残余）
+        .replace(Regex("[A-Za-z]{6,}"), "")
+        // 清理多余空白和标点残留
+        .replace(Regex("[\\s\\-_/]+"), " ")
+        .trim()
 }

@@ -45,6 +45,20 @@ class AssetsMap {
     // 懒加载缓存：首次访问时从数据库加载，后续复用内存数据
     private var assets: List<AssetsModel> = emptyList()
     private var assetsMap: List<AssetsMapModel> = emptyList()
+    private val expressions = mutableMapOf<String, Regex>()
+
+    /**
+     * 从按 sort、id 排好序的快照中找出实际生效的映射。先精确，再按顺序尝试 Kotlin 正则。
+     * 只在当前实例内缓存编译结果。无效的旧表达式不影响后面的有效规则。
+     */
+    internal fun findMapping(rawName: String, rows: List<AssetsMapModel>): AssetsMapModel? {
+        rows.firstOrNull { it.name == rawName && it.mapName.isNotBlank() }?.let { return it }
+        return rows.firstOrNull { row ->
+            row.regex && row.mapName.isNotBlank() && runCatching {
+                expressions.getOrPut(row.name) { Regex(row.name) }.containsMatchIn(rawName)
+            }.getOrDefault(false)
+        }
+    }
 
     /**
      * 懒加载获取资产列表，读取一次后缓存到内存
@@ -181,17 +195,9 @@ class AssetsMap {
             return asset.name
         }
 
-        // 2. 自定义映射查找（若 mapName 为空则跳过继续后续策略）
-        getAssetsMap().firstOrNull { it.name == rawName && it.mapName.isNotBlank() }?.let {
-            ServerLog.d("自定义映射命中")
-            return it.mapName
-        }
-
-        // 3. 正则表达式匹配（若 mapName 为空则跳过）
-        getAssetsMap().filter { it.regex && it.mapName.isNotBlank() }.firstOrNull { mapping ->
-            runCatchingExceptCancel { Regex(mapping.name).containsMatchIn(rawName) }.getOrElse { false }
-        }?.let { mapping ->
-            ServerLog.d("正则映射命中")
+        // 2–3. 精确与正则映射。试跑也使用同一个匹配器。
+        findMapping(rawName, getAssetsMap())?.let { mapping ->
+            ServerLog.d(if (mapping.name == rawName) "自定义映射命中" else "正则映射命中")
             return mapping.mapName
         }
 

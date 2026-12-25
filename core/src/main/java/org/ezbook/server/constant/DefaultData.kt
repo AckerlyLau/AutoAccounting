@@ -80,8 +80,20 @@ object DefaultData {
     val SHOW_SUCCESS_POPUP = true                                   // 成功提示弹窗默认开启
     val SHOW_DUPLICATED_POPUP: Boolean = true                       // 重复提示弹窗默认开启
 
-    // -------- OCR识别 --------
+    // -------- 规则助手 --------
+    const val AGENT_USE_CUSTOM_MODEL = false
+    const val AGENT_API_PROVIDER = ""
+    const val AGENT_API_URI = ""
+    const val AGENT_API_KEY = ""
+    const val AGENT_API_MODEL = ""
+    const val AGENT_TEMPERATURE = "0.2"
+    const val AGENT_THINKING_ENABLED = true
+    const val AGENT_TOOL_MODE = "auto"
+    const val AGENT_TOOLS_CAPABILITY_CACHE = ""
+
     const val LOCAL_BILL_CACHE_DAYS = 30
+
+    // -------- OCR识别 --------
     val OCR_BACK_TAP_TRIGGER: Boolean = false                    // 双击背部触发 OCR 默认关闭
     val OCR_ACCESSIBILITY_AUTO_TRIGGER: Boolean = true               // 无障碍模式下页面切换自动触发默认开启
     val OCR_SHOW_ANIMATION: Boolean = true                          // OCR识别时显示动画默认开启

@@ -38,7 +38,7 @@ class NavRegistryTest {
 
     @Test
     fun allDestinationsRegistered() {
-        assertEquals(38, NavRegistry.destinations.size)
+        assertEquals(40, NavRegistry.destinations.size)
     }
 
     @Test
@@ -68,6 +68,8 @@ class NavRegistryTest {
         R.id.pageSignaturesPage,
         R.id.remarkFormatPage,
         R.id.aiConfigPage,
+        R.id.aiAgentConfigPage,
+        R.id.aiAssistantChatPage,
         R.id.statisticPage,
         R.id.analysisDetailPage,
         R.id.bookEditPage,

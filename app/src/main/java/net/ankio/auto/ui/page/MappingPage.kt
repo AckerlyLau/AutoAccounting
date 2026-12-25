@@ -18,6 +18,7 @@ package net.ankio.auto.ui.page
 import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import net.ankio.auto.R
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.api.LocalAppNavigator
 import net.ankio.auto.ui.screen.mapping.MappingScreen
@@ -38,7 +39,9 @@ class MappingPage : ComposePage() {
                 MappingTab.CategoryRule to RuleManagePage().also { it.arguments = Bundle().apply { putInt(RuleManagePage.ARG_TAB, 1) } },
             )
         }
-        MappingScreen(tabs, initial, onBack = ::navigateUp) { tab -> pages.getValue(tab).Render(navigator) }
+        MappingScreen(tabs, initial, onBack = ::navigateUp, onAgent = { tab ->
+            appNav().navigate(R.id.aiAssistantChatPage, AiAssistantChatPage.args(tab))
+        }) { tab -> pages.getValue(tab).Render(navigator) }
     }
 
     companion object {

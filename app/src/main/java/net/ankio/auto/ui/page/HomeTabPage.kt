@@ -123,7 +123,10 @@ class HomeTabPage : ComposePage() {
             val adapter = remember(tick) { AppAdapterManager.adapter() }
             val icon = remember(tick, adapter.pkg) { AppUtils.get(adapter.pkg)?.icon?.toBitmap()?.asImageBitmap() }
             val actions = remember(tick) { homeActions(PrefManager.featureMultiBook, PrefManager.featureAssetManage, PrefManager.featureTag) }
-            HomeSection(stringResource(R.string.home_section_shortcuts)) {
+            HomeSection(stringResource(R.string.home_section_shortcuts),
+                action = stringResource(R.string.agent_title),
+                onAction = { nav.navigate(R.id.aiAssistantChatPage) },
+            ) {
                 HomeQuickGrid(actions) { a -> onAction(a) }
             }
             val switchTab = net.ankio.auto.ui.screen.home.LocalTabSwitcher.current

@@ -60,6 +60,9 @@ interface CategoryRuleDao {
     @Query("SELECT * FROM CategoryRuleModel ORDER BY sort ASC, id DESC")
     suspend fun loadAll(): List<CategoryRuleModel>
 
+    @Query("SELECT * FROM CategoryRuleModel WHERE enabled = 1 ORDER BY sort ASC, id DESC")
+    suspend fun loadEnabled(): List<CategoryRuleModel>
+
     /**
      * 按创建者筛选规则
      * 按 sort 升序排序（用户自定义顺序），sort 相同时按 id 降序排序（新规则在前）

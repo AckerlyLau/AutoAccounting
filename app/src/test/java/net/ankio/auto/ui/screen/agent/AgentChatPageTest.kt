@@ -1,0 +1,155 @@
+package net.ankio.auto.ui.screen.agent
+
+import android.os.Bundle
+import android.os.Looper
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import com.google.gson.Gson
+import kotlinx.coroutines.runBlocking
+import net.ankio.auto.R
+import net.ankio.auto.storage.Logger
+import net.ankio.auto.testing.AppServerTestBase
+import net.ankio.auto.testing.TestApp
+import net.ankio.auto.testing.field
+import net.ankio.auto.ui.nav.AppNavigator
+import net.ankio.auto.ui.page.AiAssistantChatPage
+import net.ankio.auto.ui.page.settings.AiAgentConfigPage
+import net.ankio.auto.ui.screen.common.ConfirmTags
+import net.ankio.auto.ui.screen.mapping.MappingTab
+import net.ankio.auto.ui.screen.prefs.PrefsTags
+import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.utils.PrefManager
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.SocketPolicy
+import org.ezbook.server.constant.Setting
+import org.ezbook.server.db.model.AssetsModel
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowToast
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = TestApp::class)
+class AgentChatPageTest : AppServerTestBase() {
+    @get:Rule val compose = createComposeRule()
+    private var destination = 0
+    private val nav = object : AppNavigator {
+        override fun navigate(dest: Int, args: Bundle?) { destination = dest }
+        override fun back() {}
+    }
+
+    @Before fun prepare() {
+        ToastUtils.init(app)
+        PrefManager.agentUseCustomModel = true
+        PrefManager.agentApiModel = "custom-m"
+        PrefManager.agentApiUri = license.url("/v1").toString()
+        PrefManager.agentApiKey = "test-agent-\"credential\\escape=="
+        runBlocking { db.assetsDao().insert(AssetsModel().apply { name = "现金" }) }
+    }
+
+    private fun open(tab: MappingTab? = null) {
+        val page = AiAssistantChatPage()
+        if (tab != null) page.arguments = AiAssistantChatPage.args(tab)
+        compose.setContent { page.Render(nav) }
+        waitUntil { compose.onAllNodesWithText("custom-m", substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun waitUntil(test: () -> Boolean) = compose.waitUntil(8000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        test()
+    }
+
+    private fun exists(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+    private fun click(tag: String) {
+        waitUntil { exists(tag) }
+        compose.onNodeWithTag(tag).performScrollTo().performClick()
+    }
+
+    private fun sendProposal() {
+        val args = """{"summary":"映射测试","operations":[
+            {"type":"UPSERT_ASSET_MAP","name":"银联","mapName":"现金"},
+            {"type":"UPSERT_ASSET_MAP","name":"离线卡","mapName":"现金"}]}"""
+        val call = """{"id":"t1","type":"function","function":{"name":"propose_rule_changes","arguments":${Gson().toJson(args)}}}"""
+        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"reasoning_content":"仅测试推理块","tool_calls":[$call]}}]}"""))
+        compose.field("agent:input").performTextInput("帮我调一下")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { exists("agent:apply") }
+    }
+
+    @Test fun contextualPromptModelChipAndVoiceUnavailable() {
+        open(MappingTab.Asset)
+        compose.field("agent:input").assertTextContains(app.getString(MappingTab.Asset.title), substring = true)
+        compose.onNodeWithTag("agent:voice").performClick()
+        assertEquals(app.getString(R.string.agent_voice_error), ShadowToast.getTextOfLatestToast())
+        compose.onNodeWithTag("agent:model").performClick()
+        assertEquals(R.id.aiAgentConfigPage, destination)
+        assertEquals(0, license.requestCount)
+    }
+
+    @Test fun proposalIsReadOnlyUntilConfirmedSelectionAndCardRollback() {
+        open()
+        sendProposal()
+        compose.onNodeWithText("仅测试推理块").assertDoesNotExist()
+        click("agent:thinking")
+        compose.onNodeWithText("仅测试推理块").assertExists()
+        click("agent:thinking")
+        assertTrue(runBlocking { db.assetsMapDao().list().isEmpty() })
+        click("agent:select:2")
+        click("agent:apply")
+        waitUntil { exists("agent:undo") }
+        assertEquals("银联", runBlocking { db.assetsMapDao().list().single().name })
+        click("agent:undo")
+        waitUntil { exists("agent:undone") }
+        assertTrue(runBlocking { db.assetsMapDao().list().isEmpty() && db.ruleChangeAuditDao().list().single().undone })
+    }
+
+    @Test fun historyOutlivesSessionAndCanUndoBatch() {
+        open()
+        sendProposal()
+        click("agent:apply")
+        waitUntil { exists("agent:undo") }
+        compose.onNodeWithTag("agent:clear").performClick()
+        compose.onNodeWithTag("agent:history").performClick()
+        val audit = runBlocking { db.ruleChangeAuditDao().list().single() }
+        click("agent:rollback:${audit.id}")
+        compose.onNodeWithTag(ConfirmTags.OK).performClick()
+        waitUntil { runBlocking { db.ruleChangeAuditDao().get(audit.id)!!.undone } }
+        assertTrue(runBlocking { db.assetsMapDao().list().isEmpty() })
+    }
+
+    @Test fun stopCancelsUnresponsiveConnectionAndAllowsAnotherMessage() {
+        license.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        open()
+        compose.field("agent:input").performTextInput("取消这个请求")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { license.requestCount == 1 }
+        compose.onNodeWithTag("agent:stop").performClick()
+        waitUntil { exists("agent:send") }
+        sendProposal()
+    }
+
+    @Test fun configMasksKeyAndProbeDoesNotCopyCredentialsToDatabaseOrDiagnostics() {
+        val page = AiAgentConfigPage()
+        compose.setContent { page.Render(nav) }
+        compose.onNodeWithText("test-agent-", substring = true).assertDoesNotExist()
+        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"tool_calls":[{"id":"t","function":{"name":"list_catalog","arguments":"{}"}}]}}]}"""))
+        click(PrefsTags.item("agentProbe"))
+        waitUntil { PrefManager.agentToolsCapabilityCache.contains("true") }
+        assertFalse(PrefManager.agentToolsCapabilityCache.contains("127.0.0.1"))
+        assertFalse(PrefManager.agentToolsCapabilityCache.contains("test-agent"))
+        drive { PrefManager.syncAllToBackend() }
+        assertNull(runBlocking { db.settingDao().query(Setting.AGENT_API_KEY) })
+        license.enqueue(MockResponse().setResponseCode(500).setBody("Authorization: Bearer ${PrefManager.agentApiKey} 银行敏感标记"))
+        click(PrefsTags.item("agentProbe"))
+        waitUntil { ShadowToast.getTextOfLatestToast() == app.getString(R.string.agent_connection_error) }
+        val report = drive { Logger.packageLogs(app).readText() } +
+            ShadowLog.getLogs().joinToString { it.msg } + runBlocking { db.logDao().loadPage(1000, 0).joinToString { it.message } }
+        for (s in listOf("test-agent", "credential\\escape", "银行敏感标记", "Authorization", "Bearer ")) assertFalse(s in report)
+    }
+}

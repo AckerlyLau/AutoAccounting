@@ -99,7 +99,10 @@ class CategoryRuleEditViewModel(
 
     fun save() {
         spec.validate()?.let { toast(it); return }
-        val (js, element) = spec.build()
+        val (js, element) = runCatching { spec.build() }.getOrElse {
+            toast(R.string.error_text)
+            return
+        }
         rule.js = js; rule.element = element; rule.creator = "user"
         viewModelScope.launch {
             runCatching { save(rule) }

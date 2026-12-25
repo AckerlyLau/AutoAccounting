@@ -30,7 +30,7 @@ class MigrationTest {
     )
 
     private fun statements(version: Int): List<String> {
-        val json = JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/21.json").readText()).asJsonObject
+        val json = JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/${maxOf(version, 21)}.json").readText()).asJsonObject
         return json.getAsJsonObject("database").getAsJsonArray("entities").flatMap { e ->
             val o = e.asJsonObject
             val table = o.get("tableName").asString
@@ -46,24 +46,28 @@ class MigrationTest {
 
     @After fun close() { runCatching { Db.get().close() } }
 
-    @Test fun migratesActual21WithoutChangingOldTables() {
+    @Test fun migratesActual21WithoutChangingOldTables() = migrateTo23(21)
+    @Test fun migratesActual22WithoutChangingOldTables() = migrateTo23(22)
+
+    private fun migrateTo23(version: Int) {
         val file = app.getDatabasePath("autoAccount.db").apply { parentFile!!.mkdirs(); delete() }
-        val old = JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/21.json").readText())
+        val old = JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/${maxOf(version, 21)}.json").readText())
             .asJsonObject.getAsJsonObject("database")
-        val current = JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/22.json").readText())
+        val current = JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/23.json").readText())
             .asJsonObject.getAsJsonObject("database")
-        assertEquals(old.getAsJsonArray("entities").toList(), current.getAsJsonArray("entities").take(14))
+        assertEquals(old.getAsJsonArray("entities").toList(), current.getAsJsonArray("entities").take(old.getAsJsonArray("entities").size()))
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
-            statements(21).forEach { db.execSQL(it) }
+            statements(version).forEach { db.execSQL(it) }
             old.getAsJsonArray("setupQueries").forEach { db.execSQL(it.asString) }
             db.execSQL("INSERT INTO SettingModel(`key`, value) VALUES('legacy', '账本')")
-            db.version = 21
+            db.version = version
         }
         Db.init(app)
         runBlocking {
             val db = Db.get()
             assertEquals("账本", db.settingDao().query("legacy")!!.value)
-            assertEquals(22, db.openHelper.readableDatabase.version)
+            assertEquals(23, db.openHelper.readableDatabase.version)
+            assertEquals(0, db.ruleChangeAuditDao().list().size)
             assertEquals(0, db.externalBillDao().count())
             assertEquals(null, db.ledgerSyncStateDao().get())
             assertEquals(0, db.mcpWriteAuditDao().list().size)
@@ -71,7 +75,7 @@ class MigrationTest {
         }
     }
 
-    @Test fun migrates18To22PreservingData() {
+    @Test fun migrates18To23PreservingData() {
         val file = app.getDatabasePath("autoAccount.db").apply { parentFile!!.mkdirs(); delete() }
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
             statements(18).forEach { db.execSQL(it) }
@@ -91,7 +95,7 @@ class MigrationTest {
             assertEquals(0, bill.flag)
             assertEquals("", bill.rawAccountNameFrom)
         }
-        Db.get().openHelper.readableDatabase.query("PRAGMA user_version").use { c -> c.moveToFirst(); assertEquals(22, c.getInt(0)) }
+        Db.get().openHelper.readableDatabase.query("PRAGMA user_version").use { c -> c.moveToFirst(); assertEquals(23, c.getInt(0)) }
         Db.get().openHelper.readableDatabase.query("SELECT image FROM AppDataModel").close()
     }
 }

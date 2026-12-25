@@ -24,10 +24,12 @@ import org.ezbook.server.db.dao.ExternalBillDao
 import org.ezbook.server.db.dao.RefundMatchDao
 import org.ezbook.server.db.dao.McpWriteAuditDao
 import org.ezbook.server.db.dao.LedgerSyncStateDao
+import org.ezbook.server.db.dao.RuleChangeAuditDao
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.db.model.LedgerSyncStateModel
+import org.ezbook.server.db.model.RuleChangeAuditModel
 import org.ezbook.server.db.dao.AnalysisTaskDao
 import org.ezbook.server.db.dao.AppDataDao
 import org.ezbook.server.db.dao.AssetMapDao
@@ -77,8 +79,9 @@ import org.ezbook.server.db.model.TagModel
         RefundMatchModel::class,
         McpWriteAuditModel::class,
         LedgerSyncStateModel::class,
+        RuleChangeAuditModel::class,
     ],
-    version = 22,
+    version = 23,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -100,6 +103,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun refundMatchDao(): RefundMatchDao
     abstract fun mcpWriteAuditDao(): McpWriteAuditDao
     abstract fun ledgerSyncStateDao(): LedgerSyncStateDao
+    abstract fun ruleChangeAuditDao(): RuleChangeAuditDao
 }
 
 val MIGRATION_2_3 = object : Migration(2, 3) {
@@ -540,5 +544,24 @@ val MIGRATION_21_22 = object : Migration(21, 22) {
                 updatedAt INTEGER NOT NULL DEFAULT 0
             )""".trimIndent()
         )
+    }
+}
+
+val MIGRATION_22_23 = object : Migration(22, 23) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL(
+            """
+            CREATE TABLE rule_change_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                summary TEXT NOT NULL,
+                operationsJson TEXT NOT NULL,
+                beforeJson TEXT NOT NULL,
+                afterJson TEXT NOT NULL,
+                appliedAt INTEGER NOT NULL,
+                undone INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        database.execSQL("CREATE INDEX index_rule_change_audit_appliedAt ON rule_change_audit(appliedAt)")
     }
 }
