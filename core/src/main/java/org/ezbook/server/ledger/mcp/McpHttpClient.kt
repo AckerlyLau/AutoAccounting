@@ -141,12 +141,16 @@ class McpHttpClient(
     }
 
     suspend fun callTool(name: String, arguments: JsonObject = JsonObject()): JsonElement =
-        callChecked(name, arguments) {}
+        callChecked(name, arguments)
 
     internal suspend fun callChecked(
-        name: String, arguments: JsonObject, validate: (JsonObject) -> Unit,
+        name: String,
+        arguments: JsonObject,
+        beforeSend: (suspend () -> Unit)? = null,
+        validate: (JsonObject) -> Unit = {},
     ): JsonElement {
         initialize()
+        beforeSend?.invoke()
         val result = rpc("tools/call", JsonObject().apply {
             addProperty("name", name)
             add("arguments", arguments)

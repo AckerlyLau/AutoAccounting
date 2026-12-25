@@ -17,11 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import net.ankio.auto.R
 import net.ankio.auto.autoApp
-import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.storage.Logger
-import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.intent.BillInfoIntent
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -66,7 +63,7 @@ class OverlayHostContext(base: Context) : ContextWrapper(base), OverlayLifecycle
 }
 
 /**
- * 无前台服务模式下的同进程账单浮窗宿主。
+ * 无前台服务或服务尚未就绪时的进程级账单浮窗宿主。
  *
  * 无需启动 [net.ankio.auto.service.CoreService] 或拉起透明中转 Activity，
  * 直接在收到账单时按需展示浮窗 / 自动直记，空闲时不持有任何常驻窗口或前台通知。
@@ -115,31 +112,7 @@ object InProcessBillOverlayHost : BillOverlayHost {
      * 在主线程分发来自同进程 [org.ezbook.server.analysis.BillService] 的账单意图。
      */
     fun handleBillIntent(floatIntent: BillInfoIntent) {
-        val dispatch = {
-            val billWindowManager = ensureManager()
-            val ctx = ensureOverlayContext()
-            val parent = floatIntent.parent
-            Logger.d("InProcess bill received: id=${floatIntent.billInfoModel.id}, merge=${parent != null}")
-
-            if (parent != null) {
-                if (PrefManager.showDuplicatedPopup) {
-                    RepeatToast(ctx).show(
-                        ctx.getString(R.string.repeat_bill),
-                        ctx.getString(R.string.repeat_toast_action_dont_merge)
-                    ) {
-                        floatIntent.billInfoModel.groupId = -1
-                        launch {
-                            BillAPI.put(floatIntent.billInfoModel)
-                        }
-                        billWindowManager.addBill(floatIntent.billInfoModel)
-                    }
-                }
-                billWindowManager.updateCurrentBill(parent)
-            } else {
-                billWindowManager.addBill(floatIntent.billInfoModel)
-            }
-        }
-
+        val dispatch = { ensureManager().handleBillIntent(floatIntent) }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             dispatch()
         } else {

@@ -26,7 +26,10 @@ import java.math.RoundingMode
 
 fun RefundMatchModel.writeIds(): List<String> = JsonParser.parseString(writeLogIdsJson).asJsonArray.map { it.asString }
 
-class RefundExecutor(private val config: YiMuMcpConfig) {
+class RefundExecutor(
+    private val config: YiMuMcpConfig,
+    private val isCurrent: (suspend () -> Boolean)? = null,
+) {
     companion object {
         const val B = "strategy_b_tag_income"
         const val A = "strategy_a_adjust_origin"
@@ -74,7 +77,7 @@ class RefundExecutor(private val config: YiMuMcpConfig) {
             }) {
             match = match.copy(strategy = B, reason = "${match.reason} 已有退款收入，沿用策略 B 保留原单".trim())
         }
-        val client = try { YiMuConnection.client(config) } catch (_: SecurityException) {
+        val client = try { YiMuConnection.client(config).forSync(isCurrent) } catch (_: SecurityException) {
             return@withLock LedgerSyncResult.failed("请检查一木 MCP 地址及回环限制")
         }
         withContext(NonCancellable) {

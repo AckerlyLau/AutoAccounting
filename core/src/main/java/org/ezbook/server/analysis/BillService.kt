@@ -123,7 +123,6 @@ class BillService(
      * 启动悬浮窗口来显示账单信息
      * @param billInfoModel 要显示的账单信息模型
      * @param parent 父账单信息，可能为null，用于关联相关账单
-     * @throws SecurityException 如果应用没有必要的权限
      */
     private suspend fun launchFloatingWindow(billInfoModel: BillInfoModel, parent: BillInfoModel?) {
         val intent = BillInfoIntent(billInfoModel, "JsAPI", parent)
@@ -687,10 +686,7 @@ class BillService(
         private val floatingIntentScope =
             CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
 
-        /**
-         * 同进程账单意图回调：在无前台服务模式下由 App 注册，
-         * 返回 true 表示已由同进程浮窗宿主直接处理，无需拉起中转 Activity 和前台服务。
-         */
+        /** 所有模式均由宿主在进程内分发账单，后台不启动中转 Activity。 */
         @Volatile
         var inProcessIntentHandler: ((BillInfoIntent) -> Boolean)? = null
 
@@ -699,18 +695,10 @@ class BillService(
             // 在主线程上顺序消费队列，保证顺序与 UI 线程安全
             floatingIntentScope.launch {
                 for (intent in floatingIntentChannel) {
-                    val handled = runCatchingExceptCancel {
-                        inProcessIntentHandler?.invoke(intent) == true
+                    runCatchingExceptCancel {
+                        check(inProcessIntentHandler?.invoke(intent) == true) { "No bill overlay host" }
                     }.onFailure { throwable ->
-                        ServerLog.e("In-process bill dispatch failed: $throwable", throwable)
-                    }.getOrDefault(false)
-
-                    if (!handled) {
-                        runCatchingExceptCancel {
-                            CoreProcess.application.startActivity(intent.toIntent())
-                        }.onFailure { throwable ->
-                            ServerLog.e("Floating window failed: $throwable", throwable)
-                        }
+                        ServerLog.e("In-process bill dispatch failed", throwable)
                     }
                     if (System.currentTimeMillis() - lastStart <= 300) {
                         delay(300)

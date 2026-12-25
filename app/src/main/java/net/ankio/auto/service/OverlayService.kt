@@ -17,24 +17,18 @@ package net.ankio.auto.service
 
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
-import net.ankio.auto.R
-import net.ankio.auto.autoApp
-import net.ankio.auto.service.overlay.BillOverlayHost
-import net.ankio.auto.service.overlay.BillWindowManager
-import net.ankio.auto.service.overlay.SaveProgressView
-import net.ankio.auto.storage.Logger
-import net.ankio.auto.ui.utils.ToastUtils
-import net.ankio.auto.utils.PrefManager
-import org.ezbook.server.intent.BillInfoIntent
 import androidx.core.net.toUri
-import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.autoApp
 import net.ankio.auto.service.api.ICoreService
 import net.ankio.auto.service.api.IService
-import net.ankio.auto.service.overlay.RepeatToast
-import net.ankio.auto.utils.BillTool
-import org.ezbook.server.tools.MD5HashTable
-import kotlin.LazyThreadSafetyMode
+import net.ankio.auto.service.overlay.BillOverlayHost
+import net.ankio.auto.service.overlay.BillWindowManager
+import net.ankio.auto.service.overlay.InProcessBillOverlayHost
+import org.ezbook.server.intent.BillInfoIntent
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 悬浮窗服务（OverlayService）。
@@ -79,61 +73,44 @@ class OverlayService : ICoreService(), BillOverlayHost {
      */
     override fun onCreate(coreService: CoreService) {
         super.onCreate(coreService)
-
+        active.set(this)
     }
 
     /**
      * 销毁时释放窗口资源，避免内存泄漏或窗口残留。
      */
     override fun onDestroy() {
+        active.compareAndSet(this, null)
         if (billWindowManagerLazy.isInitialized()) {
             billWindowManager.destroy()
         }
     }
 
-    /**
-     * 处理外部传入的账单意图。
-     *
-     * 行为：
-     * - 若为重复账单且用户允许显示重复提示（[PrefManager.showDuplicatedPopup]），则弹出提示。
-     * - 若包含父账单（merge），则更新当前悬浮窗的账单；否则新增一条悬浮窗展示。
-     * - 日志仅记录关键路径，避免噪声。
-     *
-     * @param intent 启动或传递的意图
-     * @param flags 服务启动标志
-     * @param startId 唯一启动ID
-     */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) {
-        if (intent == null) return
-        val floatIntent = BillInfoIntent.parse(intent) ?: return
-        val parent = floatIntent.parent
-        Logger.d("Bill received: id=${floatIntent.billInfoModel.id}, merge=${parent != null}")
-
-        if (parent != null) {
-            if (PrefManager.showDuplicatedPopup) {
-                // 说明是重复账单：显示悬浮 Toast（5 秒自动消失）。
-                RepeatToast(coreService).show(
-                    coreService.getString(R.string.repeat_bill),
-                    coreService.getString(R.string.repeat_toast_action_dont_merge)
-                ) {
-                    floatIntent.billInfoModel.groupId = -1
-                    launch {
-                        BillAPI.put(floatIntent.billInfoModel)
-                    }
-                    // 点击“不去重”后，按统一逻辑处理当前账单
-                    billWindowManager.addBill(floatIntent.billInfoModel)
-                }
-            }
-            // 用户未点击或未开启提示：保持默认行为，合并处理
-            billWindowManager.updateCurrentBill(parent)
-        } else {
-            billWindowManager.addBill(floatIntent.billInfoModel)
-
-        }
+        BillInfoIntent.parse(intent)?.let(::handleBillIntent)
     }
 
+    fun handleBillIntent(floatIntent: BillInfoIntent) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            // 排队期间服务可能销毁或重建，切回主线程后重新选择宿主。
+            mainHandler.post {
+                if (!dispatchInProcess(floatIntent)) InProcessBillOverlayHost.handleBillIntent(floatIntent)
+            }
+            return
+        }
+        billWindowManager.handleBillIntent(floatIntent)
+    }
 
     companion object : IService {
+        private val active = AtomicReference<OverlayService?>()
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        fun dispatchInProcess(billIntent: BillInfoIntent): Boolean {
+            val service = active.get() ?: return false
+            service.handleBillIntent(billIntent)
+            return true
+        }
+
         /**
          * 检查是否已具备系统悬浮窗权限。
          * @return true 表示已授权；false 表示尚未授权。

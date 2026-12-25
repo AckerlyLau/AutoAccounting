@@ -15,7 +15,7 @@ data class LedgerCapabilities(
 )
 
 fun interface UriLauncher {
-    fun launch(uri: Uri): Boolean
+    suspend fun launch(uri: Uri): Boolean
 }
 
 data class LedgerSyncOptions(
@@ -29,6 +29,8 @@ data class LedgerSyncOptions(
     val showSuccessPopup: Boolean = false,
     val bookCount: () -> Int = { 1 },
     val isCreditAccount: (String) -> Boolean = { false },
+    /** 异步等待后、发出实际写入前，由宿主核对本地原始账单是否仍有效。 */
+    val isCurrent: (suspend () -> Boolean)? = null,
 )
 
 enum class LedgerChannel { LOCAL, MCP, URI }

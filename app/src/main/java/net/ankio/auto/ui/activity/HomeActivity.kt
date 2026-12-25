@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.activity
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
@@ -28,6 +29,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
+import net.ankio.auto.service.PendingSyncNotification
 import net.ankio.auto.service.YiMuSentinelCoordinator
 import net.ankio.auto.service.YiMuReviewNotification
 import net.ankio.auto.R
@@ -43,6 +45,7 @@ import net.ankio.auto.ui.screen.home.HomeScreen
 import net.ankio.auto.ui.vm.HomeActivityVm
 import net.ankio.auto.update.AppUpdateHelper
 import net.ankio.auto.update.RuleUpdateHelper
+import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.CustomTabsHelper
 
 class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
@@ -54,6 +57,35 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setupUpdateListeners()
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            readSyncRequest(intent)
+        }
+    }
+
+    private var syncRequested = false
+
+    private fun readSyncRequest(intent: Intent) {
+        if (intent.action == PendingSyncNotification.ACTION) {
+            syncRequested = true
+            intent.action = null
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readSyncRequest(intent)
+        if (lifecycle.currentState == Lifecycle.State.RESUMED) syncIfRequested()
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        syncIfRequested()
+    }
+
+    private fun syncIfRequested() {
+        if (!syncRequested) return
+        syncRequested = false
+        BillTool.syncBills()
     }
 
     /** 注册 VM 的 LiveData 观察，用于展示规则/应用更新弹窗 */

@@ -16,13 +16,17 @@
 package net.ankio.auto.utils
 
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import net.ankio.auto.App
 import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
+import net.ankio.auto.service.PendingSyncNotification
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.utils.ToastUtils
 import org.ezbook.server.constant.BillState
@@ -31,7 +35,6 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.LedgerSyncResult
 import java.util.Locale
-import kotlin.time.Duration.Companion.milliseconds
 
 object BillTool {
 
@@ -135,40 +138,49 @@ object BillTool {
         return "$category1 - $category2"
     }
 
+    // 通知、手动同步和延迟同步可能同时触发。前一批完成后再读取待同步列表。
+    private val batchSync = Mutex()
+
     fun syncBills() {
         App.launch {
-            // 开始同步提示
-            ToastUtils.info(R.string.sync_starting)
+            batchSync.withLock { syncPendingBills() }
+        }
+    }
 
-            // 获取所有未同步的账单
-            val billsToSync = BillAPI.sync()
+    private suspend fun syncPendingBills() {
+        ToastUtils.info(R.string.sync_starting)
+        val billsToSync = BillAPI.sync()
+        if (billsToSync.isEmpty()) {
+            PendingSyncNotification.cancel(autoApp)
+            ToastUtils.info(R.string.sync_no_bills)
+            return
+        }
 
-            if (billsToSync.isEmpty()) {
-                ToastUtils.info(R.string.sync_no_bills)
-                return@launch
-            }
-
-            var syncedCount = 0
-
-            // 逐个同步账单
-            billsToSync.forEach { bill ->
-                try {
-                    val adapter = AppAdapterManager.adapter()
-                    // 不走 syncBill，避免与 adapter.sleep() 叠加延迟
-                    val result = adapter.syncBill(prepareBillForSync(bill))
-                    if (result.success) syncedCount++
-                    if (result.channel == LedgerChannel.URI) delay(3000L.milliseconds)
-                } catch (e: Exception) {
-                    Logger.e("同步账单失败: ${bill.id}", e)
-                    // 继续同步其他账单，不因单个失败而中断
+        var syncedCount = 0
+        var reviewReceipt = false
+        billsToSync.forEachIndexed { index, bill ->
+            try {
+                val result = AppAdapterManager.adapter().syncBill(bill, ::prepareBillForSync)
+                if (result.success) {
+                    syncedCount++
+                    if (result.channel == LedgerChannel.URI && index < billsToSync.lastIndex) delay(3000L)
+                } else if (result.writeLogId.isNotBlank()) {
+                    reviewReceipt = true
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e("同步账单失败: ${bill.id}", e)
             }
-
-            ToastUtils.info(
-                autoApp.resources.getQuantityString(R.plurals.sync_completed, syncedCount, syncedCount)
-            )
-
-
+        }
+        val pendingCount = BillAPI.sync().size
+        if (pendingCount == 0) PendingSyncNotification.cancel(autoApp)
+        if (reviewReceipt) {
+            ToastUtils.info(R.string.sync_review_receipt)
+        } else if (pendingCount == 0) {
+            ToastUtils.info(autoApp.resources.getQuantityString(R.plurals.sync_completed, syncedCount, syncedCount))
+        } else {
+            ToastUtils.info(autoApp.getString(R.string.sync_partial, syncedCount, pendingCount))
         }
     }
 
@@ -204,9 +216,8 @@ object BillTool {
 
     suspend fun syncBill(billInfoModel: BillInfoModel): LedgerSyncResult {
         val adapter = AppAdapterManager.adapter()
-        val result = adapter.syncBill(prepareBillForSync(billInfoModel))
-        if (result.success) billInfoModel.state = BillState.Synced
-        delay(adapter.sleep())
+        val result = adapter.syncBill(billInfoModel, ::prepareBillForSync)
+        if (result.success) delay(adapter.sleep())
         return result
     }
 
@@ -223,13 +234,19 @@ object BillTool {
                 check(savedId > 0) { "账单保存失败" }
                 bill.id = savedId
                 YiMuMcpAPI.attachRefundSuggestion(refundMatchId, bill)
-                var pending = false
+                var messageId = if (bill.isChild()) R.string.auto_success else R.string.pending_sync_saved
                 // 若未开启手动同步，则根据延迟同步阈值决定同步策略
                 if (!PrefManager.manualSync && !bill.isChild()) {
                     val threshold = PrefManager.delayedSyncThreshold
                     if (threshold == 0) {
                         // 阈值为0表示实时同步，立即同步当前账单
-                        pending = !syncBill(bill).success
+                        val result = syncBill(bill)
+                        messageId = when {
+                            result.success -> R.string.auto_success
+                            result.writeLogId.isNotBlank() -> R.string.sync_review_receipt
+                            result.channel == LedgerChannel.URI -> R.string.pending_sync_saved
+                            else -> R.string.yimu_pending_sync
+                        }
                     } else {
                         // 阈值大于0，检查未同步账单数量
                         val unsyncedBills = BillAPI.sync()
@@ -248,13 +265,8 @@ object BillTool {
 
                 // 在UI线程执行回调
                 App.launch {
-                    // 显示成功提示
                     if (PrefManager.showSuccessPopup) {
-                        val message = autoApp.getString(
-                            if (pending) R.string.yimu_pending_sync else R.string.auto_success,
-                            bill.money.toString()
-                        )
-                        ToastUtils.info(message)
+                        ToastUtils.info(autoApp.getString(messageId, bill.money.toString()))
                     }
 
                     // 执行完成回调

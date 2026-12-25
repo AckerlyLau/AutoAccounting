@@ -8,6 +8,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CatalogOperationsTest : CoreTestBase() {
+    @Test fun logPagesClampBoundsBeforeComputingOffsets() = runBlocking {
+        db.logDao().insert((1..1001).map { LogModel(message = it.toString(), time = it.toLong()) })
+        val first = LogAPI.list(page = 1, limit = 1000)
+        assertEquals(1000, first.size)
+        assertEquals(first, LogAPI.list(page = 0, limit = Int.MAX_VALUE))
+        assertEquals(first.take(1), LogAPI.list(page = Int.MIN_VALUE, limit = 0))
+        assertEquals(first[1], LogAPI.list(page = 2, limit = -1).single())
+        assertEquals("1", LogAPI.list(page = 2, limit = 1001).single().message)
+        assertTrue(LogAPI.list(page = Int.MAX_VALUE, limit = 1000).isEmpty())
+    }
+
+    @Test fun exportSnapshotExcludesLogsInsertedBetweenPages() = runBlocking {
+        db.logDao().insert((1..1001).map { LogModel(message = it.toString(), time = 1000L) })
+        val exported = LogAPI.withExportSnapshot { maxId ->
+            val first = LogAPI.list(1, 1000, maxId = maxId)
+            db.logDao().insert(LogModel(message = "new", time = 2000L))
+            first + LogAPI.list(2, 1000, maxId = maxId)
+        }
+        assertEquals((1001 downTo 1).map { it.toString() }, exported.map { it.message })
+        assertEquals("new", LogAPI.list(1, 1).single().message)
+    }
+
     @Test fun nestedCategoriesAndUpdatesById() = runBlocking<Unit> {
         fun category(label: String, remote: String, parent: String, kind: BillType = BillType.Expend) =
             CategoryModel().apply {

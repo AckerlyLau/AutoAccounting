@@ -165,6 +165,7 @@ object PrefManager {
         YIMU_REFUND_DONE_TAG(Setting.YIMU_REFUND_DONE_TAG, { yimuRefundDoneTag }),
         YIMU_PARTIAL_REFUND_TAG(Setting.YIMU_PARTIAL_REFUND_TAG, { yimuPartialRefundTag }),
         BOOK_APP(Setting.BOOK_APP_ID, { bookApp }),
+        ALLOW_BACKGROUND_URI_LAUNCH(Setting.ALLOW_BACKGROUND_URI_LAUNCH, { allowBackgroundUriLaunch.toString() }),
         MANUAL_SYNC(Setting.MANUAL_SYNC, { manualSync.toString() }),
         DELAYED_SYNC_THRESHOLD(Setting.DELAYED_SYNC_THRESHOLD, { delayedSyncThreshold.toString() }),
         AUTO_RECORD_BILL(Setting.AUTO_RECORD_BILL, { autoRecordBill.toString() }),
@@ -243,6 +244,11 @@ object PrefManager {
     var manualSync: Boolean
         get() = getBoolean(Setting.MANUAL_SYNC, DefaultData.MANUAL_SYNC)
         set(value) = putBoolean(Setting.MANUAL_SYNC, value)
+
+    /** 仅在用户确认已授予后台弹出界面及关联启动权限后开启。 */
+    var allowBackgroundUriLaunch: Boolean
+        get() = getBoolean(Setting.ALLOW_BACKGROUND_URI_LAUNCH, false)
+        set(value) = putBoolean(Setting.ALLOW_BACKGROUND_URI_LAUNCH, value)
 
     /** 延迟同步阈值 - 未同步账单达到此数量时自动同步（0表示实时同步） */
     var delayedSyncThreshold: Int

@@ -126,7 +126,7 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
         }
         if (settings.enabled && settings.silentWrite) {
             try {
-                val result = silentWrite(YiMuConnection.client(settings), bill)
+                val result = silentWrite(YiMuConnection.client(settings).forSync(options.isCurrent), bill)
                 return LedgerSyncResult(true, LedgerChannel.MCP, result.remoteId, result.writeLogId)
             } catch (e: McpException) {
                 if (!e.unavailable || !settings.fallbackUri) {

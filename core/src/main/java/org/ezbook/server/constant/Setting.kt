@@ -46,6 +46,7 @@ object Setting {
 
     // -------- 记账应用 --------
     const val BOOK_APP_ID = "setting_book_app_id"                    // 记账软件ID
+    const val ALLOW_BACKGROUND_URI_LAUNCH = "setting_allow_background_uri_launch"
     const val MANUAL_SYNC: String = "setting_manual_sync"            // 手动同步模式（开启后保存不自动同步）
     const val DELAYED_SYNC_THRESHOLD: String =
         "setting_delayed_sync_threshold" // 延迟同步阈值（未同步账单达到此数量时自动同步，0表示实时同步）

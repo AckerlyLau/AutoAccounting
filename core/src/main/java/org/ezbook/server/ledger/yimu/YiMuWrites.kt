@@ -15,7 +15,10 @@ import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.ledger.mcp.invalidResponse
 
 /** 一木按写入顺序维护撤销日志。跨客户端、跨账本共用写锁，网络等待不持有数据库事务。 */
-abstract class YiMuWrites internal constructor(private val transport: McpHttpClient) {
+abstract class YiMuWrites internal constructor(
+    private val transport: McpHttpClient,
+    private val isCurrent: (suspend () -> Boolean)?,
+) {
     internal companion object {
         private val lock = Mutex()
 
@@ -124,7 +127,12 @@ abstract class YiMuWrites internal constructor(private val transport: McpHttpCli
     ): WriteResult = guardedWrite(if (action.startsWith("add_")) localBillId else 0L) {
         withContext(NonCancellable) {
             val db = Db.get()
-            val data = transport.callTool(action, params)
+            val data = transport.callChecked(action, params, beforeSend = {
+                // 写锁和握手都可能耗时。失效的本地版本不能发出，也不能按连接故障降级至 URI。
+                if (isCurrent?.invoke() == false) {
+                    throw McpException(McpException.Kind.AUDIT, "本地账单已变更，已取消本次写入")
+                }
+            })
             val result = result(data, params)
             val now = System.currentTimeMillis()
             val inputs = when (action) {

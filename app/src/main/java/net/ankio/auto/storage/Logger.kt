@@ -26,7 +26,7 @@ import java.util.*
  * 1. 提供统一的日志输出接口（d, i, w, e）
  * 2. 自动获取调用类名作为日志标签
  * 3. 支持日志级别过滤（DEBUG模式下才输出DEBUG日志）
- * 4. 通过API将日志发送到服务器
+ * 4. 通过 LogAPI 将日志写入本地数据库
  * 5. 支持导出时生成本地日志文件
  * 6. 支持分页读取日志记录
  *
@@ -148,39 +148,34 @@ object Logger : BaseLogger() {
 
     /**
      * 打包日志文件
-     * 删除日志文件夹并重建，然后从服务器拉取所有日志记录并写入本地文件
+     * 删除日志文件夹并重建，然后按页读取本地日志并写入文件
      *
      * @param context 应用上下文
      * @return 打包后的日志文件
      */
     suspend fun packageLogs(context: Context): File = withContext(Dispatchers.IO) {
-        // 清理日志目录并重建
+        LogAPI.flush()
+        LogAPI.withExportSnapshot { maxId -> writeLogFile(context, maxId) }
+    }
+
+    private suspend fun writeLogFile(context: Context, maxId: Int): File {
         cleanLogDir(context)
         val dir = File(context.cacheDir, LOG_DIR)
         if (!dir.exists()) dir.mkdirs()
         val date = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.getDefault()).format(Date())
         val file = File(dir, "AutoAccounting_$date.log")
 
-        // 写入系统信息头部
         BufferedWriter(FileWriter(file, false)).use { writer ->
             writer.append(generateSystemInfo(context))
+            var index = 1
+            do {
+                val logs = LogAPI.list(index, 1000, maxId = maxId)
+                logs.forEach { writer.append(formatLog(it)).append('\n') }
+                index++
+            } while (logs.size == 1000 && index <= 20)
         }
 
-        // 分页拉取所有日志记录并追加到文件
-        var index = 0
-        do {
-            val logs = LogAPI.list(index, 1000)
-            if (logs.isNotEmpty()) {
-                BufferedWriter(FileWriter(file, true)).use { writer ->
-                    logs.forEach { entry ->
-                        writer.append(formatLog(entry)).append('\n')
-                    }
-                }
-            }
-            index++
-        } while (logs.isNotEmpty() && index < 20) // 最多拉取20页，防止无限循环
-
-        file
+        return file
     }
 
     // 日志绝不能拖垮调用方：配置存储未就绪（MMKV 未初始化，如进程早期/JVM 测试）时按非调试处理

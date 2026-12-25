@@ -9,7 +9,16 @@ import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.ledger.mcp.invalidResponse
 import java.time.YearMonth
 
-class YiMuMcpClient(private val http: McpHttpClient) : YiMuWrites(http) {
+class YiMuMcpClient private constructor(
+    private val http: McpHttpClient,
+    isCurrent: (suspend () -> Boolean)?,
+) : YiMuWrites(http, isCurrent) {
+    constructor(http: McpHttpClient) : this(http, null)
+
+    /** 复用连接和会话，核对回调只绑定本次同步，不修改共享客户端。 */
+    internal fun forSync(isCurrent: (suspend () -> Boolean)?) =
+        if (isCurrent == null) this else YiMuMcpClient(http, isCurrent)
+
     constructor(config: YiMuMcpConfig) : this(McpHttpClient(config.endpoint, config.token, config.loopbackOnly))
 
     @Volatile

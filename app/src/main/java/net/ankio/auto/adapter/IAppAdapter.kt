@@ -48,8 +48,11 @@ interface IAppAdapter {
     // 从目标App同步待退款及报销的账单
     suspend fun syncWaitBills(billAction: BillAction, bookName: String): LedgerSyncResult
 
-    //将账单同步到目标APP
-    suspend fun syncBill(billInfoModel: BillInfoModel): LedgerSyncResult
+    /** 按原始账单核对版本，仅对发给外部应用的副本做功能裁剪。 */
+    suspend fun syncBill(
+        billInfoModel: BillInfoModel,
+        prepare: (BillInfoModel) -> BillInfoModel = { it.copy() },
+    ): LedgerSyncResult
 
     //睡眠时间，单位毫秒
     fun sleep(): Long

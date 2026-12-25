@@ -28,6 +28,7 @@ import org.robolectric.annotation.Config
 class AppAdaptersTest : AppServerTestBase() {
 
     @Before fun setUp() {
+        PrefManager.allowBackgroundUriLaunch = true
         val pm = shadowOf(app.packageManager)
         listOf("yimu", "yyjz", "xxjz").forEach { s ->
             val c = ComponentName("pkg.$s", "pkg.$s.Main")

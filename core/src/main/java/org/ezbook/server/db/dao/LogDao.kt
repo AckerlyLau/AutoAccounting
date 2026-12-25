@@ -26,14 +26,18 @@ interface LogDao {
         limit: Int,
         offset: Int,
         app: String = "",
-        levels: List<String>? = null
-    ): List<LogModel> = queryPage(limit, offset, app, !levels.isNullOrEmpty(), levels.orEmpty())
+        levels: List<String>? = null,
+        maxId: Int = Int.MAX_VALUE,
+    ): List<LogModel> = queryPage(limit, offset, app, !levels.isNullOrEmpty(), levels.orEmpty(), maxId)
+
+    @Query("SELECT COALESCE(MAX(id), 0) FROM LogModel")
+    suspend fun latestId(): Int
 
     // Room 会把集合展开为多个绑定参数，只在 IN 中使用集合。
     @Query(
         """
         SELECT * FROM LogModel
-        WHERE (:app = '' OR app = :app)
+        WHERE id <= :maxId AND (:app = '' OR app = :app)
         AND (:filterLevels = 0 OR level IN (:levels))
         ORDER BY time DESC, id DESC
         LIMIT :limit OFFSET :offset
@@ -44,7 +48,8 @@ interface LogDao {
         offset: Int,
         app: String,
         filterLevels: Boolean,
-        levels: List<String>
+        levels: List<String>,
+        maxId: Int = Int.MAX_VALUE,
     ): List<LogModel>
 
     /**

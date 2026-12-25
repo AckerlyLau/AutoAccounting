@@ -44,11 +44,12 @@ object BillAPI {
         }
     }
 
+    /** 保存和同步使用同一份金额精度，防止与 Room 回读结果产生伪差异。 */
+    fun snapshot(bill: BillInfoModel): BillInfoModel =
+        bill.copy(money = bill.money.roundAmount(), fee = bill.fee.roundAmount())
+
     suspend fun put(billInfoModel: BillInfoModel): Long = coreCall(0L) {
-        val bill = billInfoModel.copy().apply {
-            money = money.roundAmount()
-            fee = fee.roundAmount()
-        }
+        val bill = snapshot(billInfoModel)
         val db = Db.get()
         val id = db.withTransaction {
             val bills = db.billInfoDao()
@@ -109,6 +110,26 @@ object BillAPI {
     }
 
     suspend fun sync(): List<BillInfoModel> = coreCall(emptyList()) { dao.queryNoSync() }
+
+    /** 显式提交待编辑账单时先加入待同步队列，便于被系统限制的 URI 在前台重试。 */
+    suspend fun queueForSync(expected: BillInfoModel): Boolean =
+        expected.state == BillState.Wait2Edit && transitionIfCurrent(expected, BillState.Edited)
+
+    /** 仅确认实际发出的那一版。回执到达时账单可能已被删除、合并或重新编辑。 */
+    suspend fun confirmSync(expected: BillInfoModel): Boolean =
+        expected.state == BillState.Edited && transitionIfCurrent(expected, BillState.Synced)
+
+    private suspend fun transitionIfCurrent(expected: BillInfoModel, next: BillState): Boolean = coreCall(false) {
+        val db = Db.get()
+        val committed = db.withTransaction {
+            val bills = db.billInfoDao()
+            if (expected.groupId != -1L || bills.queryId(expected.id) != expected) return@withTransaction false
+            bills.updateStatus(expected.id, next)
+            true
+        }
+        if (committed) BillExportSignal.notifyCommitted()
+        committed
+    }
 
     suspend fun status(id: Long, sync: Boolean) = coreCall(Unit) {
         dao.updateStatus(id, if (sync) BillState.Synced else BillState.Edited)

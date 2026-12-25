@@ -807,6 +807,15 @@
     <string name="btn_ai_analysis">AI</string>
     <string name="btn_bill_sync">同步</string>
     <string name="btn_bill_statistics">统计</string>
+    <string name="setting_allow_background_uri_launch">允许后台直接拉起记账软件 URL Scheme</string>
+    <string name="setting_allow_background_uri_launch_summary">仅在系统已授予「后台弹出界面」和「关联启动」权限时开启。关闭时，后台账单会保留到前台同步，不影响 MCP 静默记账。</string>
+    <string name="sync_changed">账单已变更，请核对最新记录后再同步。</string>
+    <string name="sync_review_receipt">一木已有写入记录，请先核对并撤销旧记录，再同步修改后的账单。</string>
+    <string name="sync_partial">已同步 %1$d 条，仍有 %2$d 条待同步</string>
+    <string name="pending_sync_title">账单待同步</string>
+    <string name="pending_sync_body">点击打开自动记账，同步已保存的账单。</string>
+    <string name="pending_sync_reason">后台未拉起记账软件，请在前台同步已保存的账单。</string>
+    <string name="pending_sync_saved">已保存金额为 %s 的账单，待同步</string>
     <string name="setting_manual_sync">手动同步账单</string>
     <string name="setting_manual_sync_summary">开启后保存的账单不会自动同步至目标App</string>
     <string name="setting_delayed_sync_threshold">延迟同步阈值</string>

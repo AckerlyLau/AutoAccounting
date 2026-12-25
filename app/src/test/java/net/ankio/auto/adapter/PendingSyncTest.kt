@@ -1,0 +1,381 @@
+package net.ankio.auto.adapter
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import net.ankio.auto.R
+import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.service.PendingSyncNotification
+import net.ankio.auto.testing.AppServerTestBase
+import net.ankio.auto.testing.TestApp
+import net.ankio.auto.ui.activity.HomeActivity
+import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.utils.AppForegroundTracker
+import net.ankio.auto.utils.BillTool
+import net.ankio.auto.utils.PrefManager
+import okhttp3.mockwebserver.MockResponse
+import org.ezbook.server.constant.BillState
+import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.ledger.LedgerChannel
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowToast
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = TestApp::class)
+class PendingSyncTest : AppServerTestBase() {
+    private val notifications get() = app.getSystemService(NotificationManager::class.java)
+
+    @Before fun configure() {
+        app.registerActivityLifecycleCallbacks(AppForegroundTracker)
+        ToastUtils.init(app)
+        PrefManager.bookApp = "com.wangc.bill"
+        PrefManager.autoCheckRuleUpdate = false
+        val pm = shadowOf(app.packageManager)
+        for (scheme in listOf("qianji", "yimu", "yyjz", "xxjz")) {
+            val component = ComponentName("pkg.$scheme", "pkg.$scheme.Main")
+            pm.addActivityIfNotPresent(component)
+            pm.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_VIEW).apply {
+                addDataScheme(scheme)
+                addCategory(Intent.CATEGORY_DEFAULT)
+            })
+        }
+    }
+
+    @After fun cleanup() {
+        app.unregisterActivityLifecycleCallbacks(AppForegroundTracker)
+        assertFalse(AppForegroundTracker.isForeground())
+    }
+
+    private suspend fun save(type: BillType = BillType.Expend) = BillInfoModel(
+        type = type, money = 642.33, remark = "Private merchant", cateName = "午餐", state = BillState.Edited,
+    ).also { it.id = BillAPI.put(it) }
+
+    private fun waitForSync(bill: BillInfoModel, batch: Boolean = true) {
+        val completed = app.resources.getQuantityString(R.plurals.sync_completed, 1, 1)
+        drive {
+            withTimeout(5000) {
+                while (BillAPI.get(bill.id)?.state != BillState.Synced) delay(10)
+                // 状态先于批次清理提交，需等最后的通知清理和完成提示，再关闭测试数据库。
+                if (batch) while (ShadowToast.getTextOfLatestToast() != completed) delay(10)
+            }
+        }
+        ShadowLooper.idleMainLooper()
+        assertEquals("yimu", shadowOf(app).nextStartedActivity.data?.scheme)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun foregroundTracksOverlappingActivitiesUntilLastStop() {
+        assertFalse(AppForegroundTracker.isForeground())
+        val first = Robolectric.buildActivity(Activity::class.java).create().start()
+        val second = Robolectric.buildActivity(Activity::class.java).create().start()
+        assertTrue(AppForegroundTracker.isForeground())
+        first.stop().destroy()
+        assertTrue(AppForegroundTracker.isForeground())
+        val bill = drive { save() }
+        assertTrue(drive { BillTool.syncBill(bill) }.success)
+        assertEquals(BillState.Synced, bill.state)
+        waitForSync(bill, batch = false)
+        second.stop().destroy()
+        assertFalse(AppForegroundTracker.isForeground())
+    }
+
+    @Test fun allUriAdaptersDeferInBackgroundAndShareOnePrivateNotification() = drive {
+        assertFalse(PrefManager.allowBackgroundUriLaunch)
+        assertFalse(AppForegroundTracker.isForeground())
+        val external = AppAdapterManager.adapterList().drop(1)
+        for (adapter in external) {
+            val bill = save()
+            val result = adapter.syncBill(bill)
+            assertFalse(result.success)
+            assertEquals(LedgerChannel.URI, result.channel)
+            assertEquals(app.getString(R.string.pending_sync_reason), result.reason)
+            assertEquals(BillState.Edited, bill.state)
+            assertEquals(BillState.Edited, BillAPI.get(bill.id)!!.state)
+        }
+        assertEquals(external.size, BillAPI.sync().size)
+        assertNull(shadowOf(app).nextStartedActivity)
+        val notice = notifications.activeNotifications.single().notification
+        val channel = notifications.getNotificationChannel(notice.channelId)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
+        assertEquals(Notification.VISIBILITY_SECRET, notice.visibility)
+        assertNull(channel.sound)
+        assertFalse(channel.shouldVibrate())
+        assertEquals(app.getString(R.string.pending_sync_title), notice.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(app.getString(R.string.pending_sync_body), notice.extras.getString(Notification.EXTRA_TEXT))
+        assertTrue(notice.contentIntent.isImmutable)
+        val click = shadowOf(notice.contentIntent).savedIntent
+        assertEquals(PendingSyncNotification.ACTION, click.action)
+        assertEquals(HomeActivity::class.java.name, click.component!!.className)
+        assertNull(click.extras)
+        assertNull(click.data)
+    }
+
+    @Test fun explicitlySubmittedWaitingBillEntersPendingQueueWhenUriIsBlocked() = drive {
+        val bill = BillInfoModel(state = BillState.Wait2Edit, money = 1.23, type = BillType.Expend)
+        bill.id = BillAPI.put(bill)
+        val result = AppAdapterManager.adapter().syncBill(bill)
+        assertFalse(result.success)
+        assertEquals(LedgerChannel.URI, result.channel)
+        assertEquals(BillState.Edited, bill.state)
+        assertEquals(bill, BillAPI.sync().single())
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun optInAllowsBackgroundLaunchAndMarksSynced() = drive {
+        PrefManager.allowBackgroundUriLaunch = true
+        val bill = save()
+        val result = AppAdapterManager.adapter().syncBill(bill)
+        assertTrue(result.success)
+        assertEquals(LedgerChannel.URI, result.channel)
+        assertEquals("yimu", shadowOf(app).nextStartedActivity.data?.scheme)
+        assertEquals(BillState.Synced, bill.state)
+        assertEquals(BillState.Synced, BillAPI.get(bill.id)!!.state)
+        assertTrue(notifications.activeNotifications.isEmpty())
+    }
+
+    private fun enableMcp() {
+        PrefManager.yimuMcpEnabled = true
+        PrefManager.yimuMcpToken = "test-only"
+        PrefManager.yimuMcpUrl = license.url("/mcp").toString()
+    }
+
+    private fun enqueueHandshake() {
+        enableMcp()
+        license.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}"""))
+        license.enqueue(MockResponse().setResponseCode(202))
+    }
+
+    private fun enqueueReceipt() {
+        enqueueHandshake()
+        license.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":2,"result":{"structuredContent":{"write_log_id":"w1","bill_id":"b1"}}}"""))
+    }
+
+    @Test fun staleBatchEntryCannotRepeatAnAlreadyAcknowledgedWrite() = drive {
+        enqueueReceipt()
+        val bill = save()
+        val batchEntry = BillAPI.sync().single()
+        assertTrue(BillTool.syncBill(bill).success)
+        // 批次在实时写入回执前读到 Edited，现在才能取得写锁。
+        license.enqueue(MockResponse().setResponseCode(401))
+        assertTrue(AppAdapterManager.adapter().syncBill(batchEntry).success)
+        assertEquals(BillState.Synced, batchEntry.state)
+        assertEquals(3, license.requestCount)
+        assertEquals(1, db.mcpWriteAuditDao().byLocalBill(bill.id).size)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun delayedSubmissionSkipsChangedMergedAndRemovedRows() = drive {
+        PrefManager.allowBackgroundUriLaunch = true
+        val queued = save()
+        val edited = queued.copy(remark = "edited while waiting")
+        BillAPI.put(edited)
+        assertFalse(BillTool.syncBill(queued).success)
+        assertEquals(edited, BillAPI.sync().single())
+        val waiting = edited.copy(state = BillState.Wait2Edit)
+        BillAPI.put(waiting)
+        assertFalse(BillTool.syncBill(edited).success)
+        assertEquals(waiting, BillAPI.get(waiting.id))
+        val merged = edited.copy(groupId = 99)
+        BillAPI.put(merged)
+        assertFalse(BillTool.syncBill(edited).success)
+        assertFalse(BillTool.syncBill(merged).success)
+        BillAPI.remove(queued.id)
+        assertFalse(BillTool.syncBill(queued).success)
+        assertNull(BillAPI.get(queued.id))
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun featurePruningOnlyChangesOutgoingCopy() = drive {
+        PrefManager.allowBackgroundUriLaunch = true
+        PrefManager.featureFee = false
+        PrefManager.featureAssetManage = false
+        val bill = save().copy(fee = 1.25, accountNameFrom = "source-account")
+        BillAPI.put(bill)
+        val expected = bill.copy(state = BillState.Synced)
+        assertTrue(BillTool.syncBill(bill).success)
+        assertEquals(expected, BillAPI.get(bill.id))
+        assertEquals(expected, bill)
+        assertFalse(shadowOf(app).nextStartedActivity.data.toString().contains("source-account"))
+    }
+
+    @Test fun deletionDuringHandshakeCancelsBothMcpWriteAndUriFallback() = drive {
+        PrefManager.allowBackgroundUriLaunch = true
+        enableMcp()
+        for (accepted in listOf(true, false)) {
+            val bill = save()
+            coroutineScope {
+                val task = async { BillTool.syncBill(bill) }
+                val init = license.takeRequest(5, TimeUnit.SECONDS)
+                BillAPI.remove(bill.id)
+                if (accepted) enqueueHandshake() else license.enqueue(MockResponse().setResponseCode(401))
+                assertTrue(init!!.body.readUtf8().contains("initialize"))
+                assertFalse(task.await().success)
+            }
+            if (accepted) {
+                val notice = license.takeRequest(5, TimeUnit.SECONDS)
+                assertTrue(notice!!.body.readUtf8().contains("notifications/initialized"))
+                // 下一次连接需要重新握手。
+                PrefManager.yimuMcpToken = "changed-in-test"
+            }
+            assertNull(shadowOf(app).nextStartedActivity)
+            assertTrue(db.mcpWriteAuditDao().byLocalBill(bill.id).isEmpty())
+        }
+        assertEquals(3, license.requestCount)
+    }
+
+    @Test fun oldReceiptCannotConfirmAnEditOrTriggerASecondAddBeforeUndo() = drive {
+        enqueueHandshake()
+        val original = save()
+        val edited = original.copy(money = 44.44)
+        val result = coroutineScope {
+            val task = async { BillTool.syncBill(original) }
+            // 等服务端确实收到写入才改账，避免依赖线程调度或固定等待。
+            repeat(2) { assertNotNull(license.takeRequest(5, TimeUnit.SECONDS)) }
+            val write = license.takeRequest(5, TimeUnit.SECONDS)
+            BillAPI.put(edited)
+            license.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":2,"result":{"structuredContent":{"write_log_id":"w1","bill_id":"b1"}}}"""))
+            assertTrue(write!!.body.readUtf8().contains("add_bill"))
+            task.await()
+        }
+        assertFalse(result.success)
+        assertEquals("w1", result.writeLogId)
+        assertEquals(edited, BillAPI.sync().single())
+        PrefManager.yimuMcpEnabled = false
+        PrefManager.allowBackgroundUriLaunch = true
+        val retry = BillTool.syncBill(edited)
+        assertFalse(retry.success)
+        assertEquals("w1", retry.writeLogId)
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertEquals(3, license.requestCount)
+        assertEquals(1, db.mcpWriteAuditDao().markUndone("w1"))
+        assertTrue(AppAdapterManager.adapter().syncBill(edited).success)
+        assertEquals("yimu", shadowOf(app).nextStartedActivity.data?.scheme)
+        assertEquals(edited.copy(state = BillState.Synced), BillAPI.get(edited.id))
+    }
+
+    @Test fun silentMcpReceiptStillConfirmsInBackground() = drive {
+        enqueueReceipt()
+        val bill = save()
+        val result = BillTool.syncBill(bill)
+        assertTrue(result.reason, result.success)
+        assertEquals(LedgerChannel.MCP, result.channel)
+        assertEquals("w1", result.writeLogId)
+        assertEquals("b1", result.remoteId)
+        assertEquals(BillState.Synced, bill.state)
+        assertEquals(BillState.Synced, BillAPI.get(bill.id)!!.state)
+        assertTrue(notifications.activeNotifications.isEmpty())
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun mcpAuthenticationFailureCannotBypassUriGuardForRefunds() = drive {
+        enableMcp()
+        license.enqueue(MockResponse().setResponseCode(401))
+        val bill = save(BillType.IncomeRefund)
+        val result = BillTool.syncBill(bill)
+        assertFalse(result.success)
+        assertEquals(LedgerChannel.URI, result.channel)
+        assertEquals(BillState.Edited, bill.state)
+        assertEquals(bill.id, BillAPI.sync().single().id)
+        assertEquals(1, notifications.activeNotifications.size)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun automaticSaveRemainsPendingAndNotificationStartsForegroundSyncOnce() {
+        PrefManager.showSuccessPopup = true
+        PrefManager.manualSync = false
+        PrefManager.delayedSyncThreshold = 0
+        val bill = BillInfoModel(type = BillType.Expend, money = 12.34)
+        val complete = CompletableDeferred<Unit>()
+        BillTool.saveBill(bill) { complete.complete(Unit) }
+        drive { withTimeout(5000) { complete.await() } }
+        ShadowLooper.idleMainLooper()
+        assertEquals(app.getString(R.string.pending_sync_saved, "12.34"), ShadowToast.getTextOfLatestToast())
+        assertEquals(BillState.Edited, bill.state)
+        assertEquals(bill.id, runBlocking { BillAPI.sync().single().id })
+        assertNull(shadowOf(app).nextStartedActivity)
+        notifications.activeNotifications.single().notification.contentIntent.send()
+        val open = shadowOf(app).nextStartedActivity
+        val home = Robolectric.buildActivity(HomeActivity::class.java, open).create().start()
+        assertNull(shadowOf(app).nextStartedActivity)
+        home.resume()
+        waitForSync(bill)
+        drive { save() }
+        home.pause().resume()
+        ShadowLooper.idleMainLooper()
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertEquals(1, runBlocking { BillAPI.sync().size })
+        home.pause().stop().destroy()
+    }
+
+    @Test fun normalOpenAllowsManualRetryWhenNotificationsAreDenied() {
+        shadowOf(notifications).setNotificationsEnabled(false)
+        val bill = drive { save().also { assertFalse(BillTool.syncBill(it).success) } }
+        assertTrue(notifications.activeNotifications.isEmpty())
+        val home = Robolectric.buildActivity(HomeActivity::class.java).create().start().resume()
+        assertTrue(AppForegroundTracker.isForeground())
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertEquals(bill.id, runBlocking { BillAPI.sync().single().id })
+        BillTool.syncBills()
+        waitForSync(bill)
+        home.pause().stop().destroy()
+    }
+
+    @Test fun eachUriInBatchChecksWhetherTheAppIsStillVisible() {
+        val activity = Robolectric.buildActivity(Activity::class.java).create().start()
+        drive { save(); save() }
+        BillTool.syncBills()
+        drive {
+            withTimeout(5000) {
+                while (BillAPI.sync().size != 1) delay(10)
+            }
+        }
+        assertEquals("yimu", shadowOf(app).nextStartedActivity.data?.scheme)
+        activity.stop().destroy()
+        ShadowLooper.idleMainLooper(3001, java.util.concurrent.TimeUnit.MILLISECONDS)
+        val partial = app.getString(R.string.sync_partial, 1, 1)
+        drive {
+            withTimeout(5000) {
+                while (ShadowToast.getTextOfLatestToast() != partial) delay(10)
+            }
+        }
+        assertEquals(1, notifications.activeNotifications.size)
+        assertEquals(BillState.Edited, runBlocking { BillAPI.sync().single().state })
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun warmHomeConsumesNewIntentOnlyAfterResuming() {
+        val home = Robolectric.buildActivity(HomeActivity::class.java).create().start().resume().pause().stop()
+        val bill = drive { save().also { assertFalse(BillTool.syncBill(it).success) } }
+        val notice = notifications.activeNotifications.single().notification
+        val click = shadowOf(notice.contentIntent).savedIntent
+        assertEquals(PendingSyncNotification.ACTION, click.action)
+        home.newIntent(click)
+        ShadowLooper.idleMainLooper()
+        assertNull(shadowOf(app).nextStartedActivity)
+        home.restart().resume()
+        assertTrue(AppForegroundTracker.isForeground())
+        waitForSync(bill)
+        assertTrue(notifications.activeNotifications.isEmpty())
+        home.pause().stop().destroy()
+    }
+}

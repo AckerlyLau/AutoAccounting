@@ -945,6 +945,15 @@
     <string name="btn_upload_adapter">Adapter</string>
     <string name="btn_upload_feedback">Feedback</string>
     <string name="btn_test_rule">Test</string>
+    <string name="setting_allow_background_uri_launch">Allow background launches via URL scheme</string>
+    <string name="setting_allow_background_uri_launch_summary">Enable only if the system permits background pop-ups and linked app launches. Otherwise, bills wait for foreground sync. Silent MCP sync is unaffected.</string>
+    <string name="sync_changed">This bill has changed. Check the latest entry before syncing.</string>
+    <string name="sync_review_receipt">An earlier version was written to YiMu. Review the write log and undo the old entry before syncing again.</string>
+    <string name="sync_partial">Synced %1$d. Pending sync: %2$d.</string>
+    <string name="pending_sync_title">Bills pending sync</string>
+    <string name="pending_sync_body">Tap to open the app and sync saved bills.</string>
+    <string name="pending_sync_reason">Background app launch blocked. Open the app to sync saved bills.</string>
+    <string name="pending_sync_saved">Saved %s locally. Sync pending.</string>
     <string name="setting_manual_sync">Manual sync mode</string>
     <string name="setting_manual_sync_summary">When enabled, saving a bill will not trigger sync automatically</string>
     <string name="setting_delayed_sync_threshold">Delayed Sync Threshold</string>

@@ -35,6 +35,13 @@ class RecordingPrefsTest {
     private val store = MapPrefStore(mutableMapOf("delayedSyncThreshold" to 30, "autoGroupTimeThreshold" to 5))
     private val c = RecordingPrefs.controller(store, fx)
 
+    @Test fun backgroundUriLaunchRequiresOptIn() {
+        val option = c.find("allowBackgroundUriLaunch") as SwitchPref
+        assertFalse(store.bool(option.key))
+        c.toggle(option, true)
+        assertTrue(store.bool(option.key))
+    }
+
     @Test fun manualSyncResetsAndDisablesDelay() {
         val delay = c.find("delayedSyncThreshold")
         assertTrue(delay.enabled())

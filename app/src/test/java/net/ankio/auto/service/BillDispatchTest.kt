@@ -1,0 +1,124 @@
+package net.ankio.auto.service
+
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.service.overlay.InProcessBillOverlayHost
+import net.ankio.auto.testing.AppServerTestBase
+import net.ankio.auto.testing.TestApp
+import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.analysis.BillService
+import org.ezbook.server.constant.BillState
+import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.intent.BillInfoIntent
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = TestApp::class)
+class BillDispatchTest : AppServerTestBase() {
+    private val overlay = OverlayService()
+
+    @Before fun setup() {
+        PrefManager.manualSync = true
+        PrefManager.showSuccessPopup = false
+        app.registerBillDispatcher()
+    }
+
+    @After fun cleanup() {
+        BillService.inProcessIntentHandler = null
+        overlay.onDestroy()
+        InProcessBillOverlayHost.destroy()
+    }
+
+    private fun startOverlay() {
+        overlay.onCreate(Robolectric.buildService(CoreService::class.java).get())
+    }
+
+    private fun autoBill(): BillInfoIntent {
+        val bill = BillInfoModel(auto = true, money = 9.5, state = BillState.Wait2Edit)
+        bill.id = runBlocking { BillAPI.put(bill) }
+        return BillInfoIntent(bill, "JsAPI")
+    }
+
+    private fun assertSaved(intent: BillInfoIntent, viaService: Boolean) {
+        drive {
+            withTimeout(5000) {
+                while (BillAPI.get(intent.billInfoModel.id)?.state != BillState.Edited) delay(10)
+            }
+        }
+        val manager = ReflectionHelpers.getField<Lazy<*>>(overlay, "billWindowManagerLazy")
+        assertEquals(viaService, manager.isInitialized())
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    private fun dispatch(viaService: Boolean) {
+        val intent = autoBill()
+        assertTrue(BillService.inProcessIntentHandler!!.invoke(intent))
+        assertSaved(intent, viaService)
+    }
+
+    @Test fun foregroundServiceReceivesBillDirectly() {
+        startOverlay()
+        dispatch(viaService = true)
+    }
+
+    @Test fun coldOrDestroyedServiceFallsBackToProcessHost() {
+        dispatch(viaService = false)
+        startOverlay()
+        overlay.onDestroy()
+        dispatch(viaService = false)
+    }
+
+    @Test fun foregroundServiceDisabledBypassesEvenALiveService() {
+        startOverlay()
+        PrefManager.noForegroundService = true
+        dispatch(viaService = false)
+    }
+
+    @Test fun queuedOffMainDispatchSurvivesServiceDestruction() {
+        startOverlay()
+        val intent = autoBill()
+        val accepted = java.util.concurrent.FutureTask { OverlayService.dispatchInProcess(intent) }
+        Thread(accepted).start()
+        assertTrue(accepted.get())
+        overlay.onDestroy()
+        assertFalse(OverlayService.dispatchInProcess(intent))
+        assertSaved(intent, viaService = false)
+    }
+
+    @Test fun destroyingServiceTransfersQueuedBillsAndMergedValues() {
+        startOverlay()
+        val first = autoBill()
+        val second = autoBill()
+        val send = BillService.inProcessIntentHandler!!
+        assertTrue(send(first))
+        assertTrue(send(second))
+        assertTrue(send(BillInfoIntent(second.billInfoModel, "JsAPI", second.billInfoModel.copy(remark = "merged"))))
+        PrefManager.noForegroundService = true
+        overlay.onDestroy()
+        drive {
+            withTimeout(5000) {
+                while (BillAPI.sync().size != 2) delay(10)
+            }
+            assertEquals("merged", BillAPI.get(second.billInfoModel.id)?.remark)
+        }
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun serviceCommandUsesTheSameBillQueue() {
+        startOverlay()
+        val intent = autoBill()
+        overlay.onStartCommand(intent.toIntent(), 0, 1)
+        assertSaved(intent, viaService = true)
+    }
+}

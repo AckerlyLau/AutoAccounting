@@ -53,10 +53,14 @@ object YiMuMcpAPI {
         }
     }
 
+    /** 同一张本地账单已有未撤销的写入，不能用一次新的新增请求覆盖原回执。 */
+    suspend fun activeWrite(localBillId: Long) = Db.get().mcpWriteAuditDao().byLocalBill(localBillId)
+        .firstOrNull { !it.undone && it.remoteBillId.isNotBlank() && it.writeLogId.isNotBlank() }
+
     suspend fun executeRefund(
         bill: BillInfoModel, config: YiMuMcpConfig, options: LedgerSyncOptions = LedgerSyncOptions(),
         launcher: UriLauncher = UriLauncher { false },
-    ) = RefundExecutor(config).execute(bill) {
+    ) = RefundExecutor(config, options.isCurrent).execute(bill) {
         YiMuAdapter { config }.syncBill(bill.copy(extendData = ""), options, launcher)
     }
 

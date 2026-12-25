@@ -27,7 +27,9 @@ import net.ankio.auto.export.BillExportScheduler
 import net.ankio.auto.service.YiMuSyncScheduler
 import net.ankio.auto.service.YiMuReviewNotification
 import org.ezbook.server.ledger.yimu.YiMuReviewPipeline
+import net.ankio.auto.service.OverlayService
 import net.ankio.auto.service.overlay.InProcessBillOverlayHost
+import net.ankio.auto.utils.AppForegroundTracker
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.CoroutineUtils
@@ -38,6 +40,7 @@ import net.ankio.auto.utils.SystemUtils
 import org.ezbook.server.runtime.CoreRuntime
 import org.ezbook.server.tools.BillExportSignal
 import org.ezbook.server.analysis.BillService
+import org.ezbook.server.intent.BillInfoIntent
 import net.ankio.auto.utils.NightMode
 import java.util.Locale
 import kotlin.coroutines.CoroutineContext
@@ -85,6 +88,8 @@ open class App : Application() {
         MMKV.initialize(this)
         ClientLogger.delegate = Logger
         ClientConfig.versionCode = BuildConfig.VERSION_CODE
+        registerActivityLifecycleCallbacks(AppForegroundTracker)
+        registerBillDispatcher()
         CoreRuntime.init(this)
         // 初始化核心组件（优先初始化PrefManager以获取用户设置）
         initSystemComponents()
@@ -95,14 +100,18 @@ open class App : Application() {
         BillExportScheduler.configure(this)
         YiMuReviewPipeline.onPending = { YiMuReviewNotification.show(this) }
         YiMuSyncScheduler.configure(this)
-        BillService.inProcessIntentHandler = { billIntent ->
-            if (PrefManager.noForegroundService) {
-                InProcessBillOverlayHost.handleBillIntent(billIntent)
-                true
-            } else {
-                false
-            }
+    }
+
+    /** 分发始终在进程内完成。服务未就绪时也无需从后台启动 Activity。 */
+    internal fun registerBillDispatcher() {
+        BillService.inProcessIntentHandler = ::dispatchBillIntent
+    }
+
+    internal fun dispatchBillIntent(billIntent: BillInfoIntent): Boolean {
+        if (PrefManager.noForegroundService || !OverlayService.dispatchInProcess(billIntent)) {
+            InProcessBillOverlayHost.handleBillIntent(billIntent)
         }
+        return true
     }
 
     /**

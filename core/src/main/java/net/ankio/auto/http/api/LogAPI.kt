@@ -19,6 +19,8 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.ezbook.server.constant.LogLevel
 import org.ezbook.server.db.model.LogModel
@@ -28,6 +30,13 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.platform.CoreProcess
 
 object LogAPI {
+    // 导出时固定自增 ID 上限，并推迟旧行清理。新日志仍可入库，文件写入期间无需锁住整个数据库。
+    private val cleanupMutex = Mutex()
+
+    suspend fun <T> withExportSnapshot(export: suspend (maxId: Int) -> T): T = cleanupMutex.withLock {
+        export(Db.get().logDao().latestId())
+    }
+
     // 日志缓冲队列
     private val buffer = mutableListOf<LogModel>()
     private var lastFlushTime = System.currentTimeMillis()
@@ -94,20 +103,25 @@ object LogAPI {
         runCatchingExceptCancel {
             val dao = Db.get().logDao()
             dao.insert(logs)
-            dao.clearOld()
+            cleanupMutex.withLock { dao.clearOld() }
         }.onFailure { Log.e("LogAPI", "Failed to store logs", it) }
     }
 
     suspend fun list(
-        page: Int = 1, limit: Int = 10, appFilter: String = "", levelFilter: List<String> = emptyList()
+        page: Int = 1, limit: Int = 10, appFilter: String = "", levelFilter: List<String> = emptyList(),
+        maxId: Int = Int.MAX_VALUE,
     ): List<LogModel> = coreCall(emptyList()) {
-        Db.get().logDao().loadPage(limit, (page - 1) * limit, appFilter, levelFilter.ifEmpty { null })
+        val validPage = page.coerceAtLeast(1)
+        val validLimit = limit.coerceIn(1, 1000)
+        val offset = (validPage - 1).toLong() * validLimit
+        if (offset > Int.MAX_VALUE) return@coreCall emptyList()
+        Db.get().logDao().loadPage(validLimit, offset.toInt(), appFilter, levelFilter.ifEmpty { null }, maxId)
     }
 
     suspend fun getApps(): List<String> = coreCall(emptyList()) { Db.get().logDao().getApps() }
 
     suspend fun clear() = coreCall(Unit) {
         flush()
-        Db.get().logDao().clear()
+        cleanupMutex.withLock { Db.get().logDao().clear() }
     }
 }

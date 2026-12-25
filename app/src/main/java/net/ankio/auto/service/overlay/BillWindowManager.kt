@@ -15,16 +15,12 @@
 
 package net.ankio.auto.service.overlay
 
-// removed unused: lifecycleScope
-// removed unused: Dispatchers, App, R
-// removed unused: AssetsUtils, ToastUtils
-// removed unused: receiveAsFlow, BuildConfig, AppAdapterManager
 import android.content.Context
 import android.view.WindowManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.DelicateCoroutinesApi
-import kotlinx.coroutines.channels.Channel
 import net.ankio.auto.R
+import net.ankio.auto.autoApp
 import net.ankio.auto.constant.FloatEvent
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.storage.Logger
@@ -37,6 +33,7 @@ import net.ankio.auto.utils.toThemeCtx
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.intent.BillInfoIntent
 import org.ezbook.server.tools.MD5HashTable
 
 /**
@@ -53,15 +50,12 @@ import org.ezbook.server.tools.MD5HashTable
  * - 明确分离UI逻辑和业务逻辑
  * - 确保窗口生命周期的正确管理，防止内存泄漏
  *
- * @param service 提供生命周期和上下文的覆盖服务
+ * @param host 提供生命周期和上下文的浮窗宿主
  */
-@OptIn(DelicateCoroutinesApi::class)
 class BillWindowManager(
     private val host: BillOverlayHost
 ) {
     // ============ 核心状态管理 ============
-
-    /** 浮动窗口超时时间（秒） */
 
     /** 主题化的上下文，用于UI创建 */
     private val themedContext: Context = host.hostContext.toThemeCtx()
@@ -70,8 +64,10 @@ class BillWindowManager(
     private val windowManager: WindowManager =
         host.hostContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
-    /** 账单通道，用于异步接收和处理账单（无限容量） */
-    private val billChannel: Channel<BillInfoModel> = Channel(Channel.UNLIMITED)
+    /** 只在主线程操作。查询 Room 时仍保留队首，宿主销毁后可将未接手的账单按序移交。 */
+    private val waiting = linkedMapOf<Long, BillInfoModel>()
+    private var processing = false
+    private var destroyed = false
 
     /** 当前正在处理的账单，null表示没有账单在处理 */
     private var currentBill: BillInfoModel? = null
@@ -79,53 +75,59 @@ class BillWindowManager(
     /** 当前显示的账单编辑对话框，确保同时只有一个对话框 */
     private var currentDialog: BillEditorDialog? = null
 
-    private var parentBills = hashMapOf<Long, BillInfoModel>()
+    private val parentBills = hashMapOf<Long, BillInfoModel>()
 
     /** 浮动提示视图控制器 */
     private val floatingTip: FloatingTip by lazy { FloatingTip(themedContext, windowManager) }
 
-    init {
-        processNextBill()
-    }
+    private fun launch(block: suspend CoroutineScope.() -> Unit) = host.launch(block)
 
-    protected fun launch(block: suspend CoroutineScope.() -> Unit) {
-        host.launch {
-            block()
-        }
-    }
-    // ============ 公共接口方法 ============
-
-    /**
-     * 销毁窗口管理器，清理所有资源
-     *
-     * 确保：
-     * 1. 清理浮动窗口
-     * 2. 关闭编辑对话框
-     * 3. 停止倒计时器
-     * 4. 清空队列
-     */
-    fun destroy() {
-        floatingTip.destroy()
-        currentDialog?.dismiss()
-        currentDialog = null
-        billChannel.close()
-        currentBill = null
-        parentBills.clear()
-    }
-
-    /**
-     * 添加账单到处理通道
-     *
-     * @param bill 要处理的账单信息
-     */
-    fun addBill(bill: BillInfoModel) {
-        if (billChannel.isClosedForSend) {
-            Logger.w("Bill dropped: channel closed, id=${bill.id}")
+    /** 服务宿主与进程宿主共用同一套账单入队、合并及撤销合并逻辑。 */
+    internal fun handleBillIntent(intent: BillInfoIntent) {
+        val bill = intent.billInfoModel
+        val parent = intent.parent
+        Logger.d("Bill received: id=${bill.id}, merge=${parent != null}")
+        if (parent == null) {
+            addBill(bill)
             return
         }
-        billChannel.trySend(bill).also { r ->
-            if (r.isFailure) Logger.e("Bill enqueue failed: id=${bill.id}", r.exceptionOrNull())
+        if (PrefManager.showDuplicatedPopup) {
+            val context = host.hostContext
+            RepeatToast(context).show(
+                context.getString(R.string.repeat_bill),
+                context.getString(R.string.repeat_toast_action_dont_merge)
+            ) {
+                bill.groupId = -1
+                launch { BillAPI.put(bill) }
+                addBill(bill)
+            }
         }
+        updateCurrentBill(parent)
+    }
+
+    fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        // 正在保存的账单已交给 App 作用域。只移交尚未开始保存或展示的账单，保留合并结果。
+        val remaining = waiting.map { (id, bill) -> parentBills[id] ?: bill }
+        waiting.clear()
+        parentBills.clear()
+        if (remaining.isNotEmpty()) {
+            // 等当前宿主完成清理，再按届时的服务状态选择新宿主。
+            autoApp.mainExecutor.execute {
+                remaining.forEach { autoApp.dispatchBillIntent(BillInfoIntent(it, "OverlayHandoff")) }
+            }
+        }
+        floatingTip.destroy()
+        currentBill = null
+        currentDialog?.dismiss()
+        currentDialog = null
+    }
+
+    private fun addBill(bill: BillInfoModel) {
+        if (destroyed || hashTable.contains(bill.id.toString())) return
+        waiting.putIfAbsent(bill.id, bill)
+        if (!processing) processNextBill()
     }
 
     /**
@@ -135,7 +137,7 @@ class BillWindowManager(
      *
      * @param parentBill 父账单信息，用于重复账单的情况
      */
-    fun updateCurrentBill(parentBill: BillInfoModel) {
+    private fun updateCurrentBill(parentBill: BillInfoModel) {
         if (currentBill != null && currentBill?.id == parentBill.id) {
             currentBill = parentBill
             currentDialog?.setBillInfo(parentBill)
@@ -148,54 +150,44 @@ class BillWindowManager(
     // ============ 核心处理逻辑 ============
 
     private val hashTable = MD5HashTable(7200_000)
-    /**
-     * 处理下一个账单
-     *
-     * 启动协程等待通道中的下一个账单，收到后进行处理
-     * 这种设计简洁优雅：每处理完一个账单就等待下一个，无需复杂的循环
-     */
-    @OptIn(DelicateCoroutinesApi::class)
+
     private fun processNextBill() {
+        if (destroyed) return
         currentBill = null
         currentDialog = null
-        // 只有在tipBinding已经初始化的情况下才尝试移除窗口
+        processing = waiting.isNotEmpty()
+        if (!processing) return
         launch {
-            try {
-                var bill = billChannel.receive()
-                parentBills.remove(bill.id)?.let { bill = it }
-                if (hashTable.contains(bill.id.toString())) {
-                    processNextBill()
-                } else {
-                    val bill2 = BillAPI.get(bill.id)
-                    if (bill2 == null || bill2.state != BillState.Wait2Edit) {
-                        processNextBill()
-                    } else {
-                        hashTable.put(bill.id.toString())
-                        // bill.auto 来自规则的 autoRecord 标记：
-                        // 标记为自动的规则直记，其余弹窗确认；全局开关（autoRecordBill）只负责批量打标。
-                        if (bill.auto) {
-                            val saveProgress = if (PrefManager.keepAliveOverlay) {
-                                SaveProgressView().also { it.show(host, SaveProgressView.DEFAULT_TIMEOUT_MS) }
-                            } else {
-                                null
-                            }
-
-                            BillTool.saveBill(bill) {
-                                saveProgress?.destroy()
-                                processNextBill()
-                            }
-                        } else {
-                            processBill(bill)
+            while (!destroyed && waiting.isNotEmpty()) {
+                val id = waiting.keys.first()
+                try {
+                    val state = BillAPI.get(id)?.state
+                    if (destroyed) return@launch
+                    val queued = waiting.remove(id) ?: continue
+                    val bill = parentBills.remove(id) ?: queued
+                    if (state != BillState.Wait2Edit) continue
+                    hashTable.put(id.toString())
+                    if (bill.auto) {
+                        val progress = if (PrefManager.keepAliveOverlay) {
+                            SaveProgressView().also { it.show(host, SaveProgressView.DEFAULT_TIMEOUT_MS) }
+                        } else null
+                        BillTool.saveBill(bill) {
+                            progress?.destroy()
+                            processNextBill()
                         }
-
+                    } else {
+                        processBill(bill)
                     }
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    waiting.remove(id)
+                    parentBills.remove(id)
+                    Logger.e("Error processing queued bill: $id", e)
                 }
-
-
-            } catch (e: Exception) {
-                Logger.e("Error receiving bill from channel", e)
-                if (!billChannel.isClosedForReceive) processNextBill()
             }
+            processing = false
         }
     }
 
