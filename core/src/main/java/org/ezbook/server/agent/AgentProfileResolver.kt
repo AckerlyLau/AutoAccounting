@@ -5,6 +5,7 @@ import com.google.gson.JsonParser
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.ezbook.server.ai.AiManager
+import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.settings.SettingUtils
 import java.security.MessageDigest
 
@@ -17,13 +18,23 @@ class AgentOptions(
     val temperature: String = "0.2",
     val thinking: Boolean = true,
     val mode: String = "auto",
+    val contextLength: Int = DefaultData.AGENT_CONTEXT_LENGTH,
+    val maxOutputTokens: Int = DefaultData.AGENT_MAX_OUTPUT_TOKENS,
+    val compactThreshold: Int = DefaultData.AGENT_COMPACT_THRESHOLD,
 )
 
 class AgentProfile(
     val provider: String, val endpoint: String, internal val key: String, val model: String,
     val custom: Boolean = false, val temperature: Double = 0.2,
     val thinking: Boolean = true, val mode: String = "auto",
+    val contextLength: Int = DefaultData.AGENT_CONTEXT_LENGTH,
+    val maxOutputTokens: Int = DefaultData.AGENT_MAX_OUTPUT_TOKENS,
+    val compactThreshold: Int = DefaultData.AGENT_COMPACT_THRESHOLD,
 ) {
+    internal val outputLimit = maxOutputTokens.takeIf { it in 1 until contextLength }
+    val maxOutputReserve = outputReserve(contextLength, maxOutputTokens)
+    val compactTriggerTokens = compactTriggerTokens(contextLength, maxOutputTokens, compactThreshold)
+
     val gemini = !endpoint.contains("/openai", true) &&
         !endpoint.contains("/chat/completions", true) && (provider.contains("gemini", true) ||
         endpoint.contains("generativelanguage.googleapis.com", true) || endpoint.contains(":generateContent", true) ||
@@ -58,6 +69,14 @@ class AgentProfile(
     }
 }
 
+private fun outputReserve(contextLength: Int, maxOutputTokens: Int): Int =
+    maxOutputTokens.takeIf { it in 1 until contextLength } ?: minOf(8192, contextLength / 4).coerceAtLeast(256)
+
+fun compactTriggerTokens(contextLength: Int, maxOutputTokens: Int, compactThreshold: Int): Int {
+    val available = contextLength.toLong() - outputReserve(contextLength, maxOutputTokens)
+    return (available * compactThreshold / 100L).coerceIn(1024L, Int.MAX_VALUE.toLong()).toInt()
+}
+
 object AgentProfileResolver {
     suspend fun resolve(options: AgentOptions = AgentOptions()): AgentProfile {
         val manager = AiManager.getInstance()
@@ -71,6 +90,9 @@ object AgentProfileResolver {
             model.trim().ifBlank { defaults["apiModel"].orEmpty() },
             options.custom, options.temperature.toDoubleOrNull()?.takeIf { it in 0.0..1.5 } ?: 0.2,
             options.thinking, options.mode.takeIf { it in listOf("auto", "native", "react") } ?: "auto",
+            options.contextLength.takeIf { it in 4096..2_000_000 } ?: DefaultData.AGENT_CONTEXT_LENGTH,
+            options.maxOutputTokens,
+            options.compactThreshold.takeIf { it in 50..95 } ?: DefaultData.AGENT_COMPACT_THRESHOLD,
         )
     }
 }

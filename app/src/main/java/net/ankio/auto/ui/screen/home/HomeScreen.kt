@@ -26,13 +26,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Receipt
 import androidx.compose.material.icons.outlined.Settings
@@ -48,6 +51,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -61,7 +66,7 @@ import net.ankio.theme.compat.ThemeNavigationBar
 import net.ankio.theme.compat.ThemeNavigationBarItem
 import kotlin.math.roundToInt
 
-/** 底部导航 Tab（首页 / 账单 / 设置）；数据与规则在 设置 › 识别与规则 */
+/** 底部导航 Tab（首页 / 账单 / AI / 设置）；数据与规则在 设置 › 识别与规则 */
 enum class HomeTabs(
     val titleResId: Int,
     val selectedIcon: ImageVector,
@@ -70,6 +75,7 @@ enum class HomeTabs(
 ) {
     HOME(R.string.title_home, Icons.Filled.Home, Icons.Outlined.Home, R.id.homePage),
     ORDER(R.string.title_order, Icons.Filled.Receipt, Icons.Outlined.Receipt, R.id.orderPage),
+    AI(R.string.title_ai_tab, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, R.id.aiAssistantTabPage),
     SETTING(R.string.title_setting, Icons.Filled.Settings, Icons.Outlined.Settings, R.id.settingPage),
 }
 
@@ -131,7 +137,9 @@ private fun TabsPage() {
             key(currentTab) {
                 NavDestination(NavRegistry.destOf(currentTab.dest), Modifier.weight(1f), Bundle())
             }
-            ThemeNavigationBar {
+            // 只收起导航栏，输入框由聊天页的 imePadding 避让软键盘。
+            val hideBar = currentTab == HomeTabs.AI && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            if (!hideBar) ThemeNavigationBar(Modifier.testTag("home:tabs")) {
                 HomeTabs.entries.forEach { tab ->
                     val selected = currentTab == tab
                     ThemeNavigationBarItem(

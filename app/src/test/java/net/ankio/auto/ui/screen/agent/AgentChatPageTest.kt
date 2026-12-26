@@ -7,12 +7,14 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.R
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
+import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.testing.field
 import net.ankio.auto.ui.nav.AppNavigator
 import net.ankio.auto.ui.page.AiAssistantChatPage
@@ -77,6 +79,31 @@ class AgentChatPageTest : AppServerTestBase() {
     private fun click(tag: String) {
         waitUntil { exists(tag) }
         compose.onNodeWithTag(tag).performScrollTo().performClick()
+    }
+
+    private fun answer(reply: String, promptTokens: Int = 0): MockResponse {
+        val usage = if (promptTokens == 0) "" else ""","usage":{"prompt_tokens":$promptTokens}"""
+        return MockResponse().setBody("""{"choices":[{"message":{"content":${Gson().toJson(reply)}}}]$usage}""")
+    }
+
+    /** 只检查回环模型收到的对话，排除系统提示。 */
+    private fun sentMessages(): List<String> {
+        val body = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
+        val messages = JsonParser.parseString(body).asJsonObject.getAsJsonArray("messages")
+        return messages.drop(1).map { it.asJsonObject["content"].asString }
+    }
+
+    private fun ask(question: String, reply: String, promptTokens: Int = 0) {
+        license.enqueue(answer(reply, promptTokens))
+        compose.field("agent:input").performTextInput(question)
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { exists("agent:send") && compose.onAllNodesWithText(reply).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun showSummary(turns: Int) {
+        compose.onNodeWithTag("agent:list").performScrollToNode(hasTestTag("agent:summary"))
+        compose.onNodeWithTag("agent:summary").assertIsDisplayed()
+            .assertTextContains(app.getString(R.string.agent_compacted_turns, turns))
     }
 
     private fun proposalResponse(): MockResponse {
@@ -167,6 +194,155 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag("agent:stop").performClick()
         waitUntil { exists("agent:send") }
         sendProposal()
+        sentMessages()
+        sentMessages()
+        // 保留停止时已显示的正文，但不把半段 SSE 当成完整问答重发。
+        assertEquals(listOf("帮我调一下"), sentMessages())
+    }
+
+    @Config(qualifiers = "zh-rCN-w320dp-h640dp-night")
+    @Test fun repeatedManualCompactionIncludesProposalsAndKeepsTheOriginalBubbles() {
+        open()
+        val initial = app.getString(R.string.agent_context_usage_estimated, "0% · 128K")
+        compose.onNodeWithTag("agent:usage").assertContentDescriptionEquals(initial)
+        val compact = compose.onNodeWithTag("agent:compact")
+        compact.assertIsDisplayed().assertIsNotEnabled()
+        sendProposal()
+        waitUntil { exists("agent:send") }
+        sentMessages()
+        compact.assertIsNotEnabled()
+        ask("第二问", "第二答", 30720)
+        assertEquals(listOf("帮我调一下", "映射测试", "第二问"), sentMessages())
+        compose.onNodeWithTag("agent:usage").assertTextEquals("24% · 128K")
+        license.enqueue(answer("旧意图"))
+        compact.assertIsEnabled().performTouchInput { click() }
+        waitUntil { license.requestCount == 3 && exists("agent:send") }
+        compose.onNodeWithTag("agent:summary").assertIsDisplayed()
+        val first = sentMessages().single()
+        assertTrue("映射测试" in first && "第二问" !in first)
+        showSummary(1)
+        compact.assertIsNotEnabled()
+        compose.onNodeWithTag("agent:usage").assertTextContains("≈", substring = true)
+        compose.onNodeWithText("旧意图").assertDoesNotExist()
+        compose.onNodeWithTag("agent:summary").performClick()
+        compose.onNodeWithText("旧意图").assertIsDisplayed()
+        compose.onNodeWithTag("agent:summary").performClick()
+        compose.onNodeWithText("旧意图").assertDoesNotExist()
+        compose.onNodeWithTag("agent:list").performScrollToNode(hasTestTag("agent:apply"))
+        compose.onNodeWithTag("agent:apply").assertIsEnabled()
+
+        ask("第三问", "第三答")
+        val third = sentMessages()
+        assertTrue(third.first().contains("旧意图"))
+        assertEquals(listOf("第二问", "第二答", "第三问"), third.drop(1))
+        license.enqueue(answer("融合意图"))
+        compact.assertIsEnabled().performClick()
+        waitUntil { license.requestCount == 5 && exists("agent:send") }
+        val second = sentMessages().single()
+        assertTrue("旧意图" in second && "第二答" in second && "第三问" !in second)
+        showSummary(2)
+        ask("第四问", "第四答", 96000)
+        val fourth = sentMessages()
+        assertTrue(fourth.first().contains("融合意图"))
+        assertEquals(listOf("第三问", "第三答", "第四问"), fourth.drop(1))
+
+        compose.onNodeWithTag("agent:clear").performClick()
+        compose.onNodeWithTag("agent:summary").assertDoesNotExist()
+        compose.onNodeWithTag("agent:usage").assertContentDescriptionEquals(initial)
+        compact.assertIsNotEnabled()
+        ask("全新提问", "全新答复")
+        assertEquals(listOf("全新提问"), sentMessages())
+        compose.onNodeWithTag("agent:usage").assertTextContains("≈", substring = true)
+        compose.onNodeWithTag("agent:usage").assert(!hasText("75%", substring = true))
+    }
+
+    @Test fun automaticCompactionLeavesTwoRecentPairsAndNoDuplicateHistory() {
+        open()
+        for (i in 1..3) {
+            ask("问题$i", "答复$i", if (i == 3) 110000 else 2200)
+            sentMessages()
+        }
+        license.enqueue(answer("早期讨论"))
+        ask("问题4", "答复4", 1800)
+        compose.onNodeWithText("答复4").assertIsDisplayed()
+        val summary = sentMessages().single()
+        assertTrue("问题1" in summary && "问题2" !in summary && "问题4" !in summary)
+        val fourth = sentMessages()
+        assertTrue("早期讨论" in fourth.first())
+        assertEquals(listOf("问题2", "答复2", "问题3", "答复3", "问题4"), fourth.drop(1))
+        showSummary(1)
+        ask("问题5", "答复5")
+        assertEquals(fourth + listOf("答复4", "问题5"), sentMessages())
+    }
+
+    @Test fun stoppingAndClearingPendingCompactionsDoNotRefillHistory() {
+        open()
+        ask("账本甲", "甲答")
+        ask("账本乙", "乙答")
+        sentMessages()
+        sentMessages()
+        listOf("agent:stop", "agent:clear").forEachIndexed { i, action ->
+            license.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            compose.onNodeWithTag("agent:compact").assertIsDisplayed().performClick()
+            waitUntil { license.requestCount == 3 + i && exists("agent:stop") }
+            compose.onNodeWithText(app.getString(R.string.agent_compacting)).assertIsDisplayed()
+            compose.onNodeWithTag("agent:compact").assertIsNotEnabled()
+            // Miuix 禁用图标会移除点击操作。直接点按，确认运行中不会跳进历史页。
+            compose.onNodeWithTag("agent:history").performTouchInput { click() }
+            compose.onNodeWithTag("agent:stop").assertIsDisplayed()
+            compose.onNodeWithTag(action).assertIsDisplayed().performClick()
+            waitUntil { exists("agent:send") }
+            sentMessages()
+            compose.onNodeWithTag("agent:summary").assertDoesNotExist()
+            if (i == 0) {
+                compose.onNodeWithText("乙答").assertExists()
+                compose.onNodeWithTag("agent:compact").assertIsEnabled()
+            }
+        }
+        compose.onNodeWithTag("agent:compact").assertIsNotEnabled()
+        ask("重新开始", "新答")
+        assertEquals(listOf("重新开始"), sentMessages())
+        assertEquals(5, license.requestCount)
+    }
+
+    @Test fun brokenModelConfigurationKeepsManualCompactionRetryable() {
+        open()
+        ask("昨天", "昨日汇总")
+        ask("今天", "今日汇总")
+        sentMessages()
+        sentMessages()
+        PrefManager.agentApiUri = "http://"
+        compose.onNodeWithTag("agent:compact").performClick()
+        val failure = app.getString(R.string.agent_compact_failed)
+        waitUntil { compose.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("agent:compact").assertIsEnabled()
+        compose.onNodeWithTag("agent:summary").assertDoesNotExist()
+        assertEquals(2, license.requestCount)
+        PrefManager.agentApiUri = license.url("/v1").toString()
+        PrefManager.agentApiKey = "synthetic"
+        license.enqueue(answer("昨天的结论"))
+        compose.onNodeWithTag("agent:compact").performClick()
+        waitUntil { license.requestCount == 3 && exists("agent:send") }
+        assertTrue("昨日汇总" in sentMessages().single())
+        showSummary(1)
+        compose.onNodeWithText(failure).assertDoesNotExist()
+    }
+
+    @Test fun overflowErrorIsReadableAndFailedQuestionIsNotInFutureHistory() {
+        open()
+        repeat(2) {
+            license.enqueue(MockResponse().setResponseCode(413)
+                .setBody("""{"error":{"code":"context_length_exceeded","message":"too many tokens"}}"""))
+        }
+        compose.field("agent:input").performTextInput("超长分析")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { exists("agent:send") && license.requestCount == 2 }
+        compose.onNodeWithText(app.getString(R.string.agent_context_overflow)).assertIsDisplayed()
+        compose.onNodeWithText("too many tokens", substring = true).assertDoesNotExist()
+        repeat(2) { assertEquals(listOf("超长分析"), sentMessages()) }
+        ask("精简提问", "精简答复")
+        assertEquals(listOf("精简提问"), sentMessages())
+        compose.onNodeWithTag("agent:compact").assertIsNotEnabled()
     }
 
     @Test fun contextualPromptModelChipAndVoiceUnavailable() {
@@ -509,13 +685,20 @@ class AgentChatPageTest : AppServerTestBase() {
     @Test fun trimAndClearNeverRecycleChatTurnIdentity() {
         val vm = AgentChatViewModel()
         val ids = List(42) {
-            val turn = ChatTurn("重复问题")
+            val turn = ChatTurn("重复问题").apply { text = "回复$it"; finish() }
             vm.turns.add(turn)
-            if (vm.turns.size > 40) vm.turns.removeAt(0)
             turn.id
         }
         assertTrue(ids.zipWithNext().all { (a, b) -> b > a })
-        vm.turns.clear()
+        compose.setContent { TestTheme { AgentChatScreen(vm, null) {} } }
+        ask("继续提问", "已收到")
+        val expected = (0 until 42).flatMap { listOf("重复问题", "回复$it") } + "继续提问"
+        assertEquals(expected, sentMessages())
+        assertEquals(43, vm.turns.size)
+        compose.onNodeWithTag("agent:list").performScrollToNode(hasText("回复0"))
+        compose.onNodeWithText("回复0").assertIsDisplayed()
+        compose.onNodeWithTag("agent:clear").performClick()
+        assertTrue(vm.turns.isEmpty())
         assertTrue(ChatTurn("重复问题").id > ids.last())
     }
 

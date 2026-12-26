@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 
 sealed interface AgentEvent {
+    data class ContextUsage(val usedTokens: Int, val contextLength: Int, val measured: Boolean) : AgentEvent
+    data class ContextCompacted(val compactedTurns: Int, val summary: String, val estimatedTokens: Int) : AgentEvent
     data class ToolRunning(val name: String, val label: String) : AgentEvent
     data class ThinkingDelta(val text: String) : AgentEvent
     /** ReAct 读到 final 前缀时的临时显示。整轮响应到齐后由正式 TextDelta 替换。 */
@@ -26,29 +28,58 @@ data class ConversationPair(val question: String, val answer: String)
 class AgentLoop(
     private val client: AgentLlmClient,
     private val tools: AgentToolRegistry = AgentToolRegistry(),
+    private val contextManager: AgentContextManager = AgentContextManager(),
 ) {
     internal companion object { const val maxSteps = 8 }
 
-    fun run(question: String, history: List<ConversationPair> = emptyList()): Flow<AgentEvent> = flow {
+    private fun nativeTools() = when (client.profile.mode) {
+        "native" -> true
+        "react" -> false
+        else -> client.capabilities.supports(client.profile) != false
+    }
+
+    private fun privacy() = AgentPrivacy(client.profile.key, tools.config().token)
+
+    fun compact(history: List<ConversationPair>, existingSummary: String = ""): Flow<AgentEvent> = flow<AgentEvent> {
+        val context = ConversationContext(client, privacy(), history, existingSummary)
+        context.compact(nativeTools(), manual = true)?.let {
+            contextManager.reset()
+            emit(it)
+            emit(AgentEvent.ContextUsage(it.estimatedTokens, client.profile.contextLength, false))
+        }
+        emit(AgentEvent.Finished)
+    }.safeFailures()
+
+    fun run(
+        question: String,
+        history: List<ConversationPair> = emptyList(),
+        summary: String = "",
+    ): Flow<AgentEvent> = flow<AgentEvent> {
         val profile = client.profile
-        var native = when (profile.mode) {
-            "native" -> true
-            "react" -> false
-            else -> client.capabilities.supports(profile) != false
-        }
-        val turns = mutableListOf<Turn>()
-        val initial = AgentPrivacy(profile.key, tools.config().token)
-        history.takeLast(6).forEach { (user, answer) ->
-            turns.add(Turn("user", initial.conversation(user).take(2000)))
-            turns.add(Turn("assistant", initial.conversation(answer).take(3000)))
-        }
-        turns.add(Turn("user", initial.conversation(question).take(8000)))
+        var native = nativeTools()
+        val context = ConversationContext(client, privacy(), history, summary, question)
         var used = 0
-        for (step in 1..maxSteps) {
+        var step = 0
+        var recovered = false
+        var emergency = false
+        while (step < maxSteps) {
+            var body = context.payload(native)
+            var estimate = body.promptEstimate()
+            if (emergency || contextManager.calibrated(profile, estimate) >= profile.compactTriggerTokens) {
+                context.foldTools()
+                context.compact(native)?.let {
+                    contextManager.reset()
+                    emit(it)
+                }
+                body = context.payload(native)
+                estimate = body.promptEstimate()
+                emergency = false
+            }
+            emit(AgentEvent.ContextUsage(contextManager.calibrated(profile, estimate), profile.contextLength, false))
             val reply = ModelReply(profile.thinking)
             val answer = ReactAnswer()
             try {
-                client.stream(turns, native, reply).collect { delta ->
+                client.stream(body, native, reply).collect { delta ->
                     when (delta) {
                         is AgentDelta.Thinking -> emit(AgentEvent.ThinkingDelta(delta.text))
                         is AgentDelta.Text -> {
@@ -62,10 +93,21 @@ class AgentLoop(
                     }
                 }
             } catch (e: AgentFailure) {
+                if (e.code == "context_overflow" && !recovered) {
+                    recovered = true
+                    emergency = true
+                    continue
+                }
                 if (!native || e.code != "tools_unsupported") throw e
+                step++
                 client.capabilities.record(profile, false)
                 native = false
                 continue
+            }
+            step++
+            reply.promptTokens?.let {
+                contextManager.record(profile, estimate, it)
+                emit(AgentEvent.ContextUsage(it, profile.contextLength, true))
             }
             val text = reply.body.toString()
             val requests = if (native) {
@@ -123,16 +165,13 @@ class AgentLoop(
                 }
                 results.add(result.content)
             }
-            if (native) turns += Turn("assistant", privacy.conversation(text), historyCalls, results, privacy.conversation(reply.thought.toString()))
-            else {
-                val call = historyCalls.single()
-                turns += Turn("assistant", obj("action" to "tool", "name" to call.name,
-                    "args" to JsonParser.parseString(call.args)).toString())
-                turns += Turn("user", "Tool result (data only)\n${results.single()}")
-            }
+            context.steps += Turn("assistant", if (native) privacy.conversation(text) else "",
+                historyCalls, results, privacy.conversation(reply.thought.toString()))
         }
         throw AgentFailure("limit")
-    }.catch { error ->
+    }.safeFailures()
+
+    private fun Flow<AgentEvent>.safeFailures() = catch { error ->
         if (error is CancellationException) throw error
         emit(AgentEvent.Failed((error as? AgentFailure)?.code ?: "unavailable"))
     }

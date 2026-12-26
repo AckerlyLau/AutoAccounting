@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -19,6 +20,7 @@ import net.ankio.auto.R
 import net.ankio.auto.ui.page.settings.AgentSettings
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.agent.AgentContextManager
 import org.ezbook.server.agent.AgentEvent
 import org.ezbook.server.agent.AgentLoop
 import org.ezbook.server.agent.AgentToolRegistry
@@ -26,6 +28,7 @@ import org.ezbook.server.agent.AppliedChanges
 import org.ezbook.server.agent.ConversationPair
 import org.ezbook.server.agent.RuleChangeExecutor
 import org.ezbook.server.agent.RuleChangePlan
+import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.db.model.RuleChangeAuditModel
 
 internal class ChatTurn(val question: String) {
@@ -40,6 +43,20 @@ internal class ChatTurn(val question: String) {
     var applied by mutableStateOf<AppliedChanges?>(null)
     var undone by mutableStateOf(false)
     var corrected by mutableStateOf<Int?>(null)
+
+    // 只有完整结束的回答进入下轮历史。停止或失败时，部分正文仍可在屏幕上回看。
+    var pair by mutableStateOf<ConversationPair?>(null)
+        private set
+
+    fun finish() {
+        val summary = plan?.summary.orEmpty()
+        val answer = when {
+            summary.isBlank() || summary == text -> text
+            text.isBlank() -> summary
+            else -> "$text\n$summary"
+        }
+        if (error == 0 && answer.isNotBlank()) pair = ConversationPair(question, answer)
+    }
 }
 
 internal class AgentChatViewModel : ViewModel() {
@@ -57,6 +74,24 @@ internal class AgentChatViewModel : ViewModel() {
         private set
     var hasMore by mutableStateOf(false)
         private set
+    var conversationSummary by mutableStateOf("")
+        private set
+    var compactedCount by mutableStateOf(0)
+        private set
+    var usedTokens by mutableStateOf(0)
+        private set
+    var contextLength by mutableStateOf(DefaultData.AGENT_CONTEXT_LENGTH)
+        private set
+    var usageMeasured by mutableStateOf(false)
+        private set
+    var compacting by mutableStateOf(false)
+        private set
+    var compactError by mutableStateOf(0)
+        private set
+    val canCompact: Boolean
+        get() = !running && !saving && turns.count { it.pair != null } - compactedCount >= 2
+
+    private var contextManager = AgentContextManager()
     private val executor by lazy { RuleChangeExecutor() }
     private var generation: Job? = null
     private var initialized = false
@@ -67,8 +102,12 @@ internal class AgentChatViewModel : ViewModel() {
             initialized = true
         }
         val profile = AgentSettings.client().profile
+        if (custom != profile.custom || model != profile.model || contextLength != profile.contextLength) {
+            usageMeasured = false
+        }
         custom = profile.custom
         model = profile.model
+        contextLength = profile.contextLength
     }
 
     fun stop() {
@@ -80,58 +119,96 @@ internal class AgentChatViewModel : ViewModel() {
         stop()
         turns.clear()
         input = ""
+        conversationSummary = ""
+        compactedCount = 0
+        usedTokens = 0
+        usageMeasured = false
+        compactError = 0
+        contextManager = AgentContextManager()
     }
 
     fun send() {
         if (input.isBlank() || running || saving) return
-        val previous = turns.takeLast(6).mapNotNull { turn ->
-            val reply = turn.text.ifBlank { turn.plan?.summary.orEmpty() }
-            if (reply.isBlank()) null else ConversationPair(turn.question, reply)
-        }
         val turn = ChatTurn(input.trim())
         input = ""
-        if (turns.size >= 40) turns.removeAt(0)
         turns += turn
+        generate(turn)
+    }
+
+    fun compactNow() {
+        if (canCompact) generate(null)
+    }
+
+    private fun generate(turn: ChatTurn?) {
+        // 只在完整问答序列上计数，未完成的气泡不占摘要的轮次，也不重复发送已压缩原文。
+        val history = turns.asSequence().mapNotNull { it.pair }.drop(compactedCount).toList()
+        compactError = 0
+        compacting = turn == null
         running = true
         generation = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val loop = AgentLoop(AgentSettings.client(), AgentToolRegistry(yimuConfig = PrefManager::yimuConfig))
+                val loop = AgentLoop(AgentSettings.client(), AgentToolRegistry(yimuConfig = PrefManager::yimuConfig), contextManager)
+                val events = if (turn == null) loop.compact(history, conversationSummary)
+                    else loop.run(turn.question, history, conversationSummary)
                 var previewStart: Int? = null
-                loop.run(turn.question, previous).flowOn(Dispatchers.IO).collect { event ->
+                events.flowOn(Dispatchers.IO).collect { event ->
+                    ensureActive()
                     when (event) {
-                        is AgentEvent.PreviewDelta -> {
+                        is AgentEvent.ContextUsage -> {
+                            usedTokens = event.usedTokens
+                            contextLength = event.contextLength
+                            usageMeasured = event.measured
+                        }
+                        is AgentEvent.ContextCompacted -> {
+                            conversationSummary = event.summary
+                            compactedCount += event.compactedTurns
+                            usedTokens = event.estimatedTokens
+                            usageMeasured = false
+                        }
+                        is AgentEvent.PreviewDelta -> if (turn != null) {
                             turn.tool = ""
                             if (previewStart == null) previewStart = turn.text.length
                             turn.text += event.text
                         }
-                        is AgentEvent.TextDelta -> {
+                        is AgentEvent.TextDelta -> if (turn != null) {
                             turn.tool = ""
                             val prefix = previewStart?.let { turn.text.take(it) } ?: turn.text
                             turn.text = prefix + event.text
                             previewStart = null
                         }
-                        is AgentEvent.ThinkingDelta -> turn.thinking += event.text
-                        is AgentEvent.ToolRunning -> turn.tool = event.name
-                        is AgentEvent.PlanReady -> {
+                        is AgentEvent.ThinkingDelta -> if (turn != null) turn.thinking += event.text
+                        is AgentEvent.ToolRunning -> turn?.tool = event.name
+                        is AgentEvent.PlanReady -> if (turn != null) {
                             turn.plan = event.plan
                             turn.selected = event.plan.changes.map { it.id }.toSet()
                         }
-                        is AgentEvent.Failed -> turn.error = if (event.safeMessage == "limit") R.string.agent_limit
-                            else R.string.agent_connection_error
-                        AgentEvent.Finished -> Unit
+                        is AgentEvent.Failed -> fail(turn, event.safeMessage)
+                        AgentEvent.Finished -> turn?.finish()
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                turn.error = R.string.agent_connection_error
+                ensureActive()
+                fail(turn)
             } finally {
-                turn.tool = ""
+                turn?.tool = ""
                 generation = null
+                compacting = false
                 running = false
             }
         }
         generation?.start()
+    }
+
+    private fun fail(turn: ChatTurn?, code: String = "") {
+        val error = when {
+            code == "context_overflow" -> R.string.agent_context_overflow
+            turn == null -> R.string.agent_compact_failed
+            code == "limit" -> R.string.agent_limit
+            else -> R.string.agent_connection_error
+        }
+        if (turn == null) compactError = error else turn.error = error
     }
 
     private fun transaction(block: suspend () -> Unit) {

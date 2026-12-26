@@ -441,6 +441,45 @@ object PrefManager {
         get() = validAgentToolMode(getString(Setting.AGENT_TOOL_MODE, DefaultData.AGENT_TOOL_MODE))
         set(value) = putString(Setting.AGENT_TOOL_MODE, validAgentToolMode(value))
 
+    internal val agentContextRange = 4096..2_000_000
+    internal val agentThresholdRange = 50..95
+
+    private fun validContextLength(value: Int) = value.takeIf { it in agentContextRange } ?: DefaultData.AGENT_CONTEXT_LENGTH
+    private fun validOutputLimit(value: Int) = value.takeIf { it in 0 until agentContextLength } ?: 0
+    private fun validThreshold(value: Int) = value.takeIf { it in agentThresholdRange } ?: DefaultData.AGENT_COMPACT_THRESHOLD
+
+    @set:Synchronized
+    var agentContextLength: Int
+        get() = validContextLength(getInt(Setting.AGENT_CONTEXT_LENGTH, DefaultData.AGENT_CONTEXT_LENGTH))
+        set(value) {
+            val length = validContextLength(value)
+            pref.edit {
+                if (agentMaxOutputTokens >= length) putInt(Setting.AGENT_MAX_OUTPUT_TOKENS, 0)
+                putInt(Setting.AGENT_CONTEXT_LENGTH, length)
+            }
+        }
+
+    @set:Synchronized
+    var agentMaxOutputTokens: Int
+        get() = validOutputLimit(getInt(Setting.AGENT_MAX_OUTPUT_TOKENS, DefaultData.AGENT_MAX_OUTPUT_TOKENS))
+        set(value) = putInt(Setting.AGENT_MAX_OUTPUT_TOKENS, validOutputLimit(value))
+
+    @set:Synchronized
+    var agentCompactThreshold: Int
+        get() = validThreshold(getInt(Setting.AGENT_COMPACT_THRESHOLD, DefaultData.AGENT_COMPACT_THRESHOLD))
+        set(value) = putInt(Setting.AGENT_COMPACT_THRESHOLD, validThreshold(value))
+
+    /** 与 AgentSettings 读取快照使用同一把锁，避免读到两次编辑拼接的预算。 */
+    @Synchronized
+    internal fun saveAgentBudget(length: Int, output: Int, threshold: Int) {
+        require(length in agentContextRange && output in 0 until length && threshold in agentThresholdRange)
+        pref.edit {
+            putInt(Setting.AGENT_CONTEXT_LENGTH, length)
+            putInt(Setting.AGENT_MAX_OUTPUT_TOKENS, output)
+            putInt(Setting.AGENT_COMPACT_THRESHOLD, threshold)
+        }
+    }
+
     var agentToolsCapabilityCache: String
         get() = getString(Setting.AGENT_TOOLS_CAPABILITY_CACHE, DefaultData.AGENT_TOOLS_CAPABILITY_CACHE)
         set(value) = pref.edit { putString(Setting.AGENT_TOOLS_CAPABILITY_CACHE, value) }

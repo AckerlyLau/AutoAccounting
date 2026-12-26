@@ -8,6 +8,7 @@
     <item name="RuleEditV3Page" type="id" />
     <item name="logPage" type="id" />
     <item name="orderPage" type="id" />
+    <item name="aiAssistantTabPage" type="id" />
     <item name="settingPage" type="id" />
     <item name="billBufferPage" type="id" />
     <item name="yimuMcpPage" type="id" />

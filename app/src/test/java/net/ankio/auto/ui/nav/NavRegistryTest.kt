@@ -15,6 +15,7 @@
 package net.ankio.auto.ui.nav
 
 import net.ankio.auto.R
+import net.ankio.auto.ui.page.AiAssistantChatPage
 import net.ankio.auto.ui.screen.home.HomeTabs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -24,6 +25,15 @@ class NavRegistryTest {
     @Test
     fun tabsAreRegistered() {
         HomeTabs.entries.forEach { assertTrue(it.name, it.dest in NavRegistry.destinations) }
+    }
+
+    @Test
+    fun aiTabAndPushedAssistantAreDistinctDestinations() {
+        assertEquals(R.id.aiAssistantTabPage, HomeTabs.AI.dest)
+        assertTrue(HomeTabs.entries.none { it.dest == R.id.aiAssistantChatPage })
+        listOf(R.id.aiAssistantTabPage, R.id.aiAssistantChatPage).forEach {
+            assertTrue((NavRegistry.destOf(it) as NavDest.Page).create() is AiAssistantChatPage)
+        }
     }
 
     @Test
@@ -38,7 +48,7 @@ class NavRegistryTest {
 
     @Test
     fun allDestinationsRegistered() {
-        assertEquals(39, NavRegistry.destinations.size)
+        assertEquals(40, NavRegistry.destinations.size)
     }
 
     @Test
@@ -70,6 +80,7 @@ class NavRegistryTest {
         R.id.aiConfigPage,
         R.id.aiAgentConfigPage,
         R.id.aiAssistantChatPage,
+        R.id.aiAssistantTabPage,
         R.id.statisticPage,
         R.id.analysisDetailPage,
         R.id.bookEditPage,

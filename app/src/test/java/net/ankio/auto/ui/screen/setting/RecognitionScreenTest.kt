@@ -21,8 +21,8 @@ import org.robolectric.annotation.Config
 class RecognitionScreenTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun bottomNavHasThreeTabs() {
-        assertEquals(listOf(HomeTabs.HOME, HomeTabs.ORDER, HomeTabs.SETTING), HomeTabs.entries)
+    @Test fun bottomNavHasFourTabs() {
+        assertEquals(listOf(HomeTabs.HOME, HomeTabs.ORDER, HomeTabs.AI, HomeTabs.SETTING), HomeTabs.entries)
     }
 
     @Test fun entriesOpenDataAndRules() {

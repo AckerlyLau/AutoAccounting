@@ -40,9 +40,8 @@ import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIconButton
 import net.ankio.theme.compat.ThemeIcon
 
-/** 首页快捷入口，AI 助手固定在首位。 */
+/** 首页快捷入口。 */
 enum class HomeAction(@param:DrawableRes val icon: Int, @param:StringRes val label: Int) {
-    AI_ASSISTANT(R.drawable.ic_ai, R.string.agent_title),
     DATA(R.drawable.ic_article, R.string.home_quick_data),
     RULES(R.drawable.setting2_icon_rule, R.string.title_rule),
     BOOKS(R.drawable.ic_book, R.string.title_books),
@@ -57,7 +56,6 @@ enum class HomeAction(@param:DrawableRes val icon: Int, @param:StringRes val lab
 
 /** 按功能开关生成入口 */
 fun homeActions(multiBook: Boolean, assetManage: Boolean, tag: Boolean): List<HomeAction> = buildList {
-    add(HomeAction.AI_ASSISTANT)
     add(HomeAction.DATA); add(HomeAction.RULES)
     if (multiBook) add(HomeAction.BOOKS)
     add(HomeAction.CATEGORY); add(HomeAction.CATEGORY_MAP)

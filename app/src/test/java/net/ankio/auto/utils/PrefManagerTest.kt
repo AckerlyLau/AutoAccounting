@@ -155,6 +155,36 @@ class PrefManagerTest {
         assertEquals("0.2", PrefManager.agentTemperature)
     }
 
+    @Test fun assistantBudgetPersistsAsIntsAndRecoversInvalidOrRestoredValues() {
+        with(PrefManager) {
+            assertEquals(128000, agentContextLength)
+            assertEquals(8192, agentMaxOutputTokens)
+            assertEquals(85, agentCompactThreshold)
+            saveAgentBudget(2_000_000, 1_999_999, 95)
+            assertEquals(2_000_000, prefs.getInt(Setting.AGENT_CONTEXT_LENGTH, -1))
+            assertEquals(1_999_999, prefs.getInt(Setting.AGENT_MAX_OUTPUT_TOKENS, -1))
+            assertEquals(95, prefs.getInt(Setting.AGENT_COMPACT_THRESHOLD, -1))
+
+            agentContextLength = 4096
+            assertEquals(0, agentMaxOutputTokens)
+            agentMaxOutputTokens = 4095
+            agentCompactThreshold = 50
+            useForTest(prefs)
+            assertEquals(4096, agentContextLength)
+            assertEquals(4095, agentMaxOutputTokens)
+            assertEquals(50, agentCompactThreshold)
+            agentMaxOutputTokens = 4096
+            assertEquals(0, agentMaxOutputTokens)
+
+            prefs.edit().putInt(Setting.AGENT_CONTEXT_LENGTH, 4095)
+                .putInt(Setting.AGENT_MAX_OUTPUT_TOKENS, -1)
+                .putString(Setting.AGENT_COMPACT_THRESHOLD, "85%").commit()
+            assertEquals(128000, agentContextLength)
+            assertEquals(0, agentMaxOutputTokens)
+            assertEquals(85, agentCompactThreshold)
+        }
+    }
+
     @Test fun defaultsAreReturnedWhenUnset() {
         // 每个设置项在未写入时都能读取（不抛异常），类型错误的旧值回退到默认值
         props().forEach { it.getter.invoke(PrefManager) }

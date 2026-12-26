@@ -39,13 +39,14 @@ class HomeViewModelTest {
     @Test fun actionsByFeatures() {
         assertEquals(
             listOf(
-                HomeAction.AI_ASSISTANT, HomeAction.DATA, HomeAction.RULES,
+                HomeAction.DATA, HomeAction.RULES,
                 HomeAction.CATEGORY, HomeAction.CATEGORY_MAP, HomeAction.WHITELIST, HomeAction.DATA_FILTER,
             ),
             homeActions(false, false, false),
         )
         val all = homeActions(true, true, true)
-        assertEquals(HomeAction.AI_ASSISTANT, all.first())
+        assertEquals(HomeAction.DATA, all.first())
+        assertFalse(all.any { it.name == "AI_ASSISTANT" })
         assertEquals(HomeAction.entries.toList(), all)
     }
 

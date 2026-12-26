@@ -430,13 +430,19 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals(AgentEvent.Failed("limit"), events.last())
     }
 
+    private fun List<AgentEvent>.afterEstimate(): List<AgentEvent> {
+        val first = first() as AgentEvent.ContextUsage
+        assertTrue(!first.measured && first.usedTokens > 0 && first.contextLength == 128_000)
+        return drop(1)
+    }
+
     @Test fun multilineSseWaitsForEntireObjectAndIgnoresCommentLines() = runBlocking {
         val raw = "\uFEFF: ready\r\n" +
             "data: {\"choices\":[{\"delta\":{\"content\":\"多行消息\"}\r\n" +
             ": ping\r\ndata: }]}\r\n\r\ndata: [DONE]\r\n\r\n"
         server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setChunkedBody(raw, 3))
         assertEquals(listOf(AgentEvent.TextDelta("多行消息"), AgentEvent.Finished),
-            AgentLoop(client(), registry).run("test").toList())
+            AgentLoop(client(), registry).run("test").toList().afterEstimate())
     }
 
     @Test fun sseSupportsUnterminatedFinalLineAndAdjacentDataFrames() = runBlocking {
@@ -444,7 +450,7 @@ class AgentLoopTest : CoreTestBase() {
         for (suffix in listOf("", "\n\ndata: [DONE]", "\ndata: [DONE]")) {
             server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(frames + suffix))
             assertEquals(listOf(AgentEvent.TextDelta("A"), AgentEvent.TextDelta("B"), AgentEvent.Finished),
-                AgentLoop(client(), registry).run("test").toList())
+                AgentLoop(client(), registry).run("test").toList().afterEstimate())
         }
     }
 
@@ -475,7 +481,7 @@ class AgentLoopTest : CoreTestBase() {
     @Test fun authenticationErrorsNeverEscapeOrTriggerFallback() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401).setBody("Authorization: Bearer $key 敏感账单"))
         val error = AgentLoop(client(), registry).run("test").toList()
-        assertEquals(AgentEvent.Failed("http_401"), error.single())
+        assertEquals(AgentEvent.Failed("http_401"), error.afterEstimate().single())
         val output = error.toString() + ShadowLog.getLogs().joinToString { it.msg } +
             db.logDao().loadPage(300, 0).joinToString { it.message }
         for (secret in listOf("mock-credential", "Authorization", "Bearer ", "敏感账单")) assertFalse(secret in output)

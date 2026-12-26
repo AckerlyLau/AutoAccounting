@@ -93,6 +93,9 @@ object DefaultData {
     const val AGENT_THINKING_ENABLED = true
     const val AGENT_TOOL_MODE = "auto"
     const val AGENT_TOOLS_CAPABILITY_CACHE = ""
+    const val AGENT_CONTEXT_LENGTH = 128_000
+    const val AGENT_MAX_OUTPUT_TOKENS = 8192
+    const val AGENT_COMPACT_THRESHOLD = 85
 
     const val LOCAL_BILL_CACHE_DAYS = 30
 

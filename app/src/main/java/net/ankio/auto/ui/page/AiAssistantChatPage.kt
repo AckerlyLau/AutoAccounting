@@ -13,7 +13,7 @@ import net.ankio.auto.ui.screen.agent.AgentChatScreen
 import net.ankio.auto.ui.screen.agent.AgentChatViewModel
 import net.ankio.auto.ui.screen.mapping.MappingTab
 
-class AiAssistantChatPage : ComposePage() {
+class AiAssistantChatPage(private val asTab: Boolean = false) : ComposePage() {
     private var tick by mutableIntStateOf(0)
 
     override fun onResume() {
@@ -23,12 +23,16 @@ class AiAssistantChatPage : ComposePage() {
 
     @Composable
     override fun Content() {
-        val vm = viewModel<AgentChatViewModel>()
+        val vm = if (asTab) {
+            viewModel<AgentChatViewModel>(viewModelStoreOwner = requireActivity(), key = "ai_tab")
+        } else {
+            viewModel<AgentChatViewModel>()
+        }
         LaunchedEffect(tick) {
             val tab = MappingTab.entries.firstOrNull { it.name == arguments?.getString("mapping") }
             vm.refresh(if (tab == null) "" else getString(R.string.agent_mapping_prompt, getString(tab.title)))
         }
-        AgentChatScreen(vm, ::navigateUp) { appNav().navigate(R.id.aiConfigPage) }
+        AgentChatScreen(vm, if (asTab) null else ::navigateUp) { appNav().navigate(R.id.aiConfigPage) }
     }
 
     companion object {

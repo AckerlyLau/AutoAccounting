@@ -20,6 +20,10 @@ internal class ModelReply(private val thinking: Boolean) {
     val calls get() = functions.values.mapIndexed { i, f ->
         ToolRequest(f.id.ifBlank { "call_$i" }, f.name, f.args.toString().ifBlank { "{}" }, f.signature)
     }
+    var promptTokens: Int? = null
+        private set
+    var completionTokens: Int? = null
+        private set
     val body = StringBuilder()
     val thought = StringBuilder()
     private var thinkingTag = false
@@ -27,6 +31,14 @@ internal class ModelReply(private val thinking: Boolean) {
 
     fun frame(frame: JsonObject, emit: (AgentDelta) -> Unit) {
         if (frame["error"]?.isJsonNull == false) throw AgentFailure("response")
+        // OpenAI 的最后一个 SSE 事件可能仅含 usage，Gemini 则可能在各分片更新累计值。
+        val usage = frame["usage"].objectOrNull() ?: frame["usageMetadata"].objectOrNull()
+        if (usage != null) {
+            val prompt = usage.str("prompt_tokens").ifEmpty { usage.str("promptTokenCount") }
+            val completion = usage.str("completion_tokens").ifEmpty { usage.str("candidatesTokenCount") }
+            prompt.toIntOrNull()?.takeIf { it > 0 }?.let { promptTokens = it }
+            completion.toIntOrNull()?.takeIf { it >= 0 }?.let { completionTokens = it }
+        }
         frame.list("choices").firstOrNull().objectOrNull()?.let { choice ->
             val row = choice["delta"].objectOrNull() ?: choice["message"].objectOrNull() ?: return@let
             reasoning(row.str("reasoning_content").ifBlank { row.str("reasoning") }, emit)

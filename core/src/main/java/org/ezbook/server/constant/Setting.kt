@@ -30,6 +30,9 @@ object Setting {
     const val AGENT_THINKING_ENABLED = "setting_agent_thinking_enabled"
     const val AGENT_TOOL_MODE = "setting_agent_tool_mode"
     const val AGENT_TOOLS_CAPABILITY_CACHE = "setting_agent_tools_capability_cache"
+    const val AGENT_CONTEXT_LENGTH = "setting_agent_context_length"
+    const val AGENT_MAX_OUTPUT_TOKENS = "setting_agent_max_output_tokens"
+    const val AGENT_COMPACT_THRESHOLD = "setting_agent_compact_threshold"
 
     const val LOCAL_BILL_CACHE_DAYS = "setting_local_bill_cache_days"
     const val YIMU_MCP_ENABLED = "setting_yimu_mcp_enabled"

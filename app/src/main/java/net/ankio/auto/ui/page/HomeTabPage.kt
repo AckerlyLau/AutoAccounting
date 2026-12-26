@@ -98,7 +98,6 @@ class HomeTabPage : ComposePage() {
         val nav = appNav()
         HomePage(
             viewModel,
-            onAiAssistant = { nav.navigate(R.id.aiAssistantChatPage) },
             onExplore = {
                 PrefManager.introIndex = 0
                 startActivity(Intent(requireContext(), MainActivity::class.java))
@@ -183,7 +182,6 @@ class HomeTabPage : ComposePage() {
     private fun onAction(a: HomeAction) {
         val nav = appNav()
         when (a) {
-            HomeAction.AI_ASSISTANT -> nav.navigate(R.id.aiAssistantChatPage)
             HomeAction.DATA -> nav.navigate(R.id.dataPage)
             HomeAction.RULES -> nav.navigate(R.id.rulePage)
             HomeAction.BOOKS -> nav.navigate(R.id.bookPage)
