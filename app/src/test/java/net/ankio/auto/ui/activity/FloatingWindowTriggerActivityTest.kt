@@ -17,7 +17,9 @@ package net.ankio.auto.ui.activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import net.ankio.auto.R
 import net.ankio.auto.service.CoreService
+import org.xmlpull.v1.XmlPullParser
 import net.ankio.auto.utils.PrefManager
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -36,12 +38,21 @@ class FloatingWindowTriggerActivityTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         PrefManager.useForTest(app.getSharedPreferences("trigger", Context.MODE_PRIVATE))
         try {
-            val intent = Intent(app, FloatingWindowTriggerActivity::class.java)
-                .setAction(FloatingWindowTriggerActivity.ACTION_OCR)
-                .putExtra("intentType", "OCR").putExtra("manual", true)
+            val intent = app.resources.getXml(R.xml.shortcuts).use { xml ->
+                while (xml.next() != XmlPullParser.END_DOCUMENT && xml.name != "intent") Unit
+                assertEquals(XmlPullParser.START_TAG, xml.eventType)
+                Intent.parseIntent(app.resources, xml, xml)
+            }
+            assertEquals("${app.packageName}.action.OCR_SHORTCUT", intent.action)
+            assertEquals(FloatingWindowTriggerActivity.ACTION_OCR, intent.action)
+            assertEquals(app.packageName, intent.component?.packageName)
+            assertEquals(FloatingWindowTriggerActivity::class.java.name, intent.component?.className)
+            assertEquals("OCR", intent.getStringExtra("intentType"))
+            assertTrue(intent.getBooleanExtra("manual", false))
             val activity = Robolectric.buildActivity(FloatingWindowTriggerActivity::class.java, intent).setup().get()
             assertTrue(activity.isFinishing)
             val launch = shadowOf(app).nextStartedService
+            assertEquals(app.packageName, launch.component?.packageName)
             assertEquals(CoreService::class.java.name, launch.component?.className)
             assertEquals("OCR", launch.getStringExtra("intentType"))
             assertTrue(launch.getBooleanExtra("manual", false))

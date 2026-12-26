@@ -66,6 +66,7 @@ import net.ankio.auto.ui.screen.common.PagedLazyColumn
 import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.auto.ui.screen.common.SearchField
 import net.ankio.auto.utils.DateUtils
+import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
@@ -107,6 +108,7 @@ fun DataScreen(
     appLabel: (String) -> AppLabel? = { null },
     onBack: (() -> Unit)? = null,
     onBuffer: (() -> Unit)? = null,
+    allowUpload: Boolean = PrefManager.enableUpstreamRuleReport,
 ) {
     val c = AnkioTheme.colorScheme
     ListPage(stringResource(R.string.title_data), onBack, actions = {
@@ -150,7 +152,9 @@ fun DataScreen(
             )
         }
         PagedLazyColumn(vm.list, empty = { EmptyHint(title = stringResource(R.string.empty_data_title), hint = stringResource(R.string.empty_data_hint)) }) { rows ->
-            items(rows, key = { it.id }) { item -> DataRow(item, appLabel(item.app), actions, onLongClick = { vm.requestDelete(item) }) }
+            items(rows, key = { it.id }) { item ->
+                DataRow(item, appLabel(item.app), actions, allowUpload) { vm.requestDelete(item) }
+            }
         }
     }
     vm.pendingDelete?.let {
@@ -177,7 +181,13 @@ fun dataPreview(raw: String): DataPreview {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DataRow(item: AppDataModel, label: AppLabel?, actions: DataActions, onLongClick: () -> Unit) {
+private fun DataRow(
+    item: AppDataModel,
+    label: AppLabel?,
+    actions: DataActions,
+    allowUpload: Boolean,
+    onLongClick: () -> Unit,
+) {
     val d = AnkioTheme.design
     var expanded by androidx.compose.runtime.saveable.rememberSaveable(item.id) { androidx.compose.runtime.mutableStateOf(false) }
     val matched = item.isMatched()
@@ -232,8 +242,10 @@ private fun DataRow(item: AppDataModel, label: AppLabel?, actions: DataActions, 
                 if (item.image.isBlank()) CompactActionButton(R.string.data_view_raw, ActionTone.SECONDARY, DataTags.raw(item.id)) {
                     actions.content(item)
                 }
-                val upload = if (item.hasValidMatch()) R.string.btn_upload_feedback else R.string.btn_upload_adapter
-                CompactActionButton(upload, ActionTone.SECONDARY, DataTags.upload(item.id)) { actions.upload(item) }
+                if (allowUpload) {
+                    val upload = if (item.hasValidMatch()) R.string.btn_upload_feedback else R.string.btn_upload_adapter
+                    CompactActionButton(upload, ActionTone.SECONDARY, DataTags.upload(item.id)) { actions.upload(item) }
+                }
                 if (matched) {
                     CompactActionButton(R.string.btn_create_rule, ActionTone.SECONDARY, DataTags.create(item.id)) { actions.createRule(item) }
                     CompactActionButton(R.string.btn_test_rule, ActionTone.PRIMARY, DataTags.test(item.id)) { actions.test(item) }

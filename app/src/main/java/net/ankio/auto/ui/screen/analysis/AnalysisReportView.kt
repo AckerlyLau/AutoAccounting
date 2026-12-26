@@ -201,15 +201,16 @@ private fun Trend(days: List<ReportDay>, privacy: Boolean) {
         }
         Spacer(Modifier.height(10.dp))
         Canvas(Modifier.fillMaxWidth().height(96.dp)) {
-            val n = days.size
-            val gap = 3.dp.toPx()
-            val bw = ((size.width - gap * (n - 1)) / n).coerceAtLeast(2f)
+            // 短周期也保持柱形，长周期压缩间距，所有柱子均落在画布内。
+            val slot = size.width / days.size
+            val bw = (slot - minOf(3.dp.toPx(), slot / 3)).coerceAtMost(26.dp.toPx())
+            val radius = CornerRadius(minOf(bw / 2, 6.dp.toPx()))
             days.forEachIndexed { i, day ->
-                val x = i * (bw + gap)
-                drawRoundRect(track, Offset(x, 0f), Size(bw, size.height), CornerRadius(bw / 2))
+                val x = slot * i + (slot - bw) / 2
+                drawRoundRect(track, Offset(x, 0f), Size(bw, size.height), radius)
                 val h = (day.amount / max * size.height).toFloat()
                 if (h > 0) drawRoundRect(if (day === peak) accent else accent.copy(alpha = 0.55f),
-                    Offset(x, size.height - h), Size(bw, h), CornerRadius(bw / 2))
+                    Offset(x, size.height - h), Size(bw, h), radius)
             }
         }
         Spacer(Modifier.height(6.dp))

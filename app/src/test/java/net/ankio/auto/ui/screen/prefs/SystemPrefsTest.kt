@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.prefs
 
+import net.ankio.auto.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -50,7 +51,22 @@ class SystemPrefsTest {
         assertEquals(listOf("recents:true", "overlay:true", "nofgs:true"), log)
     }
 
-    @Test fun updatesOnlyOfferRuleChecksAndChannelSelection() {
+    @Test fun upstreamReportRequiresAnIndependentChoiceInRuleSettings() {
+        val section = c.sections.single { it.title == R.string.setting_category_update }
+        val report = section.items.single { it.key == "enableUpstreamRuleReport" } as SwitchPref
+        assertEquals(R.string.setting_enable_upstream_rule_report, report.title)
+        assertEquals(R.string.setting_enable_upstream_rule_report_summary, report.summary)
+        c.toggle(c.find("autoCheckRuleUpdate") as SwitchPref, true)
+        assertFalse(report.get())
+        c.toggle(report, true)
+        assertTrue(report.get())
+        c.toggle(report, false)
+        assertFalse(report.get())
+        assertTrue(store.bool("autoCheckRuleUpdate"))
+        assertTrue(log.isEmpty())
+    }
+
+    @Test fun ruleUpdatesStillExcludeApplicationAndChannelControls() {
         assertTrue(runCatching { c.find("autoCheckAppUpdate") }.isFailure)
         assertTrue(c.find("autoCheckRuleUpdate") is SwitchPref)
         assertTrue(runCatching { c.find("appChannel") }.isFailure)

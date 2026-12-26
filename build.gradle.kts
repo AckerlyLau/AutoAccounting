@@ -18,7 +18,7 @@ tasks.register<Delete>("clean") {
 
 // 版本号：CI 可通过 -PversionName=... / -PversionCode=... 覆盖
 val appVersionName by extra(
-    providers.gradleProperty("versionName").orElse("4.0.2-custom").get()
+    providers.gradleProperty("versionName").orElse("1.0.0").get()
 )
 val appVersionCode by extra(
     providers.gradleProperty("versionCode").map { it.toInt() }.orElse(
@@ -27,7 +27,7 @@ val appVersionCode by extra(
         }
     ).get()
 )
-val appApplicationId by extra("net.ankio.auto")
+val appApplicationId by extra("com.ackerly.billbeacon")
 
 // ===== 构建变体裁剪与单元测试加速 =====
 // 仅在显式请求覆盖率任务（如 `./gradlew jacocoAggregateReport`）或传入 `-Pcoverage` 时启用 JaCoCo，

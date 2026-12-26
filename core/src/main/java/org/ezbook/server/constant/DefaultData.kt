@@ -642,6 +642,7 @@ Category Data: 餐饮,交通
 
     // -------- 更新设置 --------
     val CHECK_APP_UPDATE = false                                    // 自编译版默认关闭官方应用更新检查（避免签名冲突）
+    const val ENABLE_UPSTREAM_RULE_REPORT = false
     val CHECK_RULE_UPDATE = true                                    // 规则更新默认开启
     val UPDATE_CHANNEL: String = "stable"                           // 更新渠道默认稳定版（小写，与 update_channel_values 一致）
 

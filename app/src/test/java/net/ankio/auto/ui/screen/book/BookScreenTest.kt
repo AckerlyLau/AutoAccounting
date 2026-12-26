@@ -41,6 +41,8 @@ class BookScreenTest {
         compose.setContent { TestTheme { BookScreen(vm, {}, { edited = it }) } }
         compose.onNodeWithTag(BookTags.setDefault(1)).assertDoesNotExist()
         compose.onNodeWithTag(BookTags.setDefault(2)).assertExists()
+        compose.onNodeWithTag(BookTags.edit(2)).performClick()
+        assertEquals(vm.books.single { it.id == 2L }, edited)
         compose.onNodeWithTag(BookTags.ADD).performClick()
         assertEquals(null, edited)
     }

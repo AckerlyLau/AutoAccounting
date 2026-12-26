@@ -26,7 +26,7 @@
     <string name="search_currency_hint">搜索币种代码或名称</string>
     <string name="title_order">账单</string>
     <string name="title_setting">设置</string>
-    <string name="description">基于本地规则的自动记账模块。</string>
+    <string name="description">烽火识账使用本地规则识别账单。</string>
     <string name="title_log">日志</string>
     <string name="setting_theme">主题</string>
     <string name="lang_follow_system">跟随系统</string>
@@ -48,9 +48,9 @@
     <string name="content_title">数据视图</string>
     <string name="image_preview_title">图片预览</string>
     <string name="if_condition_true">如果满足 </string>
-    <string name="condition_result_book">。则账本为</string>
-    <string name="condition_result_category">。分类为</string>
-    <string name="condition_result_remark">。备注为</string>
+    <string name="condition_result_book">则账本为</string>
+    <string name="condition_result_category">分类为</string>
+    <string name="condition_result_remark">备注为</string>
     <string name="remark_input">输入备注</string>
     <string name="remark_hint">备注内容</string>
     <string name="remark_empty">无备注</string>
@@ -98,9 +98,10 @@
     <string name="float_income">收入</string>
     <string name="float_expend">支出</string>
     <string name="float_transfer">转账（信用卡还款）</string>
+    <string name="editor_transfer_short">转账/还款</string>
     <string name="float_expend_debt">欠款人</string>
     <string name="float_income_debt">债主</string>
-    <string name="restart">重启自动记账</string>
+    <string name="restart">重启烽火识账</string>
     <string name="copy_command_success">已复制到剪贴板</string>
     <string name="cancel">关闭</string>
 
@@ -231,18 +232,18 @@
     <string name="setting_bill_remark_desc">支持使用以下中文变量：\n基础信息：【商户名称】、【商品名称】、【金额】、【分类】、【账本】、【来源】、【原始资产】、【目标资产】、【渠道】\n扩展信息：【规则名称】、【AI】、【货币类型】、【手续费】、【标签】、【交易类型】、【时间】</string>
     <string name="setting_auto_create_category">记住分类</string>
     <string name="item_sync">同步</string>
-    <string name="auto_category">检测到保存账单时使用的分类与自动记账规则识别的分类不一致。是否要生成新的分类规则？</string>
+    <string name="auto_category">保存的分类与烽火识账识别的分类不同。要创建新的分类规则吗？</string>
     <string name="rule">规则</string>
     <string name="app">应用</string>
     <string name="update_success">规则更新成功</string>
-    <string name="app_error_msg">自动记账运行时错误</string>
+    <string name="app_error_msg">烽火识账运行出错</string>
     <string name="update_rule">更新规则：%s</string>
     <string name="no_empty">两侧的替换内容不能为空。</string>
     <string name="no_replace">没有内容被替换</string>
     <string name="loading_logs">打包日志…</string>
     <string name="no_need_to_update">无需更新。长按强制更新。</string>
-    <string name="custom_releases">前往 GitHub Releases 查看定制版更新。</string>
-    <string name="custom_releases_unavailable">无法打开浏览器，请前往 AckerlyLau/AutoAccounting 的 GitHub Releases 查看定制版更新。</string>
+    <string name="custom_releases">前往 GitHub Releases 查看烽火识账更新。</string>
+    <string name="custom_releases_unavailable">无法打开浏览器，请前往 GitHub 的 AckerlyLau/BillBeacon 项目查看最新发布。</string>
     <string name="check_update">检查更新…</string>
     <string name="delete_bill_message">您确定要删除此账单吗？</string>
     <string name="delete_data_message">您确定要删除此数据吗？</string>
@@ -325,7 +326,7 @@
     <string name="setting_bill_one_api_uri">API 地址</string>
     <string name="setting_bill_auto_record">自动记账气泡提醒</string>
     <string name="setting_clear_database">清除数据库</string>
-    <string name="clear_db_desc">不可逆操作，仅在卸载自动记账时使用。</string>
+    <string name="clear_db_desc">此操作无法撤销。请仅在卸载烽火识账时使用。</string>
     <string name="clear_db_msg">您确定要清除数据库吗？请确保在清除数据库前进行备份。</string>
     <string name="clear_database_failed">数据库清除失败：%s</string>
     <string name="clear_success">清除成功</string>
@@ -383,8 +384,8 @@
     <string name="item_wait_sync">待同步</string>
     <string name="item_wait_edit">待编辑</string>
     <string name="item_synced">已同步</string>
-    <string name="service_channel_description">自动记账后台监听服务</string>
-    <string name="service_notification_title">自动记账后台服务正在运行</string>
+    <string name="service_channel_description">烽火识账后台监听服务</string>
+    <string name="service_notification_title">烽火识账正在后台运行</string>
 
     <!-- Colors -->
     <string name="color_default">默认</string>
@@ -409,10 +410,10 @@
     <string name="color_blue_grey">蓝灰色</string>
 
     <!-- Intro -->
-    <string name="app_name">自动记账</string>
+    <string name="app_name">烽火识账</string>
 
     <!-- Intro page -->
-    <string name="intro_title">自动记账 4.0</string>
+    <string name="intro_title">烽火识账</string>
     <string name="intro_subtitle">更快、更轻、更智能</string>
     <string name="get_started">立即开始</string>
 
@@ -447,7 +448,7 @@
 </string>
 
 
-    <string name="keepalive_title">保持自动记账运行</string>
+    <string name="keepalive_title">保持烽火识账运行</string>
     <string name="keepalive_subtitle">
         为确保持续后台运行，请配置这些设置：
     </string>
@@ -498,12 +499,12 @@
     此应用的电池优化已被禁用。
 </string>
     <string name="select_ledger_title">选择记账应用</string>
-    <string name="select_ledger_subtitle">自动记账默认不包含数据可视化功能；您需要选择一个作为数据可视化分析工具。</string>
+    <string name="select_ledger_subtitle">选择一个记账应用，用于保存和查看烽火识账识别的账单。</string>
     <string name="sync_title">同步资产</string>
-    <string name="sync_subtitle">自动记账需要访问目标应用的分类、资产和账本才能正确记录交易。</string>
+    <string name="sync_subtitle">烽火识账需要读取目标应用中的分类、资产和账本，以便准确记账。</string>
     <string name="action_sync">开始同步</string>
     <string name="sync_state_not">数据尚未同步</string>
-    <string name="sync_not_supported">在 %1$s + %2$s 的情况下不支持资产同步。请在自动记账中手动创建资产、分类、账本等数据。</string>
+    <string name="sync_not_supported">使用 %1$s 和 %2$s 时不支持资产同步。请在烽火识账中手动创建资产、分类和账本。</string>
 
     <!-- Page title & subtitle -->
     <string name="title_feature_select">选择您需要的功能</string>
@@ -724,7 +725,10 @@
     <string name="setting_category_ocr">OCR</string>
     <string name="setting_category_asset_management">资产管理</string>
     <string name="setting_category_local_backup">本地备份</string>
-    <string name="setting_category_update">更新设置</string>
+    <string name="setting_category_update">规则与上游服务</string>
+    <string name="setting_enable_upstream_rule_report">启用上游规则上报</string>
+    <string name="setting_enable_upstream_rule_report_summary">默认关闭。开启后可在待识别数据页将样本上传至上游 AutoAccounting 的 Pastebin（bin.ankio.net）并跳转原仓库提交反馈。</string>
+    <string name="upstream_rule_report_disabled">请先在「系统设置」中开启「启用上游规则上报」。</string>
 
     <!-- 新的分类标题 -->
     <string name="setting_category_book_app">记账应用</string>
@@ -739,12 +743,11 @@
     <string name="setting_category_prompt_management">提示词管理</string>
     <string name="setting_category_advanced_features_settings">高级功能</string>
     <string name="setting_category_app_info">应用信息</string>
-    <string name="setting_category_community">交流社区</string>
-    <string name="setting_category_author">作者信息</string>
+    <string name="setting_category_upstream">上游致谢</string>
 
     <!-- 更新设置 -->
     <string name="setting_auto_check_rule_update">自动检查规则更新</string>
-    <string name="setting_auto_check_rule_update_summary">自动检查记账规则更新</string>
+    <string name="setting_auto_check_rule_update_summary">自动检查云规则更新。规则下载与授权由上游 AutoAccounting 作者（ez-book.org）提供。</string>
     <string name="setting_app_channel">更新渠道</string><!-- 更新类型选项 --><!-- 设置项标题和摘要 -->
     <string name="setting_auto_group">自动去重</string>
     <string name="setting_auto_group_summary">自动识别重复账单并进行去重</string>
@@ -776,9 +779,9 @@
     <string name="float_position_right">右侧</string>
     <string name="float_position_top">顶部</string>
     <string name="setting_toast_style">气泡样式</string>
-    <string name="toast_style_system">系统原生 Toast</string>
-    <string name="toast_style_overlay">彩色悬浮气泡</string>
-    <string name="setting_toast_style_summary">系统提示在后台可能不显示。彩色气泡需要悬浮窗权限，未授权时改用系统提示。</string>
+    <string name="toast_style_system">系统</string>
+    <string name="toast_style_overlay">悬浮</string>
+    <string name="setting_toast_style_summary">系统原生提示在后台可能受限。彩色悬浮气泡需授权，否则使用系统提示。</string>
     <string name="setting_toast_position_summary">仅影响彩色悬浮气泡和重复账单提示。</string>
     <string name="setting_bill_result_notification">记账结果系统通知</string>
     <string name="setting_bill_result_notification_summary">记账成功后发送系统通知，点击查看已提交的账单。</string>
@@ -886,7 +889,7 @@
     <string name="bill_duplicate_review_title">疑似重复账单待复核</string>
     <string name="bill_sync_failed_title">账单同步失败</string>
     <string name="pending_sync_title">账单待同步</string>
-    <string name="pending_sync_body">点击打开自动记账，同步已保存的账单。</string>
+    <string name="pending_sync_body">点击打开烽火识账，同步已保存的账单。</string>
     <string name="pending_sync_reason">后台未拉起记账软件，请在前台同步已保存的账单。</string>
     <string name="pending_sync_saved">已保存金额为 %s 的账单，待同步</string>
     <string name="setting_manual_sync">手动同步账单</string>
@@ -964,7 +967,7 @@
     <string name="ocr_error_keyword_filtered">未包含识别关键字</string>
     <string name="setting_ocr_accessibility_keep_alive">常驻后台识别</string>
     <string name="setting_ocr_accessibility_keep_alive_summary">关闭后，每次 OCR 识别结束将自动停止无障碍服务</string>
-    <string name="accessibility_service_label">自动记账OCR</string>
+    <string name="accessibility_service_label">烽火识账 OCR</string>
     <string name="accessibility_service_description">用于OCR屏幕识别：检测前台应用和截取屏幕</string>
     <string name="ocr_error_accessibility_not_ready">无障碍服务未运行，请在系统设置中开启</string>
     <string name="ocr_remember_page_title">记住此页面？</string>
@@ -1006,9 +1009,9 @@
     <string name="canary_warning_confirm">我了解</string>
     <string name="canary_warning_enable_debug">启用调试模式</string>
 
-    <!-- 帮助文档提醒（与「关于 → 官网」同一链接） -->
+    <!-- 帮助文档提醒 -->
     <string name="help_doc_reminder_title">阅读使用文档</string>
-    <string name="help_doc_reminder_message">建议先阅读官方用户手册，了解账单识别与记账配置后再使用本应用。</string>
+    <string name="help_doc_reminder_message">请先阅读烽火识账使用说明，了解如何配置账单识别和记账方式。</string>
     <string name="help_doc_reminder_positive">查看文档</string>
     <string name="help_doc_reminder_negative">稍后</string>
 
@@ -1091,35 +1094,32 @@
     <string name="setting_desc_appearance">UI风格 · 颜色模式 · 主题色</string>
 
     <string name="setting_title_system">系统设置</string>
-    <string name="setting_desc_system">更新设置 · 高级功能</string>
+    <string name="setting_desc_system">规则与上游服务 · 高级功能</string>
 
     <string name="setting_title_about">关于应用</string>
-    <string name="setting_desc_about">应用信息 · 交流社区 · 作者信息</string>
+    <string name="setting_desc_about">应用信息 · 开源协议 · 上游致谢</string>
 
     <!-- Pro激活相关 -->
-    <string name="pro_rule_update_plan">规则更新计划</string>
-    <string name="pro_activate_click_to_enter">点击此处输入激活码</string>
-    <string name="pro_activate_dialog_title">输入激活码</string>
+    <string name="pro_rule_update_plan">上游规则更新计划</string>
+    <string name="pro_activate_click_to_enter">由上游 AutoAccounting 作者（ez-book.org）提供 · 点击输入激活码</string>
+    <string name="pro_activate_dialog_title">输入上游规则激活码</string>
+    <string name="pro_rule_service_notice">云规则下载与授权由上游 AutoAccounting 作者（ez-book.org）提供，并非烽火识账自有服务。</string>
     <string name="pro_activate_success">激活成功！</string>
     <string name="pro_activate_failed">激活失败：%s</string>
     <string name="pro_activate_code_format_error">激活码格式无效</string>
-    <string name="pro_activate_info_failed">获取激活信息失败：%s</string>
-    <string name="pro_activate_info_format">激活次数：%1$s\n激活时间：%2$s</string>
+    <string name="pro_activate_info_failed">无法获取 AutoAccounting（ez-book.org）激活信息：%s</string>
+    <string name="pro_activate_info_format">AutoAccounting（ez-book.org）· 已激活 %1$s 次\n激活时间：%2$s</string>
 
     <!-- 关于应用相关 -->
-    <string name="setting_open_source_code">源代码</string>
-    <string name="setting_official_website">官网</string>
-    <string name="setting_activation_code">激活记录</string>
+    <string name="about_fork_notice">基于 AutoAccounting (GPL-3.0) 二次开发 · 非官方独立分支</string>
+    <string name="setting_open_source_code">开源仓库</string>
     <string name="setting_update_log">更新日志</string>
-    <string name="setting_forum">论坛</string>
-    <string name="setting_qq_group">QQ群</string>
-    <string name="setting_telegram">Telegram</string>
-    <string name="setting_author_blog">博客</string>
-    <string name="setting_author_github">Github</string>
-    <string name="setting_author_contact">联系方式</string>
-    <string name="setting_author_coolapk">酷安</string>
-    <string name="setting_author_wechat">微信公众号</string>
-    <string name="setting_author_bilibili">哔哩哔哩</string>
+    <string name="setting_license">开源协议</string>
+    <string name="setting_license_summary">GNU GPL v3.0 · 按原样提供无担保</string>
+    <string name="setting_upstream_project">基于 AutoAccounting 二次开发</string>
+    <string name="setting_upstream_project_summary">Copyright © Ankio · GPL-3.0 · 非原作者官方版本</string>
+    <string name="setting_upstream_components">开源基础组件</string>
+    <string name="setting_upstream_components_summary">致谢原作者 Ankio 开源的 theme 与 ai 模块</string>
 
     <!-- 规则编辑器 -->
     <string name="rule_parse_form_failed">解析表单数据失败</string>
@@ -1258,11 +1258,13 @@
     <string name="buffer_selected">已选 %1$d 笔</string>
     <string name="buffer_retention">已提交记录保留时间</string>
     <string name="buffer_source">查看来源</string>
+    <string name="buffer_action_source">来源</string>
+    <string name="buffer_action_assistant">AI 助手</string>
     <string name="buffer_missing_source">找不到原始记录</string>
     <string name="buffer_compare">对比两笔账单</string>
     <string name="buffer_best">推荐</string>
     <string name="buffer_remote">一木已有账单</string>
-    <string name="buffer_local">自动记账识别结果</string>
+    <string name="buffer_local">烽火识账识别结果</string>
     <string name="buffer_keep_remote">保留一木原单</string>
     <string name="buffer_keep_local">保留识别账单，更新一木</string>
     <string name="buffer_keep_both">两笔都保留</string>
@@ -1285,7 +1287,7 @@
     <string name="yimu_edit_failed">一木未确认全部修改，请核对后重试。</string>
     <string name="yimu_connection">连接一木</string>
     <string name="yimu_enabled">启用一木 MCP</string>
-    <string name="yimu_enabled_note">请先在一木中开启本地 MCP 服务和所需工具权限。自动记账需将记账应用设为一木。</string>
+    <string name="yimu_enabled_note">请先在一木中开启本地 MCP 服务和所需工具权限，再在烽火识账中选择一木作为记账应用。</string>
     <string name="yimu_paste">粘贴配置一键导入</string>
     <string name="yimu_paste_note">支持一木配置文本、JSON 和 mcp-remote 命令</string>
     <string name="yimu_url">服务地址</string>

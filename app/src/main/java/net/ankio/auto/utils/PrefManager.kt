@@ -55,8 +55,9 @@ object PrefManager {
     private const val SETTINGS_STORE_ID = "settings"
     private const val MMKV_MIGRATED_FLAG = "_mmkv_migrated_v1"
 
-    /** 可隐藏的桌面启动器别名（需在清单中声明 activity-alias 才会生效） */
-    private const val LAUNCHER_ALIAS = "LauncherAlias"
+    internal const val LEGACY_PACKAGE_NAME = "net.ankio.auto"
+    // 别名类名由清单的源码命名空间解析，组件所属包由运行时决定。
+    private const val LAUNCHER_ALIAS = "net.ankio.auto.LauncherAlias"
 
     // ======== 类型代理：统一封装 SharedPreferences 读写 ========
     // 使用 runCatching 提供容错机制，避免类型转换异常导致崩溃
@@ -236,8 +237,12 @@ object PrefManager {
     // -------- 记账应用 --------
     /** 记账软件包名 - 目标记账应用的包名 */
     var bookApp: String
-        get() = getString(Setting.BOOK_APP_ID, DefaultData.BOOK_APP)
-        set(value) = putString(Setting.BOOK_APP_ID, value)
+        get() = normalizeBookApp(getString(Setting.BOOK_APP_ID, DefaultData.BOOK_APP))
+        set(value) = putString(Setting.BOOK_APP_ID, normalizeBookApp(value))
+
+    // 历史备份中的本地账本使用旧 applicationId，第三方账本包名原样保留。
+    private fun normalizeBookApp(pkg: String) =
+        if (pkg == LEGACY_PACKAGE_NAME) BuildConfig.APPLICATION_ID else pkg
 
     /** 手动同步模式 - 开启后保存账单不主动调用同步 */
     var manualSync: Boolean
@@ -964,6 +969,11 @@ object PrefManager {
         get() = getBoolean(Setting.CHECK_RULE_UPDATE, DefaultData.CHECK_RULE_UPDATE)
         set(value) = putBoolean(Setting.CHECK_RULE_UPDATE, value)
 
+    /** 仅控制用户主动向上游提交样本，独立于规则更新。 */
+    var enableUpstreamRuleReport: Boolean
+        get() = getBoolean(Setting.ENABLE_UPSTREAM_RULE_REPORT, DefaultData.ENABLE_UPSTREAM_RULE_REPORT)
+        set(value) = putBoolean(Setting.ENABLE_UPSTREAM_RULE_REPORT, value)
+
     /**
      * 更新渠道 - 应用更新来源。
      *
@@ -1054,10 +1064,8 @@ object PrefManager {
         get() = getBoolean(Setting.HIDE_ICON, DefaultData.HIDE_ICON)
         set(value) {
             putBoolean(Setting.HIDE_ICON, value)
-            // 原组件名「com.close.hook.ads.MainActivityLauncher」在清单中不存在（复制自其他项目），
-            // 直接切换会抛出 IllegalArgumentException 导致崩溃；清单中补充启动器别名前仅保存设置并安全忽略
             runCatching {
-                val component = ComponentName(autoApp.packageName, "net.ankio.auto.$LAUNCHER_ALIAS")
+                val component = ComponentName(autoApp.packageName, LAUNCHER_ALIAS)
                 // 根据设置值确定组件状态：隐藏时禁用，显示时启用
                 val status =
                     if (value) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
@@ -1067,7 +1075,7 @@ object PrefManager {
                     status,
                     PackageManager.DONT_KILL_APP
                 )
-            }.onFailure { Logger.w("hideIcon: launcher alias unavailable: ${it.message}") }
+            }.onFailure { Logger.w("hideIcon: launcher alias unavailable") }
         }
 
     /** 引导页进度索引 - 用户完成的引导步骤 */

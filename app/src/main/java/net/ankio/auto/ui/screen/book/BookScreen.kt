@@ -37,6 +37,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.ActionRow
+import net.ankio.auto.ui.screen.common.ActionTone
+import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.ListPage
@@ -45,7 +48,6 @@ import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCard
 import net.ankio.theme.compat.ThemeFloatingActionButton
 import net.ankio.theme.compat.ThemeIcon
-import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.db.model.BookNameModel
 
@@ -76,17 +78,18 @@ fun BookScreen(viewModel: BookViewModel, onBack: () -> Unit, onEdit: (BookNameMo
                                 ThemeText(book.name, text.title3, colors.onSurface)
                             }
                             Spacer(Modifier.size(12.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ThemeSecondaryButton(onClick = { onEdit(book) }, text = stringResource(R.string.edit),
-                                    modifier = Modifier.testTag(BookTags.edit(book.id)))
-                                if (book.name != viewModel.defaultBook) {
-                                    ThemeSecondaryButton(onClick = { viewModel.setDefault(book) },
-                                        text = stringResource(R.string.set_default_book),
-                                        modifier = Modifier.testTag(BookTags.setDefault(book.id)))
+                            ActionRow {
+                                CompactActionButton(R.string.edit, ActionTone.SECONDARY, BookTags.edit(book.id)) {
+                                    onEdit(book)
                                 }
-                                ThemeSecondaryButton(onClick = { viewModel.requestDelete(book) },
-                                    text = stringResource(R.string.delete),
-                                    modifier = Modifier.testTag(BookTags.delete(book.id)))
+                                if (book.name != viewModel.defaultBook) {
+                                    CompactActionButton(R.string.set_default_book, ActionTone.PRIMARY, BookTags.setDefault(book.id)) {
+                                        viewModel.setDefault(book)
+                                    }
+                                }
+                                CompactActionButton(R.string.delete, ActionTone.DANGER, BookTags.delete(book.id)) {
+                                    viewModel.requestDelete(book)
+                                }
                             }
                         }
                     }

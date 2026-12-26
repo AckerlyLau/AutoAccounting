@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import android.net.Uri
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
+import net.ankio.auto.ui.screen.intro.app.AppViewModel
 import net.ankio.auto.utils.SystemUtils
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.http.api.BillAPI
@@ -13,6 +14,8 @@ import org.ezbook.server.constant.Setting
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.ledger.LedgerChannel
+import org.ezbook.server.ledger.local.AutoAdapter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -43,6 +46,43 @@ class AppAdaptersTest : AppServerTestBase() {
         list.forEach { assertTrue(it.javaClass.simpleName, it.pkg.isNotBlank() && it.name.isNotBlank() && it.desc.isNotBlank()) }
         assertEquals(5, list.size)
         assertEquals(net.ankio.auto.BuildConfig.APPLICATION_ID, list.first().pkg)
+    }
+
+    @Test fun legacyAndCurrentLocalSelectionsWriteTheNewIdButExternalLedgersKeepTheirs() = drive {
+        val prefs = app.getSharedPreferences("it", 0)
+        assertEquals("com.mutangtech.qianji", AppAdapterManager.adapter().pkg)
+        assertEquals(app.packageName, AutoAdapter().pkg)
+        for (pkg in listOf("net.ankio.auto", "com.wangc.bill", app.packageName, "com.mutangtech.qianji")) {
+            PrefManager.bookApp = pkg
+            val expected = if (pkg == "net.ankio.auto") app.packageName else pkg
+            assertEquals(expected, prefs.getString(Setting.BOOK_APP_ID, null))
+            assertEquals(expected, PrefManager.bookApp)
+            val selected = AppAdapterManager.adapter()
+            assertEquals(expected, selected.pkg)
+            if (expected == app.packageName) {
+                assertEquals("仅烽火识账", selected.name)
+                assertEquals("仅将账单记录到烽火识账，不同步到任何记账软件。", selected.desc)
+                val result = selected.syncBill(BillInfoModel(money = 5.0, state = BillState.Edited))
+                assertTrue(result.success)
+                assertEquals(LedgerChannel.LOCAL, result.channel)
+                assertEquals(null, shadowOf(app).nextStartedActivity)
+            }
+        }
+        assertEquals(0, license.requestCount)
+    }
+
+    @Test fun pickerOpensOnTheImportedLedgerAndCanSwitchBothWays() {
+        val prefs = app.getSharedPreferences("it", 0)
+        check(prefs.edit().putString(Setting.BOOK_APP_ID, "net.ankio.auto").commit())
+        val picker = AppViewModel()
+        assertEquals(app.packageName, picker.apps[picker.selectedIndexState.intValue].pkg)
+        for (pkg in listOf("com.wangc.bill", app.packageName)) {
+            picker.onCardClick(app, picker.apps.indexOfFirst { it.pkg == pkg })
+            assertEquals(pkg, prefs.getString(Setting.BOOK_APP_ID, null))
+            assertEquals(pkg, AppAdapterManager.adapter().pkg)
+        }
+        assertEquals(null, shadowOf(app).nextStartedActivity)
+        assertEquals(0, license.requestCount)
     }
 
     @Test fun bridgeMarksOnlyAcceptedBillsAsSynced() = drive {

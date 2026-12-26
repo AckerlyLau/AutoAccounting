@@ -52,7 +52,7 @@ import net.ankio.auto.utils.getAppInfoFromPackageName
 import org.ezbook.server.db.model.AppDataModel
 
 /** 数据页 —— nav_graph 宿主；对话框沿用旧实现，待对话框迁移 */
-class DataPage : ComposePage(), DataActions {
+class DataPage(private val pastebinUrl: String = Pastebin.URL) : ComposePage(), DataActions {
     companion object {
         private const val GITHUB_ISSUE_URL = "https://github.com/AutoAccountingOrg/AutoRuleSubmit/issues"
     }
@@ -84,7 +84,14 @@ class DataPage : ComposePage(), DataActions {
     override fun image(item: AppDataModel) { dialogs.image(item) }
     override fun createRule(item: AppDataModel) { dialogs.createRule(item) }
 
+    private fun canReport(): Boolean {
+        if (PrefManager.enableUpstreamRuleReport) return true
+        ToastUtils.warn(R.string.upstream_rule_report_disabled)
+        return false
+    }
+
     override fun upload(item: AppDataModel) {
+        if (!canReport()) return
         BaseSheetDialog.create<DataEditorDialog>(requireContext())
             .setData(item.data)
             .setOnConfirm { result ->
@@ -103,11 +110,13 @@ class DataPage : ComposePage(), DataActions {
 
     private fun submit(data: String, build: (String, String) -> Pair<String, String>) {
         lifecycleScope.launch {
+            // 编辑期间可能已关闭上报，发送前再次确认。
+            if (!canReport()) return@launch
             val loading = LoadingUtils(requireContext())
             try {
                 loading.show(R.string.upload_waiting)
                 runCatchingExceptCancel {
-                    val (url, timeout) = Pastebin.add(data).getOrThrow()
+                    val (url, timeout) = Pastebin.add(data, pastebinUrl).getOrThrow()
                     val (title, body) = build(url, timeout)
                     CustomTabsHelper.launchUrl("$GITHUB_ISSUE_URL/new?title=${Uri.encode(title)}&body=${Uri.encode(body)}".toUri())
                 }.onFailure { Logger.e("upload failed"); ToastUtils.error(R.string.data_upload_failed) }

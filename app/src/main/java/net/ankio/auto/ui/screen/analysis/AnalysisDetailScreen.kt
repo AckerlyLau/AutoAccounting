@@ -16,13 +16,11 @@
 package net.ankio.auto.ui.screen.analysis
 
 import android.webkit.WebView
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -33,7 +31,6 @@ import net.ankio.auto.ui.screen.common.BackTopBar
 import net.ankio.auto.ui.screen.common.ThemedWebView
 import net.ankio.auto.utils.DateUtils
 import net.ankio.theme.AnkioTheme
-import net.ankio.theme.compat.ThemeFloatingActionButton
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
 import net.ankio.theme.compat.ThemeLinearProgressIndicator
@@ -57,11 +54,23 @@ fun AnalysisDetailScreen(
 ) {
     val c = AnkioTheme.colorScheme
     val task = vm.task
+    val content = vm.content
+    val layer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
         BackTopBar(task?.title ?: stringResource(R.string.analysis_detail_title), onBack) {
             ThemeIconButton(onClick = vm::togglePrivacy, modifier = Modifier.testTag(AnalysisTags.PRIVACY)) {
                 ThemeIcon(if (vm.privacy) R.drawable.ic_visibility_off else R.drawable.ic_visibility,
                     stringResource(R.string.setting_privacy), tint = c.onSurface)
+            }
+            if (content != null) {
+                ThemeIconButton(onClick = {
+                    if (content is AnalysisContent.Native) {
+                        scope.launch { onShareImage(layer.toImageBitmap()) }
+                    } else onShare()
+                }, modifier = Modifier.testTag(AnalysisTags.SHARE)) {
+                    ThemeIcon(R.drawable.menu_icon_share, stringResource(R.string.analysis_share_title), tint = c.onSurface)
+                }
             }
         }
         if (task != null) {
@@ -69,35 +78,25 @@ fun AnalysisDetailScreen(
                 AnkioTheme.design.colors.muted, Modifier.padding(start = AnkioTheme.design.dimens.pageMargin + 4.dp, end = 16.dp, bottom = 8.dp).testTag(AnalysisTags.SUBTITLE))
         }
         if (vm.loading) ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        val content = vm.content
-        val layer = androidx.compose.ui.graphics.rememberGraphicsLayer()
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
-        if (content != null) Box(Modifier.fillMaxSize()) {
-            when (content) {
-                is AnalysisContent.Native -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    val bg = AnkioTheme.design.colors.bg
-                    AnalysisReportContent(
-                        content.report,
-                        task?.let { DateUtils.formatTimeRange(LocalContext.current, it.startTime, it.endTime) }.orEmpty(),
-                        vm.privacy, vm.footer,
-                        Modifier.drawWithContent {
-                            // 记录整段内容（含屏幕外部分）用于分享长图
-                            layer.record { drawRect(bg); this@drawWithContent.drawContent() }
-                            drawLayer(layer)
-                        }.padding(top = 4.dp),
-                    )
-                }
-                is AnalysisContent.Legacy -> if (showWeb) {
-                    ThemedWebView(html = content.html, onReady = { wv ->
-                        vm.onWebReady { js -> wv.evaluateJavascript(js, null) }
-                    }, modifier = Modifier.fillMaxSize(), configure = configureWeb, onRelease = vm::onWebReleased)
-                }
+        when (content) {
+            null -> Unit
+            is AnalysisContent.Native -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                val bg = AnkioTheme.design.colors.bg
+                AnalysisReportContent(
+                    content.report,
+                    task?.let { DateUtils.formatTimeRange(LocalContext.current, it.startTime, it.endTime) }.orEmpty(),
+                    vm.privacy, vm.footer,
+                    Modifier.drawWithContent {
+                        // 记录整段内容（含屏幕外部分）用于分享长图
+                        layer.record { drawRect(bg); this@drawWithContent.drawContent() }
+                        drawLayer(layer)
+                    }.padding(top = 4.dp),
+                )
             }
-            val share: () -> Unit = if (content is AnalysisContent.Native) {
-                { scope.launch { onShareImage(layer.toImageBitmap()) } }
-            } else onShare
-            ThemeFloatingActionButton(onClick = share, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag(AnalysisTags.SHARE)) {
-                ThemeIcon(R.drawable.menu_icon_share, stringResource(R.string.analysis_share_title), tint = c.onPrimaryContainer)
+            is AnalysisContent.Legacy -> if (showWeb) {
+                ThemedWebView(html = content.html, onReady = { wv ->
+                    vm.onWebReady { js -> wv.evaluateJavascript(js, null) }
+                }, modifier = Modifier.fillMaxSize(), configure = configureWeb, onRelease = vm::onWebReleased)
             }
         }
     }

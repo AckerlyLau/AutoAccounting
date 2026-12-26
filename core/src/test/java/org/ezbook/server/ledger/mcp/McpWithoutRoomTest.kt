@@ -1,5 +1,6 @@
 package org.ezbook.server.ledger.mcp
 
+import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -18,6 +19,8 @@ class McpWithoutRoomTest {
             val error = runCatching { client.ping() }.exceptionOrNull()
             assertEquals("http_500", (error as McpException).reason)
             assertEquals(4, server.requestCount)
+            val init = JsonParser.parseString(server.takeRequest().body.readUtf8()).asJsonObject
+            assertEquals("BillBeacon", init.getAsJsonObject("params").getAsJsonObject("clientInfo")["name"].asString)
         }
     }
 }

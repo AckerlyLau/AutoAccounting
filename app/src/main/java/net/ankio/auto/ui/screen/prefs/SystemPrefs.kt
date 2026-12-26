@@ -36,6 +36,7 @@ object SystemPrefs {
 
     fun store(): PrefStore = TablePrefStore(
         bools = mapOf(
+            "enableUpstreamRuleReport" to ({ PrefManager.enableUpstreamRuleReport } to { v: Boolean -> PrefManager.enableUpstreamRuleReport = v }),
             "autoCheckRuleUpdate" to ({ PrefManager.autoCheckRuleUpdate } to { v: Boolean -> PrefManager.autoCheckRuleUpdate = v }),
             "hideFromRecents" to ({ PrefManager.hideFromRecents } to { v: Boolean -> PrefManager.hideFromRecents = v }),
             "keepAliveOverlay" to ({ PrefManager.keepAliveOverlay } to { v: Boolean -> PrefManager.keepAliveOverlay = v }),
@@ -74,6 +75,8 @@ object SystemPrefs {
             )),
             PrefSection(R.string.setting_category_update, listOf(
                 sw("autoCheckRuleUpdate", R.drawable.setting2_icon_rule, R.string.setting_auto_check_rule_update, R.string.setting_auto_check_rule_update_summary),
+                sw("enableUpstreamRuleReport", R.drawable.setting2_icon_rule,
+                    R.string.setting_enable_upstream_rule_report, R.string.setting_enable_upstream_rule_report_summary),
             )),
             PrefSection(R.string.setting_category_advanced_features_settings, listOf(
                 sw("debugMode", R.drawable.setting2_icon_debug, R.string.setting_debug_mode, R.string.setting_debug_mode_summary),

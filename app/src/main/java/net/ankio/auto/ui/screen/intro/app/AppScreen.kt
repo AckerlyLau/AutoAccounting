@@ -50,7 +50,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil3.compose.AsyncImage
+import coil3.compose.SubcomposeAsyncImage
+import net.ankio.auto.ui.screen.common.IconTile
 import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.adapter.IAppAdapter
@@ -137,9 +138,11 @@ private fun AppScreenContent(
                     onClick = { onCardClick(i) },
                     iconContent = {
                         if (app.icon.startsWith("http")) {
-                            AsyncImage(
+                            SubcomposeAsyncImage(
                                 model = app.icon,
                                 contentDescription = null,
+                                loading = { IconTile(Icons.Filled.AccountBalance, size = 48.dp) },
+                                error = { IconTile(Icons.Filled.AccountBalance, size = 48.dp) },
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape),

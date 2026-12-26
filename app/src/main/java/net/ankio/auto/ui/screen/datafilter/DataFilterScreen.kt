@@ -15,30 +15,24 @@
 
 package net.ankio.auto.ui.screen.datafilter
 
-import net.ankio.auto.ui.screen.common.BackTopBar
-
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.BackTopBar
 import net.ankio.theme.AnkioTheme
-import net.ankio.theme.compat.ThemeIcon
-import net.ankio.theme.compat.ThemeIconButton
 import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeTextField
-import net.ankio.theme.compat.ThemeTopAppBar
 
 object DataFilterTags {
     const val WHITELIST = "data_filter_whitelist"
@@ -61,17 +55,27 @@ fun DataFilterScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // 中文与货币符号使用不同回退字体，统一行高以免滚动区裁切末行。
+            val keywordStyle = AnkioTheme.textStyles.main.copy(lineHeight = 26.sp)
             ThemeTextField(
                 value = viewModel.whitelist,
                 onValueChange = viewModel::onWhitelistChange,
                 label = stringResource(R.string.data_filter_whitelist_hint),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp).testTag(DataFilterTags.WHITELIST),
+                singleLine = false,
+                minLines = 3,
+                maxLines = 6,
+                textStyle = keywordStyle,
+                modifier = Modifier.fillMaxWidth().testTag(DataFilterTags.WHITELIST),
             )
             ThemeTextField(
                 value = viewModel.blacklist,
                 onValueChange = viewModel::onBlacklistChange,
                 label = stringResource(R.string.data_filter_blacklist_hint),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp).testTag(DataFilterTags.BLACKLIST),
+                singleLine = false,
+                minLines = 3,
+                maxLines = 6,
+                textStyle = keywordStyle,
+                modifier = Modifier.fillMaxWidth().testTag(DataFilterTags.BLACKLIST),
             )
         }
         ThemePrimaryButton(

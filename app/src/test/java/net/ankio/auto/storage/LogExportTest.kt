@@ -9,6 +9,7 @@ import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.LogModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -31,7 +32,11 @@ class LogExportTest : AppServerTestBase() {
             logs.logDao().clear()
             logs.logDao().insert((1..count).map { LogModel(time = it.toLong(), message = "row-$it") })
             offsets.clear()
-            val lines = Logger.packageLogs(app).readLines().filter { ": row-" in it }
+            val file = Logger.packageLogs(app)
+            assertTrue(file.name.startsWith("BillBeacon_"))
+            val exported = file.readLines()
+            assertTrue("烽火识账日志文件" in exported)
+            val lines = exported.filter { ": row-" in it }
             assertEquals((count downTo 1).toList(), lines.map { it.substringAfterLast("row-").toInt() })
             assertEquals((0..count step 1000).toList(), offsets)
         }

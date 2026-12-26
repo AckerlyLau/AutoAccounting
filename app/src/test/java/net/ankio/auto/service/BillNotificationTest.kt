@@ -60,10 +60,10 @@ class BillNotificationTest : AppServerTestBase() {
         attention()
         BillNotification.showResult(app, bill)
         val actions = mapOf(
-            7201 to "net.ankio.auto.BILL_RESULT",
-            7203 to "net.ankio.auto.BILL_REVIEW",
-            7204 to "net.ankio.auto.SYNC_PENDING_BILLS",
-            7205 to "net.ankio.auto.BILL_UNCOMMITTED",
+            7201 to "${app.packageName}.BILL_RESULT",
+            7203 to "${app.packageName}.BILL_REVIEW",
+            7204 to "${app.packageName}.SYNC_PENDING_BILLS",
+            7205 to "${app.packageName}.BILL_UNCOMMITTED",
         )
         assertEquals(actions.keys, ids())
         assertEquals(app.getString(R.string.bill_result_channel), manager.getNotificationChannel("bill-result").name)

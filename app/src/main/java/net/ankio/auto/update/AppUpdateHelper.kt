@@ -24,7 +24,7 @@ import net.ankio.auto.utils.CustomTabsHelper
 
 /** 定制版只提供手动发布页入口，不使用旧备份里的应用更新开关。 */
 object AppUpdateHelper {
-    private const val RELEASES = "https://github.com/AckerlyLau/AutoAccounting/releases"
+    private const val RELEASES = "https://github.com/AckerlyLau/BillBeacon/releases"
 
     fun isAutoCheckEnabled(): Boolean = false
 

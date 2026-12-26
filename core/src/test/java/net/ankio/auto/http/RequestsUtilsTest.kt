@@ -55,7 +55,7 @@ class RequestsUtilsTest {
         val r = server.takeRequest()
         assertEquals("/a?x=1%202", r.path)
         assertEquals("k", r.getHeader("Authorize"))
-        assertTrue(r.getHeader("User-Agent")!!.startsWith("AutoAccounting/"))
+        assertTrue(r.getHeader("User-Agent")!!.startsWith("BillBeacon/"))
     }
 
     @Test fun jsonFormAndRawPosts() = runBlocking {

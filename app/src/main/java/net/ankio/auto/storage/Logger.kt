@@ -112,7 +112,7 @@ object Logger : BaseLogger() {
     override fun logcatFormater(
         priority: LogLevel, file: String, line: Int, msg: String, tr: Throwable?
     ): String {
-        var prefix = "[ 自动记账A ]"
+        var prefix = "[ 烽火识账A ]"
         if (line != -1) prefix = "$prefix($file:$line) "
 
         return prefix + diagnostic(msg, tr)
@@ -154,7 +154,7 @@ object Logger : BaseLogger() {
 
         return buildString {
             appendLine("=".repeat(60))
-            appendLine("自动记账日志文件")
+            appendLine("烽火识账日志文件")
             appendLine("=".repeat(60))
             appendLine("导出时间: $timestamp")
             appendLine("应用版本: $appVersion")
@@ -187,7 +187,7 @@ object Logger : BaseLogger() {
         val dir = File(context.cacheDir, LOG_DIR)
         if (!dir.exists()) dir.mkdirs()
         val date = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.getDefault()).format(Date())
-        val file = File(dir, "AutoAccounting_$date.log")
+        val file = File(dir, "BillBeacon_$date.log")
 
         BufferedWriter(FileWriter(file, false)).use { writer ->
             writer.append(LogPrivacy.clean(generateSystemInfo(context)))

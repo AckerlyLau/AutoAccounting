@@ -32,6 +32,7 @@ import net.ankio.auto.ui.screen.intro.ai.AiScreen
 import net.ankio.auto.ui.screen.intro.ai.AiTestResult
 import net.ankio.auto.ui.screen.intro.ai.AiViewModel
 import net.ankio.auto.ui.screen.prefs.PrefsTags
+import net.ankio.auto.ui.screen.setting.SettingTags
 import net.ankio.auto.ui.screen.setting.SettingViewModel
 import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.MockResponse
@@ -181,6 +182,24 @@ class SettingsLifecycleTest : AppServerTestBase() {
         }
         buffer.assertIsDisplayed()
         compose.onNodeWithTag(BillTags.CLEAR).assertExists()
+    }
+
+    @Test fun upstreamAttributionStaysVisibleWhenEnteringTheActivationCode() {
+        val page = SettingPage()
+        compose.setContent { page.Render(nav) }
+        val provider = "AutoAccounting"
+        val domain = "ez-book.org"
+        for (id in listOf(R.string.pro_activate_click_to_enter, R.string.pro_rule_service_notice,
+            R.string.setting_auto_check_rule_update_summary)) {
+            val text = app.getString(id)
+            assertTrue(provider in text && domain in text)
+        }
+        compose.onNodeWithText(app.getString(R.string.pro_activate_click_to_enter)).assertIsDisplayed()
+        compose.onNodeWithTag(SettingTags.PRO).performClick()
+        compose.onNodeWithText(app.getString(R.string.pro_rule_service_notice)).assertIsDisplayed()
+        compose.onNodeWithTag(SettingTags.CODE).assertIsDisplayed()
+        compose.onNodeWithTag(SettingTags.ACTIVATE).assertIsDisplayed().assertHasClickAction()
+        assertEquals(0, license.requestCount)
     }
 
     @Test fun detachedSettingsStillReportsActivationFailure() {

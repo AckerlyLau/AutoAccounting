@@ -125,7 +125,7 @@ private fun EntryBody(
 @Composable
 private fun CardActions(content: @Composable () -> Unit) {
     RowDivider(0.dp)
-    ActionRow(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), content)
+    ActionRow(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), content)
 }
 
 @Composable
@@ -254,7 +254,8 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
 private fun EntryActions(row: BufferEntry, actions: BufferActions, accept: () -> Unit, reject: () -> Unit, compare: () -> Unit) {
     val key = row.key
     CardActions {
-        CompactActionButton(R.string.buffer_source, ActionTone.SECONDARY, "buffer:source:$key") { actions.source(row) }
+        val sourceLabel = if (row.actionable) R.string.buffer_source else R.string.buffer_action_source
+        CompactActionButton(sourceLabel, ActionTone.SECONDARY, "buffer:source:$key") { actions.source(row) }
         when {
             !row.actionable -> {
                 if (row.appDataId > 0) {
@@ -262,7 +263,7 @@ private fun EntryActions(row: BufferEntry, actions: BufferActions, accept: () ->
                     CompactActionButton(R.string.btn_create_rule, ActionTone.SECONDARY, "buffer:create:$key") { actions.create(row) }
                 }
                 CompactActionButton(R.string.title_mapping, ActionTone.SECONDARY, "buffer:mapping:$key", onClick = actions::mapping)
-                CompactActionButton(R.string.agent_title, ActionTone.SECONDARY, "buffer:agent:$key", onClick = actions::assistant)
+                CompactActionButton(R.string.buffer_action_assistant, ActionTone.SECONDARY, "buffer:agent:$key", onClick = actions::assistant)
             }
             row is BufferEntry.Local -> {
                 CompactActionButton(R.string.edit, ActionTone.SECONDARY, "buffer:edit:$key") { actions.edit(row.bill) }

@@ -1,6 +1,7 @@
 package net.ankio.auto.ui.activity
 
 import android.content.Intent
+import net.ankio.auto.BuildConfig
 import net.ankio.auto.service.OcrService
 import org.ezbook.server.intent.IntentType
 import android.os.Bundle
@@ -12,7 +13,7 @@ import androidx.activity.ComponentActivity
 class FloatingWindowTriggerActivity : ComponentActivity() {
 
     companion object {
-        const val ACTION_OCR = "net.ankio.auto.action.OCR_SHORTCUT"
+        const val ACTION_OCR = "${BuildConfig.APPLICATION_ID}.action.OCR_SHORTCUT"
         private const val WINDOW_SIZE = 1
         private const val INTENT_TYPE_KEY = "intentType"
     }

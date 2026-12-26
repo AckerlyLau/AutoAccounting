@@ -33,9 +33,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.ListPage
@@ -77,7 +79,13 @@ fun AppWhiteListScreen(viewModel: AppWhiteListViewModel, onBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val icon = remember(app.packageName) { viewModel.icon(app.packageName) }
-                        AsyncImage(icon, null, Modifier.size(40.dp))
+                        val placeholder = painterResource(
+                            if (app.packageName == BuildConfig.APPLICATION_ID) R.drawable.ic_launcher else R.drawable.ic_apps
+                        )
+                        AsyncImage(
+                            icon, null, Modifier.size(40.dp),
+                            placeholder = placeholder, error = placeholder, fallback = placeholder,
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             ThemeText(app.name.ifEmpty { app.packageName }, text.title3, colors.onSurface)

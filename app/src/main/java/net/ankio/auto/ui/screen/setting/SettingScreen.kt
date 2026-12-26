@@ -137,6 +137,11 @@ private fun ActivateSheet(viewModel: SettingViewModel) {
     ThemeBottomSheet(onDismissRequest = viewModel::closeActivate) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ThemeText(stringResource(R.string.pro_activate_dialog_title), AnkioTheme.textStyles.title2, AnkioTheme.colorScheme.onSurface)
+            ThemeText(
+                stringResource(R.string.pro_rule_service_notice),
+                AnkioTheme.design.type.pageSubtitle,
+                AnkioTheme.design.colors.muted,
+            )
             ThemeTextField(code, { code = it }, modifier = Modifier.fillMaxWidth().testTag(SettingTags.CODE), singleLine = true)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 ThemeSecondaryButton(onClick = viewModel::closeActivate, text = stringResource(R.string.btn_cancel),

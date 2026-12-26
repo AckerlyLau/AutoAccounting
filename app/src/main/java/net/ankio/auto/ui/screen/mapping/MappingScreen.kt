@@ -32,7 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.ActionTone
 import net.ankio.auto.ui.screen.common.BackTopBar
+import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.LocalEmbeddedList
 import net.ankio.auto.ui.screen.common.Segmented
 
@@ -49,6 +51,7 @@ enum class MappingTab(val title: Int) {
 }
 
 object MappingTags {
+    const val ASSISTANT = "mapping:assistant"
     fun tab(t: MappingTab) = "mapping:tab:${t.name}"
 }
 
@@ -69,9 +72,9 @@ fun MappingScreen(
     LaunchedEffect(tabs, tab) { if (selected !in tabs) selected = tab }
     Column(Modifier.fillMaxSize()) {
         BackTopBar(stringResource(R.string.title_mapping), onBack) {
-            if (onAgent != null) net.ankio.theme.compat.ThemeSecondaryButton(
-                { onAgent(tab) }, stringResource(R.string.agent_tune),
-            )
+            if (onAgent != null) {
+                CompactActionButton(R.string.agent_tune, ActionTone.SECONDARY, MappingTags.ASSISTANT) { onAgent(tab) }
+            }
         }
         Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
             Segmented(tabs, tab, { selected = it }, label = { stringResource(it.title) }, tag = { MappingTags.tab(it) })

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.storage.LogPrivacy
@@ -20,10 +21,10 @@ import kotlin.math.abs
 
 /** 点击只带入口标识，具体账单由页面重新读取。四种通知分别更新、消除。 */
 object BillNotification {
-    const val ACTION_RESULT = "net.ankio.auto.BILL_RESULT"
-    const val ACTION_REVIEW = "net.ankio.auto.BILL_REVIEW"
-    const val ACTION_PENDING_SYNC = "net.ankio.auto.SYNC_PENDING_BILLS"
-    const val ACTION_UNCOMMITTED = "net.ankio.auto.BILL_UNCOMMITTED"
+    const val ACTION_RESULT = "${BuildConfig.APPLICATION_ID}.BILL_RESULT"
+    const val ACTION_REVIEW = "${BuildConfig.APPLICATION_ID}.BILL_REVIEW"
+    const val ACTION_PENDING_SYNC = "${BuildConfig.APPLICATION_ID}.SYNC_PENDING_BILLS"
+    const val ACTION_UNCOMMITTED = "${BuildConfig.APPLICATION_ID}.BILL_UNCOMMITTED"
 
     private const val RESULT = 7201
     private const val REVIEW = 7203

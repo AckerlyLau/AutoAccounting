@@ -1,10 +1,29 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="960"
-    android:viewportHeight="960"
-    android:tint="?android:attr/colorForeground">
+    android:tint="?android:attr/colorForeground"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
     <path
-        android:fillColor="#FF000000"
-        android:pathData="M312,640h64l32,-92h146l32,92h62L512,280h-64L312,640ZM426,496 L478,346h4l52,150L426,496ZM480,932L346,800L160,800v-186L28,480l132,-134v-186h186l134,-132 134,132h186v186l132,134 -132,134v186L614,800L480,932ZM480,820 L580,720h140v-140l100,-100 -100,-100v-140L580,240L480,140 380,240L240,240v140L140,480l100,100v140h140l100,100ZM480,480Z" />
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.63"
+        android:strokeLineCap="round"
+        android:pathData="M16.44,3.08 A5.64,5.64 0 0,1 16.98,9.20 M7.02,9.20 A5.64,5.64 0 0,1 7.56,3.08" />
+    <!-- 复用启动图标的火芯与烽火台，将中心 54 个单位缩放到 21dp。 -->
+    <group
+        android:scaleX="0.3888889"
+        android:scaleY="0.3888889"
+        android:translateX="-9"
+        android:translateY="-9">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M54,28.8 C57.2,33 60.4,36.4 60.4,40.3 C60.4,44.1 57.6,46.8 54,46.8 C50.4,46.8 47.6,44.1 47.6,40.3 C47.6,36.4 50.8,33 54,28.8 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M44,50.4 H64 A2,2 0 0,1 64,54.4 H44 A2,2 0 0,1 44,50.4 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M45.2,57.2 H62.8 L67.71,73.2 H68.2 A2.4,2.4 0 0,1 68.2,78 H39.8 A2.4,2.4 0 0,1 39.8,73.2 H40.29 Z M51.8,64 A2.2,2.2 0 0,1 56.2,64 V68.4 A2.2,2.2 0 0,1 51.8,68.4 Z" />
+    </group>
 </vector>

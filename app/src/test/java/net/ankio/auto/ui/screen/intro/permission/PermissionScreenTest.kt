@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import net.ankio.auto.R
 import net.ankio.theme.AppSettings
 import net.ankio.theme.AutoTheme
@@ -38,5 +39,7 @@ class PermissionScreenTest {
         compose.onNodeWithTag(PermissionTags.PROGRESS, useUnmergedTree = true).assertTextEquals("1 / 3 done")
         compose.onNodeWithTag(PermissionTags.state(0), useUnmergedTree = true).assertTextEquals("Granted")
         compose.onNodeWithTag(PermissionTags.state(1), useUnmergedTree = true).assertTextEquals("Required")
+        compose.onNodeWithTag(PermissionTags.state(2), useUnmergedTree = true).assertTextEquals("optional")
+        compose.onNodeWithText("（optional）", substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
 }

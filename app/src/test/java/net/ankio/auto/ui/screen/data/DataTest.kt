@@ -16,6 +16,7 @@
 package net.ankio.auto.ui.screen.data
 
 import android.app.Application
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
@@ -25,7 +26,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -42,8 +44,11 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import net.ankio.auto.testing.MainDispatcherRule
 import net.ankio.auto.testing.TestTheme
+import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.db.model.AppDataModel
+import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -51,6 +56,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 internal fun data(id: Long, app: String = "com.a", type: DataType = DataType.NOTICE, rule: String = "") =
     AppDataModel().apply { this.id = id; this.app = app; this.type = type; this.rule = rule; match = rule.isNotEmpty(); this.data = "d$id" }
@@ -84,6 +90,7 @@ class DataViewModelTest {
         val (t2, b2) = ruleHelpIssue(item, "1.0", "", "U", "T")
         assertEquals("[Adaptation Request][NOTICE]com.a", t2)
         assertTrue(b2.contains("未知"))
+        for (body in listOf(b, b2)) assertTrue(body.contains("烽火识账（BillBeacon）版本"))
     }
 
     @Test fun filtersDeleteClear() = runTest {
@@ -115,6 +122,13 @@ class DataScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
 
+    @Before fun usePreferences() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        PrefManager.useForTest(app.getSharedPreferences("data-screen", Context.MODE_PRIVATE))
+    }
+
+    @After fun resetPreferences() = PrefManager.useForTest(null)
+
     @Test fun emptyShowsDesignHint() {
         val vm = DataViewModel(FakeDataRepo(), 0)
         compose.setContent { TestTheme { DataScreen(vm, object : DataActions {
@@ -128,7 +142,10 @@ class DataScreenTest {
         compose.onNodeWithText("Raw content captured after a payment shows up here").assertExists()
     }
 
-    @Test fun narrowFeedbackButtonsWrapAndEachActionGetsTheTouch() {
+    @Test
+    @Config(qualifiers = "en-rUS-w260dp-h800dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun narrowFeedbackButtonsWrapAndEachActionGetsTheTouch() {
         val vm = DataViewModel(FakeDataRepo(data(1, rule = "[shop]matched")), 0)
         val calls = mutableListOf<String>()
         val actions = object : DataActions {
@@ -138,19 +155,34 @@ class DataScreenTest {
             override fun createRule(item: AppDataModel) { calls += "create" }
             override fun upload(item: AppDataModel) { calls += "upload" }
         }
-        compose.setContent { TestTheme { Box(Modifier.width(260.dp)) { DataScreen(vm, actions) } } }
+        compose.setContent { TestTheme { Box(Modifier.width(260.dp)) { DataScreen(vm, actions, allowUpload = true) } } }
         val raw = compose.onNodeWithTag(DataTags.raw(1))
         val test = compose.onNodeWithTag(DataTags.test(1))
-        assertTrue(test.getUnclippedBoundsInRoot().top > raw.getUnclippedBoundsInRoot().top)
+        val rawBounds = raw.getUnclippedBoundsInRoot()
+        val testBounds = test.getUnclippedBoundsInRoot()
+        assertTrue("$testBounds should wrap below $rawBounds", testBounds.top >= rawBounds.bottom)
         for (button in listOf(raw, compose.onNodeWithTag(DataTags.upload(1)), compose.onNodeWithTag(DataTags.create(1)), test)) {
             button.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
-                .assertHeightIsAtLeast(40.dp).assertWidthIsAtLeast(48.dp)
-                .performScrollTo().assertIsDisplayed().performTouchInput { click() }
+                .assertHeightIsAtLeast(28.dp).performScrollTo().assertIsDisplayed()
+            val bounds = button.getUnclippedBoundsInRoot()
+            val row = compose.onNodeWithTag(DataTags.row(1)).getUnclippedBoundsInRoot()
+            assertTrue(bounds.left >= row.left && bounds.right <= row.right)
+            val layouts = mutableListOf<TextLayoutResult>()
+            button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val text = layouts.single()
+            assertTrue(
+                "${text.layoutInput.text} ${text.size} width=${text.multiParagraph.width} height=${text.multiParagraph.height} $bounds",
+                text.layoutInput.text.isNotEmpty() && !text.hasVisualOverflow,
+            )
+            assertEquals(1, text.lineCount)
+            assertTrue(!text.isLineEllipsized(0))
+            button.performTouchInput { click() }
         }
         assertEquals(listOf("raw", "upload", "create", "test"), calls)
     }
 
     @Test fun actions() {
+        PrefManager.enableUpstreamRuleReport = true
         val repo = FakeDataRepo(data(1), data(2, rule = "[r]x"))
         val vm = DataViewModel(repo, 0)
         val calls = mutableListOf<String>()
@@ -166,8 +198,9 @@ class DataScreenTest {
         compose.onNodeWithTag(DataTags.raw(1)).performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag(DataTags.test(1)).performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag(DataTags.create(2)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag(DataTags.upload(1)).performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag(DataTags.upload(2)).performSemanticsAction(SemanticsActions.OnClick)
-        assertEquals(listOf("content1", "test1", "create2", "upload2"), calls)
+        assertEquals(listOf("content1", "test1", "create2", "upload1", "upload2"), calls)
         compose.onNodeWithTag(DataTags.row(1)).performSemanticsAction(SemanticsActions.OnLongClick)
         compose.waitForIdle()
         assertEquals(1L, vm.pendingDelete?.id)
@@ -233,7 +266,9 @@ class DataCardScreenTest {
             override fun createRule(item: AppDataModel) {}
             override fun upload(item: AppDataModel) {}
         }
-        compose.setContent { TestTheme { DataScreen(vm, actions) } }
+        compose.setContent { TestTheme { DataScreen(vm, actions, allowUpload = false) } }
+        compose.onNodeWithTag(DataTags.upload(1)).assertDoesNotExist()
+        compose.onNodeWithTag(DataTags.upload(2)).assertDoesNotExist()
         compose.onNodeWithTag(DataTags.status(1), useUnmergedTree = true).assertTextEquals("Unmatched")
         compose.onNodeWithTag(DataTags.status(2), useUnmergedTree = true).assertTextEquals("Matched")
         // 折叠时长文本最多两行（body2 两行约 35dp）

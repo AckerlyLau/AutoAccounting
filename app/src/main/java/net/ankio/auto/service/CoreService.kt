@@ -13,6 +13,7 @@ import android.os.Looper
 import java.util.concurrent.atomic.AtomicReference
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
+import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import org.ezbook.server.intent.IntentType
 import net.ankio.auto.service.api.ICoreService
@@ -224,7 +225,7 @@ class CoreService : LifecycleService() {
     }
 
     companion object {
-        const val ACTION_REFRESH_SETTINGS = "net.ankio.auto.action.REFRESH_SETTINGS"
+        const val ACTION_REFRESH_SETTINGS = "${BuildConfig.APPLICATION_ID}.action.REFRESH_SETTINGS"
         private val active = AtomicReference<CoreService?>()
 
         /** 未运行时由下次 onCreate 读取最新偏好，不拉起已经关闭的前台服务。 */

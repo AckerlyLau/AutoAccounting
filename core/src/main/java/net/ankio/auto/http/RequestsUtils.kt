@@ -98,7 +98,7 @@ class RequestsUtils {
             }
         }
 
-        addHeader("User-Agent", "AutoAccounting/${ClientConfig.versionCode}")
+        addHeader("User-Agent", "BillBeacon/${ClientConfig.versionCode}")
     }
 
 

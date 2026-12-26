@@ -10,6 +10,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import net.ankio.auto.BuildConfig
 import net.ankio.auto.utils.PrefManager
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -18,7 +19,7 @@ import java.util.concurrent.TimeUnit
 object BillExportScheduler {
     private const val PERIODIC_NAME = "bill-export-hourly"
     private const val IMMEDIATE_NAME = "bill-export-immediate"
-    const val ACTION_ALARM = "net.ankio.auto.BILL_EXPORT_ALARM"
+    const val ACTION_ALARM = "${BuildConfig.APPLICATION_ID}.BILL_EXPORT_ALARM"
 
     fun configure(context: Context) {
         val work = WorkManager.getInstance(context)

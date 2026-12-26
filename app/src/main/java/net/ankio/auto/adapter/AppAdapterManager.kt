@@ -70,7 +70,10 @@ object AppAdapterManager {
 
     fun adapterList(): List<IAppAdapter> = adapters
 
-    fun adapter(): IAppAdapter = adapters.firstOrNull { it.pkg == PrefManager.bookApp } ?: adapters.first()
+    fun adapter(): IAppAdapter {
+        val selected = PrefManager.bookApp
+        return adapters.firstOrNull { it.pkg == selected } ?: adapters.first()
+    }
 
     suspend fun resolveDuplicate(id: Long, choice: DuplicateResolution): LedgerSyncResult {
         if (choice != DuplicateResolution.KEEP_REMOTE && !adapter().capabilities.isBidirectionalMcp) {

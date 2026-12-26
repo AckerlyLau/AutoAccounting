@@ -1,6 +1,12 @@
-# AutoAccounting 架构
+# 烽火识账（BillBeacon）架构
 
-`custom` 面向 Android 15 及以上版本，发布包包含 arm64-v8a。采集、识别、持久化和浮窗都在同一应用进程内运行。UI 通过 Kotlin 挂起函数和 Flow 访问核心，应用无需监听本地端口。
+`master` 主线面向 Android 15 及以上版本，发布包包含 arm64-v8a。采集、识别、持久化和浮窗都在同一应用进程内运行。UI 通过 Kotlin 挂起函数和 Flow 访问核心，应用无需监听本地端口。
+
+## 应用身份与导航
+
+v1.0.0 的安装标识为 `com.ackerly.billbeacon`，源码命名空间保留 `net.ankio.auto`。动态广播、组件所属包名和 FileProvider 依据实际安装标识解析，静态快捷方式的目标包名与清单保持一致。旧版 `.pk` 中的本地账本选择 `net.ankio.auto` 在恢复后映射到当前应用。
+
+`HomeActivity` 承载 Compose 导航。底栏四个标签依次是首页、账单、AI、设置。账单页和待识别页均可打开缓冲区。记账结果通知定位已提交记录，待处理与复核通知定位相应筛选或恢复前台同步。系统 Toast 与可选悬浮气泡独立于两个通知渠道。
 
 ## 模块与依赖
 
@@ -35,7 +41,7 @@ flowchart LR
 
 ## 核心内部边界
 
-- `net.ankio.auto.http.api` 提供 18 个面向宿主的进程内门面，包括一木的 YiMuMcpAPI。普通调用直接访问服务或 DAO。门面统一处理 IO 调度和失败默认值，协程取消向上传递。
+- `net.ankio.auto.http.api` 提供面向宿主的进程内门面，包括一木的 YiMuMcpAPI。普通调用直接访问服务或 DAO。门面统一处理 IO 调度和失败默认值，协程取消向上传递。
 - `runtime` 负责启动编排。下层从 `platform.CoreProcess` 读取进程元信息、后台作用域与原生库加载任务，无需反向调用宿主。
 - `analysis` 负责 `BillService`、分类、资产映射、去重、合并、转账识别、统计和分析任务。它调用 `engine` 中的 QuickJS 引擎和 `ai` 中的模型工具。
 - `ledger` 通过 `ExternalLedger` 接收账单和同步选项，声明支持的能力。它不读取宿主偏好，也不启动 Activity。
@@ -63,9 +69,13 @@ flowchart TD
 
 `AiAPI.requestStreamFlow` 收集时调用提供商，按原样传递文本片段和错误。旧回调由同一 Flow 驱动。分析任务按起止时间防重，启动时恢复待处理任务，超过 30 分钟未更新的未完成任务标为失败。报告无法提取 JSON 对象时重试一次。
 
+云规则激活与下载接入上游作者的 `license.ez-book.org` 服务。系统设置中的 `enableUpstreamRuleReport` 默认关闭。待识别数据页据此决定是否显示按钮，上传方法另行检查开关。用户开启并主动上报时，样本才会进入上游 Pastebin，随后打开上游反馈入口。识别管线与下载规则都不依赖上报。
+
 ## 规则调优和财务助手
 
-- 首页、映射分段页和 AI 设置进入同一聊天页。会话只存在于页面的 ViewModel，系统语音识别结果先填入输入框。独立助手配置和记账服务商配置分别解析。密钥保存在 noBackupFilesDir 下的独立 MMKV。核心按服务商及本次请求的地址向宿主取密钥，Room 只保存分析所用的非敏感配置。端点与模型的能力缓存只存摘要和布尔值。
+- AI 标签页通过 Activity 级 `AgentChatViewModel`（键为 `ai_tab`）跨标签保留会话和正在生成的回复。映射页、缓冲区和设置可另开页面级会话。系统语音识别结果先填入输入框。独立助手配置和记账服务商配置分别解析。密钥保存在 noBackupFilesDir 下的独立 MMKV。核心按服务商及本次请求的地址向宿主取密钥，Room 只保存分析所用的非敏感配置。端点与模型的能力缓存只存摘要和布尔值。
+- 每个会话持有自己的 `AgentContextManager`。用量优先按服务端返回值校准。默认上下文长度 128000，输出预留 8192，按可用空间的 85% 得到压缩触发线 101836。配置、探测和上限查询按当前表单选择通用或独立模型。
+- 自动压缩把早期问答合入摘要，保留最近两轮和当前提问。发送时跳过已归纳的轮次，屏幕仍保留原消息。手动压缩恰好两轮时保留最后一轮。遇到超限至多压缩重试一次。清空会话会清除摘要和用量状态。
 - `AgentLoop` 每轮最多八步，支持 OpenAI 兼容接口、Gemini、原生工具调用及 JSON ReAct。模型只能查询或提案，无法应用、回滚或调用一木写入工具。
 - `AgentLedger` 通过 `YiMuConnection` 只读查询统计、分页明细及完整时段的对账数据。统计、明细与巡检分别限制在 366、180 和 90 个自然日。离线以镜像优先，按账单关联去重并补充本地父单，独有指标返回不可用。只有完整在线查询才报告范围内缺单和差异。误分类巡检复用已启用规则的隔离试跑。返回前按字段脱敏，按 UTF-8 字节限制到 16 KiB，合计数覆盖完整窗口。
 - 编辑器和助手共用 `CategoryRuleCompiler`。`RuleChangeValidator` 拒绝脚本字段并校验目录、方向和正则。`DryRunEvaluator` 在 QuickJS 中试跑，按优先级比较近 30 天识别记录与一木镜像。用户勾选后，`RuleChangeExecutor` 在事务内重验选中操作、写入记录和前后快照。后续修改过的记录不能被旧快照覆盖。
@@ -110,9 +120,13 @@ flowchart TD
 - Room 使用 `org.ezbook.server.db.AppDatabase` v24。迁移保留 v23 的 19 张表，向 `BillInfoModel` 追加 `appDataId` 和 `syncError`，旧行分别默认 0 和空字符串。清理来源时保留账单引用的 `AppDataModel`。
 - `BackupFileManager` 保持 `.pk` v203，直接调用 `DatabaseAPI.export/import` 处理 `auto.db`。文件操作由互斥锁串行化。导出使用 `VACUUM INTO` 创建快照，在副本中清除日志和凭据再压缩。导入先在暂存副本上检查数据库身份、执行迁移，并让 Room 按真实的表、列和索引校验结构。偏好目录与清单也须通过暂存校验。数据库替换时保留原库，直到偏好目录安装成功。安装失败回滚目录和数据库。关闭 MMKV 后无论成功或失败均重启应用。临时文件使用保留路径，用户自定义名称的备份不会被前缀清理误删。
 - 禁止系统自动备份及设备迁移。本地和 WebDAV 备份默认不加密，含账单和识别数据。可开启 AES 加密，请在换机或卸载前另存恢复码。恢复支持旧明文 v203 包和旧加密包。恢复后需重新填写设备凭据。
-- 自动轮转只处理形如 `backup_4.0-custom(203)_1700000000000.pk` 的应用文件，按时间戳决定保留顺序。WebDAV 只为回环和私有地址开放 HTTP，禁用重定向。
+- 自动轮转只处理形如 `backup_1.0.0(203)_1700000000000.pk` 的应用文件，按时间戳决定保留顺序。WebDAV 只为回环和私有地址开放 HTTP，禁用重定向。
 - 记账 AI、助手、导出和 WebDAV 的凭据与当前服务地址绑定，协议、主机或有效端口变化时清除。每日账单导出以北京时间的绝对业务日期调度，在单一查询中读取三种账单状态，按字段白名单构建请求。
 - 云规则包先整体校验再进入数据库事务。系统规则按清单替换，旧托管分类映射仅在云端移除且本地未修改时淘汰。
+
+## 图标与目录
+
+分类管理提供 49 枚彩绘图标。展示时按实际账本与账单方向解析，先查用户选择或可用的远程图标，再反查映射源分类、按当前分类名匹配，最后使用类型或通用图标。同步目录时保留同账本、同方向、同名且未返回新图标的选择。图标匹配不改变账单分类。
 
 ## 验证
 
@@ -120,8 +134,9 @@ flowchart TD
 
 ```bash
 ./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest :test:test :app:assembleRelease
-./gradlew :test:test
 ./gradlew jacocoAggregateReport
 ```
 
 JaCoCo 聚合覆盖 `:app`、`:core`、`:ocr`、`:tap` 和 `:theme`。发布包保留 QuickJS、PaddleOCR 和 MMKV 所需的 JNI 入口。
+
+另见[规则执行路径](docs/rule-engine-design.md)、[核心入口](core/src/main/java/org/ezbook/server/README.md)和[安全策略](SECURITY.md)。

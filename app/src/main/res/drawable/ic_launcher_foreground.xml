@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,28.8 C57.2,33 60.4,36.4 60.4,40.3 C60.4,44.1 57.6,46.8 54,46.8 C50.4,46.8 47.6,44.1 47.6,40.3 C47.6,36.4 50.8,33 54,28.8 Z" />
+    <path
+        android:strokeColor="#F0FFF5E0"
+        android:strokeWidth="2.9"
+        android:strokeLineCap="round"
+        android:pathData="M63.95,33.29 A12,12 0 0,1 64.79,45.26 M43.21,45.26 A12,12 0 0,1 44.05,33.29" />
+    <path
+        android:strokeColor="#CCFFEECC"
+        android:strokeWidth="2.9"
+        android:strokeLineCap="round"
+        android:pathData="M68.34,28.79 A18.2,18.2 0 0,1 70.87,46.82 M37.13,46.82 A18.2,18.2 0 0,1 39.66,28.79" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M44,50.4 H64 A2,2 0 0,1 64,54.4 H44 A2,2 0 0,1 44,50.4 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M45.2,57.2 H62.8 L67.71,73.2 H68.2 A2.4,2.4 0 0,1 68.2,78 H39.8 A2.4,2.4 0 0,1 39.8,73.2 H40.29 Z M51.8,64 A2.2,2.2 0 0,1 56.2,64 V68.4 A2.2,2.2 0 0,1 51.8,68.4 Z" />
+</vector>

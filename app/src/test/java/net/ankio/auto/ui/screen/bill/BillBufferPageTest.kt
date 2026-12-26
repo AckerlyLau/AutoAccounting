@@ -3,11 +3,17 @@ package net.ankio.auto.ui.screen.bill
 import android.app.NotificationManager
 import android.os.Bundle
 import android.os.Looper
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -18,6 +24,7 @@ import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.service.BillNotification
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
+import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.ui.nav.AppNavigator
 import net.ankio.auto.ui.page.BillBufferPage
 import net.ankio.auto.ui.page.BillPage
@@ -49,6 +56,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
@@ -138,7 +146,8 @@ class BillBufferPageTest : AppServerTestBase() {
         assertTrue(server.tools.isEmpty())
     }
 
-    @Test fun touchingTheBillBodySelectsOnceAndNeverSubmitsOrEditsIt() {
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun touchingTheBillBodySelectsOnceAndNeverSubmitsOrEditsIt() {
         val row = bill(BillState.Wait2Edit)
         val key = "local:${row.id}"
         open()
@@ -150,13 +159,94 @@ class BillBufferPageTest : AppServerTestBase() {
         val body = detail(BillRowTags.row(row.id))
         body.assertHasNoClickAction().performTouchInput { click(center) }
         node("buffer:select:$key").assertIsOn()
-        node("buffer:approve").assertIsEnabled().assertHeightIsAtLeast(40.dp)
+        node("buffer:approve").assertIsEnabled().assertIsDisplayed().assertHeightIsEqualTo(28.dp)
         node("buffer:select:$key").performClick()
         node("buffer:select:$key").assertIsOff()
         node("buffer:multi").performClick()
         node("buffer:delete:$key").assert(buttonRole)
         node(BillEditorTags.SAVE).assertDoesNotExist()
         assertEquals(row, drive { BillAPI.get(row.id) })
+        assertTrue(server.tools.isEmpty())
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun committedActionsFit360dp() = checkCommittedActions(360, "来源", "AI 助手")
+
+    @Test @Config(qualifiers = "zh-rCN-w390dp-h840dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun committedActionsFit390dp() = checkCommittedActions(390, "来源", "AI 助手")
+
+    @Test @Config(qualifiers = "en-rUS-w360dp-h800dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun committedActionsFitEnglish360dp() = checkCommittedActions(360, "Source", "AI")
+
+    @Test @Config(qualifiers = "en-rUS-w390dp-h840dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun committedActionsFitEnglish390dp() = checkCommittedActions(390, "Source", "AI")
+
+    @Test @Config(qualifiers = "en-rUS-w360dp-h800dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun largeFontWrapsWholeButtonsWithoutClipping() = checkCommittedActions(360, "Source", "AI", fontScale = 1.8f)
+
+    private fun checkCommittedActions(width: Int, sourceLabel: String, agentLabel: String, fontScale: Float = 1f) {
+        val source = drive { db.dataDao().insert(AppDataModel().apply { data = "Sample"; time = now }) }
+        val saved = bill(BillState.Synced, source = source)
+        val key = "local:${saved.id}"
+        val clicks = mutableListOf<String>()
+        val actions = object : BufferActions {
+            override fun data() = error("Unexpected data navigation")
+            override fun edit(bill: BillInfoModel) = error("Unexpected edit")
+            override fun source(entry: BufferEntry) { clicks += "source:${entry.key}" }
+            override fun test(entry: BufferEntry) { clicks += "test:${entry.key}" }
+            override fun create(entry: BufferEntry) { clicks += "create:${entry.key}" }
+            override fun mapping() { clicks += "mapping" }
+            override fun assistant() { clicks += "agent" }
+        }
+        val vm = BillBufferViewModel()
+        compose.setContent {
+            TestTheme {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                    BillBufferScreen(vm, actions, onBack = {})
+                }
+            }
+        }
+        compose.runOnIdle { vm.reload() }
+        await { visible("buffer:agent:$key") }
+        val card = node("buffer:$key").assertWidthIsEqualTo((width - 32).dp).getUnclippedBoundsInRoot()
+        val labels = mapOf(
+            "source" to sourceLabel, "test" to app.getString(R.string.btn_test_rule),
+            "create" to app.getString(R.string.btn_create_rule), "mapping" to app.getString(R.string.title_mapping),
+            "agent" to agentLabel,
+        )
+        val bounds = labels.map { (action, label) ->
+            val button = node("buffer:$action:$key")
+            button.assert(buttonRole).assertIsEnabled().assertIsDisplayed().assertHasClickAction().assertTextEquals(label)
+            val r = button.getUnclippedBoundsInRoot()
+            assertTrue("$action $r outside $card", r.left >= card.left + 12.dp && r.right <= card.right - 12.dp)
+            assertTrue("$action $r", r.top >= card.top && r.bottom <= card.bottom && r.height >= 28.dp)
+            if (fontScale == 1f) assertTrue("$action $r", r.height <= 30.dp)
+            val layouts = mutableListOf<TextLayoutResult>()
+            button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val text = layouts.single()
+            assertEquals(1, text.lineCount)
+            assertFalse("$action $r text=${text.size}, paragraph=${text.multiParagraph.width}x${text.multiParagraph.height}, " +
+                "maxLines=${text.multiParagraph.didExceedMaxLines}, ellipsis=${text.isLineEllipsized(0)}",
+                text.hasVisualOverflow || text.isLineEllipsized(0))
+            button.performTouchInput { click(center) }
+            r
+        }
+        if (fontScale == 1f) assertEquals("$bounds", 1, bounds.map { it.top }.distinct().size)
+        else assertTrue("$bounds", bounds.last().top > bounds.first().top)
+        // xxhdpi 下 1 像素是 1/3 dp，间距按实际像素精确比较。
+        with(compose.density) {
+            bounds.zipWithNext { a, b ->
+                val gap = if (b.top == a.top) b.left - a.right else b.top - a.bottom
+                assertEquals("$a vs $b", 6.dp.roundToPx(), gap.roundToPx())
+            }
+        }
+        assertEquals(listOf("source:$key", "test:$key", "create:$key", "mapping", "agent"), clicks)
+        assertEquals(saved, drive { BillAPI.get(saved.id) })
         assertTrue(server.tools.isEmpty())
     }
 

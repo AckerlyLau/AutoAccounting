@@ -1,16 +1,16 @@
-name: Custom Release Build
+name: BillBeacon Release Build
 
 on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag（留空自动生成 v4.0.2-custom-YYYYMMDD-HHMM）'
+        description: 'Release Tag（留空自动生成 v1.0.0-YYYYMMDD-HHMM）'
         required: false
         default: ''
       version_name:
-        description: 'APK versionName（留空默认 4.0.2-custom）'
+        description: 'APK versionName（留空默认 1.0.0）'
         required: false
-        default: '4.0.2-custom'
+        default: '1.0.0'
       prerelease:
         description: '标记为 Pre-release'
         required: false
@@ -18,8 +18,7 @@ on:
         default: false
   push:
     tags:
-      - 'v*-custom*'
-      - 'custom-*'
+      - 'v*'
 
 permissions:
   contents: write
@@ -89,7 +88,7 @@ jobs:
             IS_PRERELEASE="false"
           else
             STAMP="$(TZ=Asia/Shanghai date +%Y%m%d-%H%M)"
-            VERSION_NAME="${INPUT_VER:-4.0.2-custom}"
+            VERSION_NAME="${INPUT_VER:-1.0.0}"
             TAG_NAME="${INPUT_TAG:-v${VERSION_NAME}-${STAMP}}"
             IS_PRERELEASE="${INPUT_PRE:-false}"
           fi
@@ -167,7 +166,7 @@ jobs:
             echo "Release APK not found!" >&2
             exit 1
           fi
-          OUT_NAME="AutoAccounting-${{ steps.meta.outputs.tag_name }}-arm64-v8a.apk"
+          OUT_NAME="BillBeacon-${{ steps.meta.outputs.tag_name }}-arm64-v8a.apk"
           mkdir -p dist
           cp "$APK_PATH" "dist/${OUT_NAME}"
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
@@ -212,27 +211,24 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag_name }}
-          name: AutoAccounting ${{ steps.meta.outputs.tag_name }}
+          name: BillBeacon ${{ steps.meta.outputs.tag_name }}
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           generate_release_notes: true
           body: |
-            独立自用定制版本（Fork 自 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting)，现由 `master` 独立维护），面向 **Android 15+ 非 Root 机型** 与 **一木记账** 专项优化，保留对上游云规则库的兼容。
+            ## 烽火识账 · BillBeacon v1.0.0
+            面向 Android 15+ 非 Root 设备的自动捕账与 AI 助手，针对一木记账优化。通过账单缓冲区复核识别结果，也可在 AI 页查账、对账和调整规则。
 
-            ### 底栏新增 AI
-            - 底栏现在有首页、账单、AI 和设置四项，点「AI」直接打开助手。切换标签时保留对话、摘要和正在生成的回复。
-            - 首页移除重复入口。映射页、账单缓冲区和设置里的助手入口继续可用。
+            - 新品牌和图标，支持与旧版 `net.ankio.auto` 同机安装。迁移时请先在旧版手动导出 v203 备份，新版支持导入明文包和历史加密包。
+            - 上游规则上报默认关闭。需要反馈时，可在系统设置中启用，检查样本后再提交到上游 Pastebin 与 AutoRuleSubmit。
 
-            ### 长对话与高级选项
-            - 聊天页显示上下文占用。较早的对话可自动或手动压缩成摘要，原消息仍可回看。清空对话会一并重置摘要和用量。
-            - 在「AI 配置 › 高级选项」中，可获取当前模型的上限，手动调整上下文长度、最大输出和压缩阈值，实时查看触发线。
-            - 连续查询时按需精简旧工具结果。遇到上下文超限提示，助手会尝试压缩并重试一次。
+            基于 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting)（Copyright © Ankio）二次开发，感谢原作者及 theme、ai 组件贡献者。遵循 GPL-3.0 开源，非原作者官方版本，按原样提供，无担保。
 
             ### 构建信息
-            - Package ID: `net.ankio.auto`
+            - Package ID: `com.ackerly.billbeacon`
             - Version: `${{ steps.meta.outputs.version_name }}` (`${{ steps.meta.outputs.version_code }}`)
             - Min / Target SDK: `35` (Android 15) / `36` · ABI: `arm64-v8a`
             - Signing: `${{ steps.sign.outputs.signed_with }}`
-            - 支持旧版未加密 v203 备份和历史加密包恢复，Room DB `v24` 支持从 v21、v22、v23 迁移。
+            - Room DB `v24` 支持从 v21、v22、v23 迁移。
           files: |
             dist/*.apk
             dist/SHA256SUMS.txt

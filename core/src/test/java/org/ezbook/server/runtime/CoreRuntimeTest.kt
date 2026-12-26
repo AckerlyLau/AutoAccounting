@@ -6,6 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.*
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
+import org.ezbook.server.intent.BaseIntent
+import org.ezbook.server.intent.IntentType
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -45,6 +47,9 @@ class CoreRuntimeTest {
             assertEquals(1, loads.get())
             assertSame(app, CoreRuntime.application)
             assertEquals(app.packageName, CoreRuntime.packageName)
+            val component = BaseIntent(IntentType.OCR).toIntent().component!!
+            assertEquals(app.packageName, component.packageName)
+            assertEquals("net.ankio.auto.ui.activity.FloatingWindowTriggerActivity", component.className)
             assertEquals(app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty(), CoreRuntime.versionName)
             val result = CompletableDeferred<Application>()
             CoreRuntime.withIO { result.complete(CoreRuntime.application) }

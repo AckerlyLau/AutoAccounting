@@ -19,12 +19,15 @@ import org.ezbook.server.db.model.BookBillModel
 
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -47,6 +50,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 private fun bill(t: BillType = BillType.Expend) = BillInfoModel().apply { type = t; money = 12.5; accountNameFrom = "A"; accountNameTo = "B"; cateName = "餐饮" }
 
@@ -340,12 +344,21 @@ class BillEditorScreenTest {
         assertEquals(BillType.Expend, b.type)
     }
 
-    /** 设计稿分段控件：窄屏下各段等宽且单行（长文案省略而不换行） */
-    @Test fun mainTypeChipsStaySingleLineOnNarrowWidth() {
+    /** 窄屏下分段等宽，不截断转账标签，读屏仍可听到信用卡还款说明。 */
+    @Test
+    @Config(qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun mainTypeChipsStaySingleLineOnNarrowWidth() {
         val s = BillEditorState(bill(), BillEditorFeatures(), false, false)
         compose.setContent { TestTheme { Box(Modifier.width(300.dp)) { BillEditor(s, FakeHost(), emptyList()) } } }
         val ref = compose.onNodeWithTag(BillEditorTags.main(BillType.Expend)).getUnclippedBoundsInRoot()
-        val tr = compose.onNodeWithTag(BillEditorTags.main(BillType.Transfer)).getUnclippedBoundsInRoot()
+        val transfer = compose.onNodeWithTag(BillEditorTags.main(BillType.Transfer))
+        transfer.assertTextEquals("转账/还款").assertContentDescriptionEquals("转账（信用卡还款）")
+        val layouts = mutableListOf<TextLayoutResult>()
+        transfer.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(1, layouts.single().lineCount)
+        assertFalse(layouts.single().isLineEllipsized(0))
+        val tr = transfer.getUnclippedBoundsInRoot()
         assertEquals(ref.height.value, tr.height.value, 0.5f)
         assertEquals(ref.width.value, tr.width.value, 1.5f)
         assertEquals(ref.top.value, tr.top.value, 0.5f)

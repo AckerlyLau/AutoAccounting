@@ -15,38 +15,37 @@
 
 package net.ankio.auto.ui.screen.about
 
+import net.ankio.auto.R
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RecordingEffects : AboutEffects {
     val log = mutableListOf<String>()
-    override fun openUrl(url: String) { log += "url:$url" }
-    override fun sendMail(uri: String) { log += "mail:$uri" }
-    override fun copy(text: String) { log += "copy:$text" }
-    override fun markHelpRead() { log += "help" }
+    override fun openUrl(url: String) { log += url }
 }
 
 class AboutControllerTest {
-    private fun entry(key: String) = AboutController.sections.flatMap { it.entries }.first { it.key == key }
+    private fun entry(key: String) = AboutController.sections.flatMap { it.entries }.single { it.key == key }
     private val fx = RecordingEffects()
-    private val c = AboutController({ "s$it" }, fx)
+    private val controller = AboutController({ "s$it" }, fx)
 
     @Test fun keysUniqueAndComplete() {
-        val keys = AboutController.sections.flatMap { it.entries }.map { it.key }
-        assertEquals(13, keys.size)
-        assertEquals(keys.size, keys.toSet().size)
+        val sections = AboutController.sections
+        assertEquals(listOf(R.string.setting_category_app_info, R.string.setting_category_upstream), sections.map { it.title })
+        assertEquals(listOf("openSourceCode", "updateLog", "license"), sections[0].entries.map { it.key })
+        assertEquals(listOf("upstreamProject", "upstreamComponents"), sections[1].entries.map { it.key })
+        assertEquals(5, sections.flatMap { it.entries }.map { it.key }.toSet().size)
     }
 
-    @Test fun officialWebsiteMarksHelpThenOpens() {
-        c.onClick(entry("officialWebsite"))
-        assertEquals("help", fx.log[0])
-        assertTrue(fx.log[1].startsWith("url:"))
+    @Test fun appLinksOpenSourceReleasesAndLicense() {
+        listOf("openSourceCode", "updateLog", "license").forEach { controller.onClick(entry(it)) }
+        val links = listOf(R.string.setting_open_source_code_url, R.string.setting_update_log_url, R.string.setting_license_url)
+        assertEquals(links.map { "s$it" }, fx.log)
     }
 
-    @Test fun wechatCopiesAndContactMails() {
-        c.onClick(entry("authorWechat")); c.onClick(entry("authorContact"))
-        assertTrue(fx.log[0].startsWith("copy:"))
-        assertTrue(fx.log[1].startsWith("mail:"))
+    @Test fun bothCreditsOpenOnlyTheUpstreamProject() {
+        controller.onClick(entry("upstreamProject"))
+        controller.onClick(entry("upstreamComponents"))
+        assertEquals(List(2) { "s${R.string.setting_upstream_project_url}" }, fx.log)
     }
 }

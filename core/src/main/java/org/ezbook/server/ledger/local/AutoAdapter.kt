@@ -26,7 +26,7 @@ import net.ankio.auto.constant.BookFeatures
 
 import org.ezbook.server.db.model.BillInfoModel
 
-class AutoAdapter(override val pkg: String = "net.ankio.auto") : ExternalLedger {
+class AutoAdapter(override val pkg: String = "com.ackerly.billbeacon") : ExternalLedger {
     override val capabilities = LedgerCapabilities(supportsSilentWrite = true)
 
     override val link: String
@@ -34,9 +34,9 @@ class AutoAdapter(override val pkg: String = "net.ankio.auto") : ExternalLedger 
     override val icon: String
         get() = ""
     override val desc: String
-        get() = "仅将账单记录到自动记账，不同步到任何记账软件。"
+        get() = "仅将账单记录到烽火识账，不同步到任何记账软件。"
     override val name: String
-        get() = "仅自动记账"
+        get() = "仅烽火识账"
 
     override val features: List<BookFeatures> get() {
         return BookFeatures.entries

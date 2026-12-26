@@ -195,13 +195,13 @@ class BackupFileManager(private val context: Context) {
                 )
             )
         }
-        fun optionalString(field: String, expected: String) {
+        fun optionalString(field: String, vararg expected: String) {
             if (backupInfo.has(field)) {
                 val value = backupInfo.getAsJsonPrimitive(field)
-                require(value.isString && value.asString == expected)
+                require(value.isString && value.asString in expected)
             }
         }
-        optionalString("packageName", BuildConfig.APPLICATION_ID)
+        optionalString("packageName", BuildConfig.APPLICATION_ID, PrefManager.LEGACY_PACKAGE_NAME)
         optionalString("backupType", "fullDataDir")
         require(backupDir.resolve("auto.db").isFile)
     }

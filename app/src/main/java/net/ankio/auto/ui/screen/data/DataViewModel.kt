@@ -49,7 +49,7 @@ fun ruleHelpIssue(item: AppDataModel, appVersion: String, ruleVersion: String, u
  2. 您可以新增信息，但是不要删除本页任何内容；
  3. 一般情况下，您直接划到底部点击submit即可。
  ------>
-## 自动记账版本
+## 烽火识账（BillBeacon）版本
 $appVersion
 ## 本地规则版本
 ${ruleVersion.ifEmpty { "未知" }}
@@ -72,7 +72,7 @@ fun ruleBugIssue(item: AppDataModel, appVersion: String, url: String, timeout: S
  1. 请不要手动复制数据，下面的链接中已包含数据；
  2. 该功能是反馈规则识别错误的，请勿写其他无关内容；
  ------>
-## 自动记账版本
+## 烽火识账（BillBeacon）版本
 $appVersion
 ## 规则
 ${item.rule}$ver

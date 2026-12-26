@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.prefs.ChoicePref
 import net.ankio.auto.ui.screen.prefs.InteractionPrefs
+import net.ankio.auto.ui.screen.prefs.SystemPrefs
 import org.ezbook.server.constant.Setting
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -81,6 +82,20 @@ class PrefManagerTest {
         assertEquals("getter/setter 不一致的设置项", emptyList<String>(), mismatched)
         val reused = keyOwners.keys.filter { it.startsWith("<reused") }
         assertEquals("与其他设置项共用存储键的设置项", emptyList<String>(), reused)
+    }
+
+    @Test fun upstreamReportsAreOptInEvenWithRuleDownloadsEnabled() {
+        val store = SystemPrefs.store()
+        assertTrue(store.bool("autoCheckRuleUpdate"))
+        assertEquals(false, store.bool("enableUpstreamRuleReport"))
+        assertEquals(false, prefs.contains(Setting.ENABLE_UPSTREAM_RULE_REPORT))
+        store.setBool("enableUpstreamRuleReport", true)
+        assertTrue(prefs.getBoolean(Setting.ENABLE_UPSTREAM_RULE_REPORT, false))
+        PrefManager.useForTest(prefs)
+        assertTrue(PrefManager.enableUpstreamRuleReport)
+        store.setBool("enableUpstreamRuleReport", false)
+        assertEquals(false, PrefManager.enableUpstreamRuleReport)
+        assertTrue(store.bool("autoCheckRuleUpdate"))
     }
 
     @Test fun notificationPreferencesKeepLegacyFlagsAndPersistIndependently() {

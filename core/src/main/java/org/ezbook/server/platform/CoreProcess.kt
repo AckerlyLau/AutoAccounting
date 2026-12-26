@@ -27,7 +27,7 @@ internal object CoreProcess {
         private set
     var versionCode = 1
         private set
-    var packageName = "net.ankio.auto"
+    var packageName = "com.ackerly.billbeacon"
         private set
     var debugPackage = false
         private set

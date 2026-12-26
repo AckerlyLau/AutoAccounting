@@ -15,39 +15,18 @@
 
 package net.ankio.auto.ui.page.settings
 
-import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.core.net.toUri
-import net.ankio.auto.R
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.about.AboutController
-import net.ankio.auto.ui.screen.about.AboutEffects
 import net.ankio.auto.ui.screen.about.AboutScreen
-import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.CustomTabsHelper
-import net.ankio.auto.utils.PrefManager
-import net.ankio.auto.utils.SystemUtils
 
 /** 关于应用 —— nav_graph 宿主 */
 class AboutPreferencePage : ComposePage() {
-
-    private val effects = object : AboutEffects {
-        override fun openUrl(url: String) = CustomTabsHelper.launchUrlOrCopy(url)
-        override fun sendMail(uri: String) {
-            val intent = Intent(Intent.ACTION_SENDTO).apply { data = uri.toUri() }
-            if (intent.resolveActivity(requireActivity().packageManager) != null) startActivity(intent)
-        }
-        override fun copy(text: String) {
-            SystemUtils.copyToClipboard(text)
-            ToastUtils.info(getString(R.string.copy_command_success))
-        }
-        override fun markHelpRead() { PrefManager.helpDocumentationOpened = true }
-    }
-
     @Composable
     override fun Content() {
-        val controller = remember { AboutController(::getString, effects) }
+        val controller = remember { AboutController(::getString) { CustomTabsHelper.launchUrlOrCopy(it) } }
         AboutScreen(controller, onBack = ::navigateUp)
     }
 }

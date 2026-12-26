@@ -26,7 +26,7 @@
     <string name="search_currency_hint">Search currency code or name</string>
     <string name="title_order">Orders</string>
     <string name="title_setting">Settings</string>
-    <string name="description">Local rule-based automatic accounting module.</string>
+    <string name="description">BillBeacon uses local rules to recognize transactions.</string>
     <string name="title_log">Log</string>
     <string name="setting_theme">Theme</string>
     <string name="lang_follow_system">Follow system</string>
@@ -49,9 +49,9 @@
     <string name="content_title">Data view</string>
     <string name="image_preview_title">Image preview</string>
     <string name="if_condition_true">If satisfied </string>
-    <string name="condition_result_book">. Then book is</string>
-    <string name="condition_result_category">. Category is</string>
-    <string name="condition_result_remark">. Remark is</string>
+    <string name="condition_result_book">Then book</string>
+    <string name="condition_result_category">Category</string>
+    <string name="condition_result_remark">Remark</string>
     <string name="remark_input">Enter remark</string>
     <string name="remark_hint">Remark content</string>
     <string name="remark_empty">No remark</string>
@@ -93,15 +93,16 @@
     <string name="upload_waiting">Uploading…</string>
     <string name="sure_update">Update</string>
     <string name="share_file">Share log</string>
-    <string name="auto_success">Auto accounting success, amount is %s</string>
+    <string name="auto_success">Recorded %s automatically</string>
     <string name="btn_save">Save</string>
     <string name="float_remark">Remark</string>
     <string name="float_income">Income</string>
     <string name="float_expend">Expense</string>
     <string name="float_transfer">Transfer (Credit repayment)</string>
+    <string name="editor_transfer_short">Transfer</string>
     <string name="float_expend_debt">Borrower</string>
     <string name="float_income_debt">Creditor</string>
-    <string name="restart">Restart auto accounting</string>
+    <string name="restart">Restart BillBeacon</string>
     <string name="copy_command_success">Copied to clipboard</string>
     <string name="cancel">Close</string>
 
@@ -244,18 +245,18 @@
     <string name="setting_bill_remark_desc">Supports using the following Chinese variables:\nBasic: 【Merchant name】, 【Item name】, 【Amount】, 【Category】, 【Book】, 【Source】, 【Original asset】, 【Target asset】, 【Channel】\nExtended: 【Rule name】, 【AI】, 【Currency type】, 【Fee】, 【Tags】, 【Transaction type】, 【Time】</string>
     <string name="setting_auto_create_category">Remember category</string>
     <string name="item_sync">Sync</string>
-    <string name="auto_category">Detected that the category used when saving the bill is inconsistent with the category identified by the automatic accounting rule. Would you like to generate a new category rule?</string>
+    <string name="auto_category">The saved category differs from the one BillBeacon suggested. Create a new category rule?</string>
     <string name="rule">Rule</string>
     <string name="app">App</string>
     <string name="update_success">Rule update successful</string>
-    <string name="app_error_msg">Auto accounting runtime error</string>
+    <string name="app_error_msg">BillBeacon encountered an error</string>
     <string name="update_rule">Update Rule: %s</string>
     <string name="no_empty">The replacement content on both sides must not be empty.</string>
     <string name="no_replace">No content was replaced</string>
     <string name="loading_logs">Packing logs…</string>
     <string name="no_need_to_update">No update needed. Long press to force update.</string>
-    <string name="custom_releases">View custom builds on GitHub Releases.</string>
-    <string name="custom_releases_unavailable">No browser available. Open GitHub Releases for AckerlyLau/AutoAccounting to check for updates.</string>
+    <string name="custom_releases">Check GitHub Releases for BillBeacon updates.</string>
+    <string name="custom_releases_unavailable">No browser available. Check the Releases page for AckerlyLau/BillBeacon on GitHub.</string>
     <string name="check_update">Checking for updates…</string>
     <string name="delete_bill_message">Are you sure you want to delete this bill?</string>
     <string name="delete_data_message">Are you sure you want to delete this data?</string>
@@ -342,7 +343,7 @@
     <string name="setting_bill_one_api_uri">API address</string>
     <string name="setting_bill_auto_record">Bubbles for auto-recorded bills</string>
     <string name="setting_clear_database">Clear database</string>
-    <string name="clear_db_desc">Irreversible operation, only use when uninstalling auto accounting.</string>
+    <string name="clear_db_desc">This cannot be undone. Use it only when uninstalling BillBeacon.</string>
     <string name="clear_db_msg">Are you sure you want to clear the database? Please ensure backup before clearing database.</string>
     <string name="clear_database_failed">Failed to clear database: %s</string>
     <string name="clear_success">Clear successful</string>
@@ -401,8 +402,8 @@
     <string name="item_wait_sync">Pending sync</string>
     <string name="item_wait_edit">Pending edit</string>
     <string name="item_synced">Synced</string>
-    <string name="service_channel_description">Auto-accounting background listener services</string>
-    <string name="service_notification_title">Auto-accounting background service is running</string>
+    <string name="service_channel_description">BillBeacon background listener</string>
+    <string name="service_notification_title">BillBeacon is running in the background</string>
 
 
 
@@ -429,10 +430,10 @@
     <string name="color_blue_grey">Blue grey</string>
 
     <!-- Intro -->
-    <string name="app_name">Auto Accounting</string>
+    <string name="app_name">BillBeacon</string>
 
     <!-- Intro page -->
-    <string name="intro_title">Auto Accounting 4.0</string>
+    <string name="intro_title">BillBeacon</string>
     <string name="intro_subtitle">Faster, Lighter, Smarter</string>
     <string name="get_started">Get Started Now</string>
 
@@ -474,7 +475,7 @@
 
 
 
-    <string name="keepalive_title">Keep Auto Accounting Running</string>
+    <string name="keepalive_title">Keep BillBeacon running</string>
     <string name="keepalive_subtitle">
         To ensure continuous background operation, please configure these settings:
     </string>
@@ -533,12 +534,12 @@
     Battery optimisation is already disabled for this app.
 </string>
     <string name="select_ledger_title">Select Accounting App</string>
-    <string name="select_ledger_subtitle">Auto Accounting does not include data visualization features by default; you need to select one to serve as your data visualization analysis tool.</string>
+    <string name="select_ledger_subtitle">Choose a bookkeeping app to save and review transactions captured by BillBeacon.</string>
     <string name="sync_title">Sync Assets</string>
-    <string name="sync_subtitle">AutoAccounting needs access to the target app\'s categories, assets, and ledgers in order to record transactions correctly.</string>
+    <string name="sync_subtitle">BillBeacon needs access to categories, assets and ledgers in the selected app to record transactions accurately.</string>
     <string name="action_sync">Start Sync</string>
     <string name="sync_state_not">Data not yet synced</string>
-    <string name="sync_not_supported">Asset sync is not supported with %1$s + %2$s. Please manually create assets, categories, ledgers, etc. in Auto Accounting.</string>
+    <string name="sync_not_supported">Asset sync is unavailable with %1$s and %2$s. Create assets, categories and ledgers manually in BillBeacon.</string>
 
     <!-- Page title & subtitle -->
     <string name="title_feature_select">Select the features you need</string>
@@ -796,20 +797,23 @@
     <string name="setting_category_ocr">OCR</string>
     <string name="setting_category_asset_management">Asset Management</string>
     <string name="setting_category_local_backup">Local Backup</string>
-    <string name="setting_category_update">Update Settings</string>
+    <string name="setting_category_update">Rules and upstream services</string>
+    <string name="setting_enable_upstream_rule_report">Enable upstream rule reporting</string>
+    <string name="setting_enable_upstream_rule_report_summary">Off by default. When enabled, you can upload samples from the Data page to the upstream AutoAccounting Pastebin (bin.ankio.net) and submit feedback to AutoRuleSubmit.</string>
+    <string name="upstream_rule_report_disabled">Turn on “Enable upstream rule reporting” in System settings first.</string>
 
     <!-- 更新设置 -->
     <string name="setting_auto_check_rule_update">Auto Check Rule Updates</string>
-    <string name="setting_auto_check_rule_update_summary">Automatically check for accounting rule updates</string>
+    <string name="setting_auto_check_rule_update_summary">Automatically check for cloud rule updates. The AutoAccounting author (ez-book.org) provides downloads and licenses.</string>
     <string name="setting_app_channel">Update Channel</string><!-- 更新类型选项 --><!-- Canary版本警告 -->
     <string name="canary_warning_title">Canary Version Risk Warning</string>
     <string name="canary_warning_message">You are currently using a Canary version with the following characteristics:\n\n• Built automatically every 3 hours\n• Contains latest features and fixes\n• No guarantee of stability and availability\n• May contain unknown bugs\n\nRecommendations:\n• Use with caution in production environments\n• Please enable debug mode before reporting bugs\n• Back up important data promptly</string>
     <string name="canary_warning_confirm">I understand</string>
     <string name="canary_warning_enable_debug">Enable Debug Mode</string>
 
-    <!-- Help documentation reminder (same URL as About → Official Website) -->
+    <!-- Help documentation reminder -->
     <string name="help_doc_reminder_title">Read the documentation</string>
-    <string name="help_doc_reminder_message">We recommend reading the official guide first to learn about bill recognition and bookkeeping setup.</string>
+    <string name="help_doc_reminder_message">Read the BillBeacon guide to set up transaction recognition and recording.</string>
     <string name="help_doc_reminder_positive">Open docs</string>
     <string name="help_doc_reminder_negative">Later</string>
 
@@ -854,9 +858,9 @@
     <string name="float_position_right">Right</string>
     <string name="float_position_top">Top</string>
     <string name="setting_toast_style">Bubble style</string>
-    <string name="toast_style_system">System toast</string>
-    <string name="toast_style_overlay">Floating color bubble</string>
-    <string name="setting_toast_style_summary">System toasts may be hidden in the background. Floating bubbles fall back to system toasts without overlay permission.</string>
+    <string name="toast_style_system">System</string>
+    <string name="toast_style_overlay">Overlay</string>
+    <string name="setting_toast_style_summary">System toasts may be hidden in the background. Without overlay permission, color bubbles use system toasts.</string>
     <string name="setting_toast_position_summary">Applies to floating bubbles and duplicate bill alerts.</string>
     <string name="setting_bill_result_notification">Notify when a bill is recorded</string>
     <string name="setting_bill_result_notification_summary">Show a system notification when a bill is recorded. Tap it to see submitted bills.</string>
@@ -880,7 +884,7 @@
     <string name="ocr_error_keyword_filtered">No matching keywords found</string>
     <string name="setting_ocr_accessibility_keep_alive">Keep OCR running in background</string>
     <string name="setting_ocr_accessibility_keep_alive_summary">When off, accessibility service stops after each OCR recognition</string>
-    <string name="accessibility_service_label">Auto Accounting OCR</string>
+    <string name="accessibility_service_label">BillBeacon OCR</string>
     <string name="accessibility_service_description">Used for OCR screen recognition: detecting foreground app and taking screenshots</string>
     <string name="ocr_error_accessibility_not_ready">Accessibility service not running, please enable it in system settings</string>
     <string name="ocr_remember_page_title">Remember this page?</string>
@@ -990,8 +994,7 @@
     <string name="setting_category_prompt_management">Prompt Management</string>
     <string name="setting_category_advanced_features_settings">Advanced Features</string>
     <string name="setting_category_app_info">App Info</string>
-    <string name="setting_category_community">Community</string>
-    <string name="setting_category_author">Author Info</string>
+    <string name="setting_category_upstream">Upstream credits</string>
 
     <!-- 保留的旧字符串（兼容性） -->
 
@@ -1024,7 +1027,7 @@
     <string name="bill_duplicate_review_title">Review a possible duplicate bill</string>
     <string name="bill_sync_failed_title">Bill sync failed</string>
     <string name="pending_sync_title">Bills pending sync</string>
-    <string name="pending_sync_body">Tap to open the app and sync saved bills.</string>
+    <string name="pending_sync_body">Tap to open BillBeacon and sync saved bills.</string>
     <string name="pending_sync_reason">Background app launch blocked. Open the app to sync saved bills.</string>
     <string name="pending_sync_saved">Saved %s locally. Sync pending.</string>
     <string name="setting_manual_sync">Manual sync mode</string>
@@ -1108,48 +1111,36 @@
     <string name="setting_desc_appearance">UI Style · Color Mode · Theme Color</string>
 
     <string name="setting_title_system">System Settings</string>
-    <string name="setting_desc_system">Update Settings · Advanced Features</string>
+    <string name="setting_desc_system">Rules and upstream services · Advanced features</string>
 
     <string name="setting_title_about">About App</string>
-    <string name="setting_desc_about">App Info · Community · Author Info</string>
+    <string name="setting_desc_about">App info · License · Upstream credits</string>
 
     <!-- Pro Activation Related -->
-    <string name="pro_rule_update_plan">Rule Update Plan</string>
-    <string name="pro_activate_click_to_enter">Click here to enter activation code</string>
-    <string name="pro_activate_dialog_title">Enter Activation Code</string>
+    <string name="pro_rule_update_plan">Upstream rule updates</string>
+    <string name="pro_activate_click_to_enter">Provided by the AutoAccounting author (ez-book.org). Tap to enter a code.</string>
+    <string name="pro_activate_dialog_title">Enter the upstream activation code</string>
+    <string name="pro_rule_service_notice">The author of AutoAccounting (ez-book.org) provides cloud rule downloads and licenses independently of BillBeacon.</string>
     <string name="pro_activate_success">Activation successful!</string>
     <string name="pro_activate_failed">Activation failed: %s</string>
     <string name="pro_activate_code_format_error">Invalid activation code format</string>
-    <string name="pro_activate_info_failed">Failed to get activation info: %s</string>
-    <string name="pro_activate_info_format">Activation count: %1$s\nActivation time: %2$s</string>
+    <string name="pro_activate_info_failed">Could not get activation details from AutoAccounting (ez-book.org): %s</string>
+    <string name="pro_activate_info_format">AutoAccounting (ez-book.org) · Activations: %1$s\nActivated on %2$s</string>
 
     <!-- About App Related -->
-    <string name="setting_open_source_code">Open Source</string>
-    <string name="setting_open_source_code_url" translatable="false">https://github.com/AutoAccountingOrg/AutoAccounting</string>
-    <string name="setting_official_website">Official Website</string>
-    <string name="setting_official_website_url" translatable="false">https://ez-book.org</string>
-    <string name="setting_activation_code">Activation Code</string>
-    <string name="setting_activation_code_url" translatable="false">https://license.ez-book.org/search</string>
-    <string name="setting_update_log">Update Log</string>
-    <string name="setting_update_log_url" translatable="false">https://github.com/AutoAccountingOrg/AutoAccounting/releases</string>
-    <string name="setting_forum">Forum</string>
-    <string name="setting_forum_url" translatable="false">https://forum.ez-book.org</string>
-    <string name="setting_qq_group">QQ Group</string>
-    <string name="setting_qq_group_url" translatable="false">https://qm.qq.com/q/dnM8WvrpTO</string>
-    <string name="setting_telegram">Telegram</string>
-    <string name="setting_telegram_url" translatable="false">https://t.me/qianji_auto</string>
-    <string name="setting_author_blog">Blog</string>
-    <string name="setting_author_blog_url" translatable="false">https://ankio.net</string>
-    <string name="setting_author_github">Github</string>
-    <string name="setting_author_github_url" translatable="false">https://github.com/AnkioTomas</string>
-    <string name="setting_author_contact">Contact</string>
-    <string name="setting_author_contact_url" translatable="false">mailto:ankio@ankio.net</string>
-    <string name="setting_author_coolapk">Coolapk</string>
-    <string name="setting_author_coolapk_url" translatable="false">http://www.coolapk.com/u/1503334</string>
-    <string name="setting_author_wechat">WeChat Official Account</string>
-    <string name="setting_author_wechat_name" translatable="false">Ankio</string>
-    <string name="setting_author_bilibili">Bilibili</string>
-    <string name="setting_author_bilibili_url" translatable="false">https://space.bilibili.com/442001950</string>
+    <string name="about_fork_notice">Independent, unofficial fork of AutoAccounting (GPL-3.0)</string>
+    <string name="setting_open_source_code">Source code</string>
+    <string name="setting_update_log">Release notes</string>
+    <string name="setting_license">License</string>
+    <string name="setting_license_summary">GNU GPL v3.0 · Provided as is, without warranty</string>
+    <string name="setting_upstream_project">Based on AutoAccounting</string>
+    <string name="setting_upstream_project_summary">Copyright © Ankio · GPL-3.0 · Unofficial fork</string>
+    <string name="setting_upstream_components">Open source components</string>
+    <string name="setting_upstream_components_summary">Thanks to Ankio for the open source theme and ai modules.</string>
+    <string name="setting_open_source_code_url" translatable="false">https://github.com/AckerlyLau/BillBeacon</string>
+    <string name="setting_update_log_url" translatable="false">https://github.com/AckerlyLau/BillBeacon/releases</string>
+    <string name="setting_license_url" translatable="false">https://github.com/AckerlyLau/BillBeacon/blob/master/LICENSE</string>
+    <string name="setting_upstream_project_url" translatable="false">https://github.com/AutoAccountingOrg/AutoAccounting</string>
 
     <!-- Rule Editor -->
     <string name="rule_parse_form_failed">Failed to parse form data</string>
@@ -1187,7 +1178,8 @@
     <string name="ai_provider_empty">No providers available</string>
     <string name="perm_optional_missing_hint">%1$d optional permission(s) not granted; some features may be limited</string>
     <string name="success_view_doc">View Documentation</string>
-    <string name="success_doc_url" translatable="false">https://ez-book.org/</string>
+    <string name="success_doc_url" translatable="false">https://github.com/AckerlyLau/BillBeacon#readme</string>
+    <string name="setting_official_website_url" translatable="false">@string/success_doc_url</string>
     <string name="analysis_task_created">Analysis task created, processing in background...</string>
     <string name="analysis_task_create_failed">Failed to create task; a task for the same time range may already exist</string>
     <string name="a11y_move_up">Move up</string>
@@ -1294,11 +1286,13 @@
     <string name="buffer_selected">%1$d selected</string>
     <string name="buffer_retention">Submitted history</string>
     <string name="buffer_source">Source</string>
+    <string name="buffer_action_source">Source</string>
+    <string name="buffer_action_assistant">AI</string>
     <string name="buffer_missing_source">Source record unavailable</string>
     <string name="buffer_compare">Compare bills</string>
     <string name="buffer_best">Recommended</string>
     <string name="buffer_remote">Existing YiMu bill</string>
-    <string name="buffer_local">Captured bill</string>
+    <string name="buffer_local">Captured by BillBeacon</string>
     <string name="buffer_keep_remote">Keep the YiMu bill</string>
     <string name="buffer_keep_local">Use the captured bill in YiMu</string>
     <string name="buffer_keep_both">Keep both</string>
@@ -1321,7 +1315,7 @@
     <string name="yimu_edit_failed">YiMu did not confirm all changes. Check the bill and try again.</string>
     <string name="yimu_connection">Connect to YiMu</string>
     <string name="yimu_enabled">Enable YiMu MCP</string>
-    <string name="yimu_enabled_note">Start the local service and allow the required tools in YiMu. Select YiMu as your bookkeeping app for automatic posting.</string>
+    <string name="yimu_enabled_note">Enable the local MCP service and required tools in YiMu, then select YiMu as the bookkeeping app in BillBeacon.</string>
     <string name="yimu_paste">Paste configuration</string>
     <string name="yimu_paste_note">Accepts YiMu text, JSON and mcp-remote commands</string>
     <string name="yimu_url">Endpoint</string>

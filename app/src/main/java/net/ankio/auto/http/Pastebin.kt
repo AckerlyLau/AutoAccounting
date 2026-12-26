@@ -18,22 +18,23 @@ package net.ankio.auto.http
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.DateUtils
 
 /**
  * 上传数据到Pastebin,并设置3个月有效期
  */
 object Pastebin {
+    internal const val URL = "https://bin.ankio.net/"
+
     /**
      * 上传数据到 Pastebin，并返回 [Result]，成功时包含 (url, timeout)
      */
-    suspend fun add(data: String): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
+    suspend fun add(data: String, endpoint: String = URL): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
         val request = RequestsUtils()
         request.addHeader("Accept","application/json")
 
         request.form(
-            "https://bin.ankio.net/", hashMapOf(
+            endpoint, hashMapOf(
                 "data" to data,
                 "ttl" to (60 * 24 * 90).toString()
             )

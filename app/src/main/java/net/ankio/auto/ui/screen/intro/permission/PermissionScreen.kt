@@ -18,12 +18,9 @@ package net.ankio.auto.ui.screen.intro.permission
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -175,28 +172,15 @@ internal fun PermissionScreenContent(
                 .verticalScroll(rememberScrollState())
         ) {
             perms.forEachIndexed { i, perm ->
-                val optionalLabel = stringResource(R.string.perm_optional)
-                val titleText = if (perm.isRequired) {
-                    stringResource(perm.titleRes)
-                } else {
-                    "${stringResource(perm.titleRes)}（$optionalLabel）"
-                }
-
                 val granted = perm.state.value
                 val state = when {
                     granted -> PermState.GRANTED
                     perm.isRequired -> PermState.MISSING_REQUIRED
                     else -> PermState.MISSING_OPTIONAL
                 }
-                val (stateIcon, stateTint) = when (state) {
-                    PermState.GRANTED -> Icons.Filled.CheckCircle to AnkioTheme.colorScheme.primary
-                    PermState.MISSING_REQUIRED -> Icons.Filled.Error to AnkioTheme.colorScheme.error
-                    PermState.MISSING_OPTIONAL -> Icons.Filled.Warning to AnkioTheme.colorScheme.primary
-                }
-
                 ExpandableCard(
                     iconVector = perm.iconVector,
-                    title = titleText,
+                    title = stringResource(perm.titleRes),
                     expanded = expandedIndex == i,
                     position = cardPosition(i, perms.size),
                     onClick = { onCardClick(i) },

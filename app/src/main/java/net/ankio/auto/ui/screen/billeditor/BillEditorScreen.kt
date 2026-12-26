@@ -146,7 +146,9 @@ fun BillEditor(
         // 设计稿：分段控件切换收支类型
         Segmented(
             BillEditorLogic.mainTypes(f), main, { s.setMainType(it) },
-            label = { stringResource(billTypeLabel(it)) }, tag = { BillEditorTags.main(it) },
+            label = { stringResource(if (it == BillType.Transfer) R.string.editor_transfer_short else billTypeLabel(it)) },
+            describe = { if (it == BillType.Transfer) stringResource(R.string.float_transfer) else null },
+            tag = { BillEditorTags.main(it) },
             modifier = Modifier.testTag(BillEditorTags.MAIN_TYPES),
         )
         if (BillEditorLogic.showFee(main, f)) ThemeTextField(s.feeText, s::onFee, Modifier.fillMaxWidth().testTag(BillEditorTags.FEE),

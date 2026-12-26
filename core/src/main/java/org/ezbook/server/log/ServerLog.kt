@@ -29,7 +29,7 @@ object ServerLog : BaseLogger() {
         priority: LogLevel, file: String, line: Int, msg: String, tr: Throwable?
     ): String? {
         if (Db.currentOrNull() == null && extendLoggerPrinter == null) return null
-        var prefix = "[ 自动记账S ]"
+        var prefix = "[ 烽火识账S ]"
         if (line != -1) prefix = "$prefix($file:$line) "
 
         return prefix + "$msg\n${tr?.stackTrace?.joinToString("\n") ?: ""}".trimEnd()

@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -251,14 +252,19 @@ fun <T> Segmented(
     label: @Composable (T) -> String,
     tag: (T) -> String,
     modifier: Modifier = Modifier,
+    describe: @Composable (T) -> String? = { null },
 ) {
     val d = AnkioTheme.design
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(d.colors.bg).padding(3.dp)) {
         items.forEach { item ->
             val on = item == selected
+            val description = describe(item)
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (on) d.colors.card else Color.Transparent)
-                    .testTag(tag(item)).semantics { this.selected = on }.clickable { onSelect(item) }.padding(vertical = 8.dp),
+                    .testTag(tag(item)).semantics {
+                        this.selected = on
+                        if (description != null) contentDescription = description
+                    }.clickable { onSelect(item) }.padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 ThemeText(label(item), d.type.rowSub.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),

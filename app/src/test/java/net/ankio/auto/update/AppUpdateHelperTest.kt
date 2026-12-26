@@ -43,7 +43,7 @@ class AppUpdateHelperTest : AppServerTestBase() {
         AppUpdateHelper.checkAndShow(app, true)
         val intent = shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, intent.action)
-        assertEquals("https://github.com/AckerlyLau/AutoAccounting/releases", intent.dataString)
+        assertEquals("https://github.com/AckerlyLau/BillBeacon/releases", intent.dataString)
         assertEquals(app.getString(R.string.custom_releases), ShadowToast.getTextOfLatestToast())
         val missing = object : ContextWrapper(app) {
             override fun startActivity(intent: Intent, options: Bundle?) { throw ActivityNotFoundException() }

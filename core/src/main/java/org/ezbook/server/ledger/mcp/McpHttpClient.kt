@@ -115,7 +115,7 @@ class McpHttpClient private constructor(
             addProperty("protocolVersion", McpJsonRpc.VERSION)
             add("capabilities", JsonObject())
             add("clientInfo", JsonObject().apply {
-                addProperty("name", "AutoAccounting")
+                addProperty("name", "BillBeacon")
                 addProperty("version", "1.0")
             })
         }

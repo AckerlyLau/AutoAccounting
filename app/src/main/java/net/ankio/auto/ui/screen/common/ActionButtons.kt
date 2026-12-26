@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,11 +34,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import net.ankio.theme.AnkioTheme
-import net.ankio.theme.compat.ThemeText
 
 internal enum class ActionTone { PRIMARY, SECONDARY, DANGER }
 
@@ -57,12 +58,18 @@ internal fun CompactActionButton(
     }
     Box(
         Modifier.testTag(tag).alpha(if (enabled) 1f else .5f)
-            .clip(RoundedCornerShape(10.dp)).background(background)
+            .clip(RoundedCornerShape(8.dp)).background(background)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .sizeIn(minWidth = 48.dp, minHeight = 40.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+            .sizeIn(minWidth = 0.dp, minHeight = 28.dp).padding(horizontal = 9.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        ThemeText(stringResource(label), d.type.rowSub.copy(fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center), text)
+        // 使用主题字号与配色，让无障碍服务读取实际的单行文字布局。
+        BasicText(
+            text = AnnotatedString(stringResource(label)),
+            style = d.type.rowSub.copy(color = text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -71,7 +78,7 @@ internal fun CompactActionButton(
 internal fun ActionRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     FlowRow(
         modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) { content() }
 }

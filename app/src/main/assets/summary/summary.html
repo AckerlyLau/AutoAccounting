@@ -750,7 +750,8 @@
             },
             grid: {
                 left: '3%',
-                right: '4%',
+                // 末尾的完整日期以轴端点为中心显示。
+                right: 40,
                 bottom: '3%',
                 containLabel: true
             },
@@ -862,6 +863,8 @@
                 },
                 label: {
                     show: true,
+                    alignTo: 'edge',
+                    edgeDistance: 8,
                     formatter: '{b}\n{d}%',
                     color: getComputedStyle(document.documentElement).getPropertyValue('--color-text')
                 },
@@ -967,6 +970,7 @@
                 {
                     type: 'value',
                     name: '金额(¥)',
+                    nameTextStyle: { color: '#64748b' },
                     axisLabel: {
                         formatter: (value) => '¥' + Number(value).toFixed(2),
                         color: '#64748b'
@@ -977,6 +981,7 @@
                 {
                     type: 'value',
                     name: '次数',
+                    nameTextStyle: { color: '#64748b' },
                     axisLabel: {
                         formatter: (value) => value + '次',
                         color: '#64748b'
@@ -1079,6 +1084,7 @@
             yAxis: {
                 type: 'value',
                 name: '消费次数',
+                nameTextStyle: { color: '#64748b' },
                 axisLabel: { color: '#64748b' },
                 axisLine: { lineStyle: { color: '#e2e8f0' } },
                 splitLine: { lineStyle: { color: '#f1f5f9' } }
@@ -1209,7 +1215,7 @@
                 left: '10%',
                 right: '10%',
                 top: '5%',
-                bottom: '10%',
+                bottom: 55,
                 containLabel: true
             },
             xAxis: {
@@ -1312,7 +1318,7 @@
             yAxis: {
                 name: '平均单价（¥）',
                 nameLocation: 'middle',
-                nameGap: 50,
+                nameGap: 70,
                 nameTextStyle: { color: '#64748b' },
                 type: 'value',
                 axisLabel: {

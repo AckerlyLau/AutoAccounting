@@ -1,6 +1,9 @@
 package net.ankio.auto.storage.backup
 
 import android.database.sqlite.SQLiteDatabase
+import com.google.gson.JsonParser
+import net.ankio.auto.BuildConfig
+import net.ankio.auto.adapter.AppAdapterManager
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -60,12 +63,61 @@ class BackupRoundTripTest : AppServerTestBase() {
         ZipUtils.unzip(out.absolutePath, unz.absolutePath)
         val index = unz.resolve("auto.index").readText()
         assertTrue(index, index.contains("\"version\":${BackupFileManager.SUPPORT_VERSION}"))
+        val manifest = JsonParser.parseString(index).asJsonObject
+        assertEquals("com.ackerly.billbeacon", manifest["packageName"].asString)
+        assertEquals(BuildConfig.VERSION_NAME, manifest["versionName"].asString)
         assertTrue(unz.resolve("auto.db").length() > 0)
 
         db.settingDao().set("marker", "after-backup")
         drive { BackupFileManager(app).unpackData(out) }
         assertEquals("before-backup", setting("marker"))
         assertTrue("source archive consumed", !out.exists())
+    }
+
+    @Test fun oldPackagePlainV203RestoresLocalLedger() = restoreOldPackage("net.ankio.auto", false)
+
+    @Test fun oldPackageEncryptedV203RestoresLocalLedger() = restoreOldPackage("net.ankio.auto", true)
+
+    @Test fun oldPackageV203PreservesExternalLedger() = restoreOldPackage("com.wangc.bill", true)
+
+    private fun restoreOldPackage(selected: String, encrypted: Boolean) {
+        val manager = BackupFileManager(app)
+        val archive = app.cacheDir.resolve("old-package.pk")
+        val source = app.cacheDir.resolve("old-unpacked")
+        val id = drive {
+            val id = BillAPI.put(BillInfoModel(money = 12.5))
+            manager.packData(archive.path)
+            BillAPI.remove(id)
+            id
+        }
+        ZipUtils.unzip(archive.path, source.path)
+        val index = source.resolve("auto.index")
+        val manifest = JsonParser.parseString(index.readText()).asJsonObject
+        assertEquals(203, manifest["version"].asInt)
+        manifest.addProperty("packageName", "net.ankio.auto")
+        manifest.addProperty("versionName", "4.0.2-custom.10")
+        index.writeText(manifest.toString())
+        val settings = source.resolve(PreferencesSnapshot.SNAPSHOT_PREFS_PATH).apply { mkdirs() }
+        settings.resolve("settings.xml").writeText(
+            """<map><string name="${Setting.BOOK_APP_ID}">$selected</string></map>"""
+        )
+        val recovery = if (encrypted) "x".repeat(32) else null
+        ZipUtils.zipAll(source, archive.path, recovery, excludeRootDir = true,
+            comment = recovery?.let { BackupKey.ARCHIVE_TAG })
+        net.lingala.zip4j.ZipFile(archive).use { assertEquals(encrypted, it.isEncrypted) }
+        assertNull(drive { BillAPI.get(id) })
+        drive { manager.unpackData(archive, recovery) }
+        assertEquals(12.5, drive { BillAPI.get(id) }!!.money, 0.0)
+        // 宿主不启动新进程。用新名称让 Android 重新读取已还原的 XML，绕过旧偏好对象的缓存。
+        val installed = File(app.applicationInfo.dataDir, "shared_prefs")
+        installed.resolve("settings.xml").copyTo(installed.resolve("reloaded.xml"))
+        val restored = app.getSharedPreferences("reloaded", 0)
+        assertEquals(selected, restored.getString(Setting.BOOK_APP_ID, null))
+        PrefManager.useForTest(restored)
+        val expected = if (selected == "net.ankio.auto") BuildConfig.APPLICATION_ID else selected
+        assertEquals(expected, PrefManager.bookApp)
+        assertEquals(expected, AppAdapterManager.adapter().pkg)
+        assertFalse(PrefManager.enableUpstreamRuleReport)
     }
 
     @Test fun restoresV203WithRealV21SchemaAndOriginalBill() = restoreLegacy(21)
@@ -326,6 +378,9 @@ class BackupRoundTripTest : AppServerTestBase() {
         }
         reject("""{"version":999}""")
         reject("""{"version":203,"packageName":"other"}""")
+        reject("""{"version":203,"packageName":"net.ankio.auto.other"}""")
+        reject("""{"version":203,"packageName":null}""")
+        reject("""{"version":203,"packageName":"net.ankio.auto","backupType":"bad"}""")
         reject("""{"version":203,"backupType":"bad"}""")
         reject("""{"version":203.5}""")
         val shared = File(app.applicationInfo.dataDir, "shared_prefs").apply { mkdirs() }
