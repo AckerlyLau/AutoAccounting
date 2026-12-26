@@ -532,117 +532,101 @@ class PendingSyncTest : AppServerTestBase() {
         home.pause().stop().destroy()
     }
 
-    private fun checkSingleAddReceipt(
-        extra: String, accepted: Boolean = false, reportedId: String = "A170",
-    ) = drive {
-        val ledger = LedgerTestServer(license)
+    private fun writableLedger() = LedgerTestServer(license).also {
         PrefManager.yimuMcpSilentWrite = true
         PrefManager.yimuMcpFallbackUri = true
         PrefManager.allowBackgroundUriLaunch = true
-        ledger.reply = """{"success":true,"write_log_id":"W170","bill_id":"$reportedId",$extra}"""
+    }
+
+    @Test fun missingCategoryAllowsCorrectedBill() =
+        retryAfterRejection("""{"success":false,"message":"分类「外卖」不存在"}""", "created")
+
+    @Test fun invalidAmountAllowsCorrectedBill() =
+        retryAfterRejection("""{"ok":false,"message":"金额必须大于0"}""", "saved")
+
+    @Test fun disabledPermissionAllowsRetryAfterCorrection() =
+        retryAfterRejection("""{"refused":true,"message":"未开启允许AI记账"}""", "ok")
+
+    @Test fun ordinaryRefusalAllowsCorrectedBill() =
+        retryAfterRejection("""{"status":"rejected","message":"拒绝操作"}""", "success")
+
+    private fun retryAfterRejection(failure: String, status: String) = drive {
+        val ledger = writableLedger()
+        val bill = BillInfoModel(type = BillType.Expend, money = 12.0, cateName = "外卖", state = BillState.Edited)
+        bill.id = BillAPI.put(bill)
+        ledger.reply = failure
+        val rejected = BillTool.syncBill(bill.copy())
+        assertEquals(LedgerChannel.MCP, rejected.channel)
+        assertFalse(rejected.success || rejected.needsReview || rejected.remoteMissing)
+        assertTrue(BillAPI.syncResult().getOrThrow().single() == bill)
+        assertTrue(db.mcpWriteAuditDao().byLocalBill(bill.id).isEmpty())
+        assertEquals(0, db.externalBillDao().count())
+        assertEquals(listOf("add_bill"), ledger.tools)
+        assertNull(shadowOf(app).nextStartedActivity)
+
+        // 不做人工解绑。用户在原账单上改正分类、金额后，第二次明确提交才允许再次新增。
+        val corrected = bill.copy(cateName = "餐饮", money = 18.50)
+        assertEquals(bill.id, BillAPI.put(corrected))
+        ledger.reply = """{"status":"$status","write_log_id":"W170","bill_id":"A170"}"""
+        assertTrue(BillTool.syncBill(corrected.copy()).success)
+        assertEquals(listOf("add_bill", "add_bill"), ledger.tools)
+        assertTrue(BillAPI.get(bill.id) == corrected.copy(state = BillState.Synced))
+        assertTrue(BillAPI.syncResult().getOrThrow().isEmpty())
+        val receipt = db.mcpWriteAuditDao().byLocalBill(bill.id).single()
+        assertEquals("W170", receipt.writeLogId)
+        assertEquals("A170", receipt.remoteBillId)
+        assertTrue(YiMuMcpAPI.deletableWrite(bill.id) == receipt)
+        val mirror = checkNotNull(db.externalBillDao().find("yimu_mcp", "A170"))
+        assertEquals(corrected.cateName, mirror.category)
+        assertEquals(corrected.money, mirror.money, 0.0)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun refusalWithReceiptStillRequiresReview() = checkUncertainAdd(
+        """{"success":false,"message":"拒绝操作","write_log_id":"W170","bill_id":"A170"}""",
+    )
+
+    @Test fun addReceiptRejectsAfterConflict() = checkUncertainAdd(
+        """{"success":true,"write_log_id":"W170","bill_id":"A170","after":{"bill_id":"B180"}}""",
+    )
+
+    @Test fun pendingAddCannotBeResent() = checkUncertainAdd("""{"status":"pending"}""")
+
+    @Test fun failedAddCountRequiresReview() = checkUncertainAdd("""{"failed_count":1}""")
+
+    private fun checkUncertainAdd(reply: String) = drive {
+        val ledger = writableLedger()
+        ledger.reply = reply
         val id = save().id
         val original = checkNotNull(BillAPI.get(id))
         val result = BillTool.syncBill(original.copy())
+        assertTrue(!result.success && result.needsReview)
         val audit = db.mcpWriteAuditDao()
-        val mirrors = db.externalBillDao()
-        assertEquals(listOf("add_bill"), ledger.tools)
-        if (!accepted) {
-            // 即使拿着回执里的日志号和最新本地版本尝试联删，目标有歧义时也不能发出删除请求。
-            val current = checkNotNull(BillAPI.get(id))
-            ledger.reply = """{"success":true,"write_log_id":"D170","bill_id":"$reportedId"}"""
-            val error = runCatching { AppAdapterManager.deleteLinkedBill(current, "W170") }.exceptionOrNull()
+        val intent = audit.unresolved().single()
+        assertEquals(id, intent.localBillId)
+        assertEquals("add_bill", intent.action)
+        assertTrue(intent.remoteBillId.isEmpty())
+
+        // 仅凭响应中的写日志号不能联动删除，也不能在关闭 MCP 后经 URI 重发。
+        ledger.reply = """{"success":true,"write_log_id":"D170","bill_id":"A170"}"""
+        val error = runCatching { AppAdapterManager.deleteLinkedBill(original, "W170") }.exceptionOrNull()
+        assertEquals(McpException.Kind.AUDIT, (error as? McpException)?.kind)
+        for (enabled in listOf(true, false)) {
+            PrefManager.yimuMcpEnabled = enabled
+            assertTrue(YiMuMcpAPI.hasUnconfirmedAdd(id))
+            assertNull(YiMuMcpAPI.activeWrite(id))
+            assertNull(YiMuMcpAPI.deletableWrite(id))
+            assertEquals(0, db.externalBillDao().count())
+            val pending = BillAPI.syncResult().getOrThrow().single()
+            assertTrue(pending == original && pending.state == BillState.Edited)
+            val retry = BillTool.syncBill(pending)
+            assertTrue(!retry.success && retry.needsReview)
+            assertTrue(BillAPI.get(id) == original)
+            assertTrue(audit.unresolved().single() == intent)
             assertEquals(listOf("add_bill"), ledger.tools)
-            assertEquals(McpException.Kind.AUDIT, (error as? McpException)?.kind)
-        }
-        assertEquals(accepted, result.success)
-        if (accepted) {
-            val saved = checkNotNull(BillAPI.get(id))
-            assertEquals(BillState.Synced, saved.state)
-            assertTrue(BillAPI.syncResult().getOrThrow().isEmpty())
-            assertTrue(audit.unresolved().isEmpty())
-            val receipt = checkNotNull(YiMuMcpAPI.deletableWrite(id))
-            assertEquals("A170", receipt.remoteBillId)
-            assertEquals("W170", receipt.writeLogId)
-            assertEquals(1, mirrors.count())
-            assertNotNull(mirrors.find("yimu_mcp", "A170"))
-            ledger.reply = """{"success":true,"write_log_id":"D170","bill_id":"A170"}"""
-            AppAdapterManager.deleteLinkedBill(saved, receipt.writeLogId)
-            assertEquals(listOf("add_bill", "delete_bill"), ledger.tools)
-            assertEquals("A170", com.google.gson.JsonParser.parseString(ledger.updated).asJsonObject["id"].asString)
-            assertNull(BillAPI.get(id))
-        } else {
-            assertTrue(result.needsReview)
-            val intent = audit.unresolved().single()
-            assertEquals(id, intent.localBillId)
-            assertEquals("add_bill", intent.action)
-            assertTrue(intent.remoteBillId.isEmpty())
-            // 已发送的新增必须先核对。即使显式放行后台 URI，再关闭 MCP 也不能发第二笔。
-            for (enabled in listOf(true, false)) {
-                PrefManager.yimuMcpEnabled = enabled
-                assertTrue(YiMuMcpAPI.hasUnconfirmedAdd(id))
-                assertNull(YiMuMcpAPI.activeWrite(id))
-                assertNull(YiMuMcpAPI.deletableWrite(id))
-                assertEquals(0, mirrors.count())
-                val pending = BillAPI.syncResult().getOrThrow().single()
-                assertTrue(pending == original && pending.state == BillState.Edited)
-                val retry = BillTool.syncBill(pending)
-                assertTrue(!retry.success && retry.needsReview)
-                assertTrue(BillAPI.get(id) == original)
-                assertTrue(audit.unresolved().single() == intent)
-                assertEquals(listOf("add_bill"), ledger.tools)
-                assertNull(shadowOf(app).nextStartedActivity)
-            }
+            assertNull(shadowOf(app).nextStartedActivity)
         }
     }
-
-    @Test fun addReceiptRejectsSameLevelConflict() = checkSingleAddReceipt(""""remote_id":"B180"""")
-    @Test fun addReceiptRejectsNestedConflict() = checkSingleAddReceipt(""""data":{"bill_id":"B180"}""")
-    @Test fun addReceiptRejectsNestedAliasConflict() = checkSingleAddReceipt(""""data":{"remote_id":"B180"}""")
-    @Test fun addReceiptRejectsAfterConflict() = checkSingleAddReceipt(""""after":{"bill_id":"B180"}""")
-    @Test fun addReceiptRejectsBillConflict() = checkSingleAddReceipt(""""bill":{"bill_id":"B180"}""")
-    @Test fun addReceiptRejectsIdListConflict() = checkSingleAddReceipt(""""bill_ids":["B180"]""")
-    @Test fun addReceiptRejectsDetailConflict() = checkSingleAddReceipt(
-        """"results":[{"success":true,"bill_id":"B180"}]""",
-    )
-
-    @Test fun addReceiptSuccessesConflictBlocksLinkedDelete() = checkSingleAddReceipt(
-        """"successes":[{"bill_id":"A170","success":true}]""", reportedId = "B180",
-    )
-
-    @Test fun addReceiptSummaryConflictBlocksLinkedDelete() = checkSingleAddReceipt(
-        """"after_summary":{"bill_id":"A170","amount":642.33}""", reportedId = "B180",
-    )
-
-    @Test fun addReceiptSuccessesAgreeDespiteOperationId() = checkSingleAddReceipt(
-        """"id":"op99","successes":[{"bill_id":"A170","success":true}]""", accepted = true,
-    )
-
-    @Test fun addReceiptSummaryAgreesDespiteOperationId() = checkSingleAddReceipt(
-        """"id":"op99","after_summary":{"bill_id":"A170","amount":642.33}""", accepted = true,
-    )
-
-    @Test fun addReceiptDecimalRefusalBlocksLinkedDelete() =
-        checkSingleAddReceipt(""""refused":1.00""", reportedId = "B180")
-
-    @Test fun addReceiptExponentErrorBlocksLinkedDelete() =
-        checkSingleAddReceipt(""""isError":1e0""", reportedId = "B180")
-
-    @Test fun addReceiptNestedErrorAliasBlocksLinkedDelete() =
-        checkSingleAddReceipt(""""successes":[{"bill_id":"B180","is_error":10e-1}]""", reportedId = "B180")
-
-    @Test fun addReceiptBooleanRefusalBlocksLinkedDelete() =
-        checkSingleAddReceipt(""""refused":true""", reportedId = "B180")
-
-    @Test fun addReceiptZeroAndFalseVetoFlagsAllowLinkedDelete() =
-        checkSingleAddReceipt(""""refused":0.00,"isError":false,"is_error":0e0""", accepted = true)
-
-    @Test fun addReceiptAllowsRepeatedTarget() = checkSingleAddReceipt(
-        """"data":{"bill_id":"A170","writeLogId":"W170"},"bill_ids":["A170"]""", accepted = true,
-    )
-
-    @Test fun addReceiptIgnoresUnrelatedMetadata() = checkSingleAddReceipt(
-        """"id":"logID","trace":{"bill_id":"B180"},"after":{"bill_id":"A170","merchant_id":"B180"}""", accepted = true,
-    )
 
     @Test fun sensitiveReceiptsCannotConfirmOrResubmitTheSameBill() = drive {
         enqueueHandshake()

@@ -37,9 +37,16 @@ class HomeViewModelTest {
     @get:Rule val main = MainDispatcherRule()
 
     @Test fun actionsByFeatures() {
-        assertEquals(listOf(HomeAction.DATA, HomeAction.RULES, HomeAction.CATEGORY, HomeAction.CATEGORY_MAP, HomeAction.WHITELIST, HomeAction.DATA_FILTER),
-            homeActions(false, false, false))
-        assertEquals(HomeAction.entries.toList(), homeActions(true, true, true))
+        assertEquals(
+            listOf(
+                HomeAction.AI_ASSISTANT, HomeAction.DATA, HomeAction.RULES,
+                HomeAction.CATEGORY, HomeAction.CATEGORY_MAP, HomeAction.WHITELIST, HomeAction.DATA_FILTER,
+            ),
+            homeActions(false, false, false),
+        )
+        val all = homeActions(true, true, true)
+        assertEquals(HomeAction.AI_ASSISTANT, all.first())
+        assertEquals(HomeAction.entries.toList(), all)
     }
 
     @Test fun canaryOnceThenDebugOnSecondary() {

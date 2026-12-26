@@ -38,6 +38,7 @@ import net.ankio.auto.ui.screen.common.SectionLabel
 import androidx.compose.foundation.background
 
 object HomeTags {
+    const val AI_ASSISTANT = "home:ai_assistant"
     const val EXPLORE = "home:explore"
     const val LOG = "home:log"
     fun section(title: String) = "home:section:$title"
@@ -67,11 +68,17 @@ fun HomePage(
     onExplore: () -> Unit,
     onLog: () -> Unit,
     onOpenHelpDoc: () -> Unit,
+    onAiAssistant: (() -> Unit)? = null,
     cards: @Composable () -> Unit,
 ) {
     val d = AnkioTheme.design
     Column(Modifier.fillMaxSize().background(d.colors.bg)) {
         PageHeader(stringResource(R.string.app_name)) {
+            if (onAiAssistant != null) {
+                ThemeIconButton(onClick = onAiAssistant, modifier = Modifier.testTag(HomeTags.AI_ASSISTANT)) {
+                    ThemeIcon(R.drawable.ic_ai, stringResource(R.string.agent_title), tint = d.colors.accent)
+                }
+            }
             ThemeIconButton(onClick = onExplore, modifier = Modifier.testTag(HomeTags.EXPLORE)) {
                 ThemeIcon(R.drawable.ic_explore, stringResource(R.string.title_home), tint = d.colors.text)
             }

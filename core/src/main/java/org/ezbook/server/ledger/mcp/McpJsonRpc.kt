@@ -4,7 +4,6 @@ import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import java.math.BigDecimal
 
 data class McpToolInfo(
     val name: String,
@@ -25,7 +24,12 @@ class McpException(
         (kind == Kind.CONNECTION && ioFailure in setOf(IoFailure.CONNECT_TIMEOUT, IoFailure.CONNECTION_REFUSED)),
 ) : Exception(message) {
     enum class Kind { CONNECTION, AUTH, PROTOCOL, TOOL, AUDIT }
-    enum class ToolFailure { NOT_FOUND, MODIFIED, TARGET_MISMATCH, OTHER }
+    enum class ToolFailure(internal val message: String) {
+        NOT_FOUND("一木中找不到该账单，请在一木中核对"),
+        MODIFIED("账单已在一木中手动修改，请在一木中核对"),
+        TARGET_MISMATCH("一木回执与请求的账单不一致，请核对"),
+        OTHER("一木拒绝操作，请检查工具权限及账单参数"),
+    }
     enum class IoFailure { CONNECT_TIMEOUT, READ_TIMEOUT, TIMEOUT, CONNECTION_REFUSED, IO_ERROR }
 
     val reason: String get() = when {
@@ -45,26 +49,12 @@ class McpException(
 internal fun invalidResponse(): Nothing =
     throw McpException(McpException.Kind.PROTOCOL, "MCP 响应格式无效")
 
-/** 业务标量不经 Double。缺少字段、显式否定和不可信的声明必须分开处理。 */
-internal enum class McpFlag { MISSING, YES, NO, INVALID }
-
-internal fun JsonElement?.mcpFlag(
-    expected: Int = 1, countOnly: Boolean = false, singleLog: Boolean = false,
-): McpFlag {
-    if (this == null) return McpFlag.MISSING
-    if (!isJsonPrimitive) return McpFlag.INVALID
-    val text = asString.trim().lowercase()
-    if (!countOnly) when (text) {
-        "true", "yes", "是" -> return McpFlag.YES
-        "false", "no", "否" -> return McpFlag.NO
-    }
-    val number = text.toBigDecimalOrNull() ?: return McpFlag.INVALID
-    return when {
-        number.signum() == 0 -> McpFlag.NO
-        number.compareTo(BigDecimal.valueOf(expected.toLong())) == 0 -> McpFlag.YES
-        singleLog && number.compareTo(BigDecimal.ONE) == 0 -> McpFlag.YES
-        else -> McpFlag.INVALID
-    }
+private fun JsonElement?.scalar() = this?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+internal fun jsonInt(value: JsonElement?) = value.scalar()?.toIntOrNull()
+internal fun jsonBool(value: JsonElement?): Boolean? = when (value.scalar()?.lowercase()) {
+    "true", "yes", "1", "是" -> true
+    "false", "no", "0", "否" -> false
+    else -> null
 }
 
 object McpJsonRpc {
@@ -81,127 +71,93 @@ object McpJsonRpc {
     internal fun parse(raw: String): JsonObject =
         try { JsonParser.parseString(raw).asJsonObject } catch (_: Exception) { invalidResponse() }
 
-    internal fun result(
-        response: JsonObject, id: Long, verifyTarget: ((JsonObject) -> Unit)? = null,
-    ): JsonObject {
-        if (response.get("jsonrpc")?.asString != "2.0" || response.get("id")?.asString != id.toString()) {
-            invalidResponse()
-        }
-        response["error"]?.takeUnless { it.isJsonNull }?.let { error ->
-            if (!error.isJsonObject || response["result"]?.isJsonNull == false) invalidResponse()
-            val obj = error.asJsonObject
-            val code = obj["code"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
-                ?.asString?.toIntOrNull() ?: invalidResponse()
-            val message = obj["message"]
-            if (message == null || !message.isJsonPrimitive || !message.asJsonPrimitive.isString ||
-                message.asString.isBlank() || code == -32603) invalidResponse()
-            // RPC error 只表示调用失败。完整、同向的业务拒绝才能证明没有写入；
-            // 超时、内部错误或冲突回执交给持久化意图拦截，不能直接转 URI 或退款策略 B。
+    internal fun result(response: JsonObject, id: Long, verifyTarget: ((JsonObject) -> Unit)? = null): JsonObject {
+        if (response["jsonrpc"].scalar() != "2.0" || response["id"].scalar() != id.toString()) invalidResponse()
+        response["error"]?.takeUnless { it.isJsonNull }?.let {
+            if (!it.isJsonObject || response["result"]?.isJsonNull == false) invalidResponse()
+            val code = jsonInt(it.asJsonObject["code"]) ?: invalidResponse()
+            val message = it.asJsonObject["message"]
+            if (code == -32603 || message.scalar().isNullOrBlank() || !message.asJsonPrimitive.isString) invalidResponse()
             verifyTarget?.invoke(response)
             toolFailure(response, writing = true)
         }
-        val result = response.getAsJsonObject("result") ?: invalidResponse()
-        // 结构化数据仍优先。仅有错误文本块时，不能丢掉后续的冲突证据。
-        if (verifyTarget == null || !isRejected(result) || result["structuredContent"]?.isJsonNull == false) {
-            selectPayload(result)
-        }
+        val result = response["result"]?.takeIf { it.isJsonObject }?.asJsonObject ?: invalidResponse()
         verifyTarget?.invoke(result)
         return result
     }
 
-    private fun selectPayload(result: JsonObject) {
-        // MCP 结构化结果是权威数据，展示文本不得冒充操作结果或覆盖目标。
-        if (result["structuredContent"]?.isJsonNull == false) result.remove("content")
-        else if (result["content"]?.isJsonArray == true) {
-            val content = result.getAsJsonArray("content")
-            if (content.size() > 1) result.add("content", com.google.gson.JsonArray().apply { add(content[0]) })
+    // 结构化结果优先。仅在缺失时使用首段文本，展示文案不能覆盖主回执。
+    private fun selectPayload(result: JsonObject): JsonElement {
+        result["structuredContent"]?.takeUnless { it.isJsonNull }?.let { return it }
+        val part = result["content"]?.takeIf { it.isJsonArray }?.asJsonArray?.firstOrNull()
+        val text = part?.takeIf { it.isJsonObject }?.asJsonObject?.get("text").scalar() ?: return result
+        if (isRejected(result) && !text.startsWith('{')) return JsonObject().apply { addProperty("message", text) }
+        return try { JsonParser.parseString(text) } catch (_: Exception) { invalidResponse() }
+    }
+
+    internal fun fieldKey(key: String) = key.replace("_", "").replace("-", "").lowercase()
+    private val rejected = setOf("error", "failed", "failure", "rejected", "refused", "denied", "conflict", "not_found", "not found")
+    internal val completed = setOf("ok", "success", "successful", "succeeded", "done", "completed", "applied",
+        "created", "saved", "added", "updated", "deleted", "undone")
+
+    internal fun isRejected(obj: JsonObject) = obj.entrySet().any { (name, value) ->
+        when (fieldKey(name)) {
+            "success", "ok" -> !(jsonBool(value) ?: invalidResponse())
+            "iserror", "refused" -> jsonBool(value) ?: invalidResponse()
+            "failed" -> jsonBool(value) == true
+            "status" -> value.scalar()?.lowercase() in rejected
+            "error" -> value.isJsonObject || !value.scalar().isNullOrBlank() && jsonBool(value) != false
+            else -> false
         }
     }
 
-    // 只沿协议容器和结果字段下钻。判定目标和判定失败原因须检查同一组位置。
-    internal val responseFields = setOf(
-        "structuredcontent", "content", "text", "data", "result", "results", "items", "records", "rows",
-        "error", "errors", "message", "messages", "msg", "reason", "errormessage", "errortext", "detail", "details",
-        "cause", "failures", "failed", "successes", "payload",
-    )
-    internal fun fieldKey(key: String) = key.replace("_", "").replace("-", "").lowercase()
-
-    /**
-     * 汇总整个错误信封再分类。内层若有两个互相矛盾的原因，外层不能把它们当作「没有原因」忽略。
-     * 只解析错误描述和协议容器，不从备注、商户或 before/after 快照推断账单缺失。
-     */
-    internal fun classify(root: JsonObject, code: Int? = null, displayOnly: Boolean = false): McpException.ToolFailure? {
-        val reasons = mutableSetOf<McpException.ToolFailure?>()
-        fun record(text: String) {
-            val short = displayOnly && text.lowercase() in setOf("modified", "changed", "edited")
-            reasons.add(if (short) McpException.ToolFailure.MODIFIED else classification(text, code))
-        }
-        fun collect(node: JsonElement?, depth: Int) {
-            if (node == null || node.isJsonNull || reasons.size > 1) return
-            if (depth > 16) invalidResponse()
-            when {
-                node.isJsonArray -> node.asJsonArray.forEach { collect(it, depth + 1) }
-                node.isJsonObject -> {
-                    for ((key, value) in node.asJsonObject.entrySet()) {
-                        val name = fieldKey(key)
-                        when {
-                            // 字符串形式的错误位也只是状态，不能把 "0.00" 当成另一个未知错误原因。
-                            name in errorFields && value.mcpFlag() != McpFlag.INVALID -> continue
-                            name in responseFields || name == "bills" -> collect(value, depth + 1)
-                            name == "refused" && value.mcpFlag() == McpFlag.YES ||
-                                name == "status" && value.isJsonPrimitive &&
-                                value.asString.trim().lowercase() in explicitRefusal ->
-                                reasons.add(McpException.ToolFailure.OTHER)
-                        }
-                    }
-                }
-                node.isJsonPrimitive && node.asJsonPrimitive.isString -> {
-                    val text = node.asString.trim()
-                    if (text.startsWith("{") || text.startsWith("[")) {
-                        val nested = runCatching { JsonParser.parseString(text) }.getOrNull()
-                        if (nested != null) collect(nested, depth + 1) else record(text)
-                    } else if (text.isNotBlank()) record(text)
-                }
+    // 在 data 拆包覆盖同名字段之前，核对工具信封、主结果和 RPC 错误详情。
+    internal fun envelopes(root: JsonObject, writing: Boolean = true): List<JsonObject> = buildList {
+        fun collect(obj: JsonObject) {
+            if (size >= 12) invalidResponse()
+            // 超时和内部错误不证明写入失败。状态码不能当作账单缺失的原因。
+            if (writing) for ((name, value) in obj.entrySet()) {
+                if (fieldKey(name) !in outcomeFields) continue
+                if (uncertain.containsMatchIn(value.scalar().orEmpty())) invalidResponse()
+            }
+            add(obj)
+            for (name in listOf("data", "result", "error")) {
+                obj[name]?.takeIf { it.isJsonObject }?.let { collect(it.asJsonObject) }
             }
         }
-        collect(root, 0)
-        return reasons.singleOrNull()
+        collect(root)
+        val payload = selectPayload(root)
+        if (payload !== root && payload.isJsonObject) collect(payload.asJsonObject)
     }
 
-    /** 负状态只表明调用没拿到正常结果。写意图仅凭明确、一致的拒绝才可释放。 */
-    internal fun toolFailure(obj: JsonObject, writing: Boolean = false): Nothing {
-        val error = obj["error"]?.takeIf { it.isJsonObject }?.asJsonObject
-        val code = (error?.get("code") ?: obj["code"])?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()
-        val kind = classify(obj, code, displayOnly = !writing)
-        if (writing && kind == null) invalidResponse()
-        if (writing && obj.has("jsonrpc") && (code == 401 || code == 403)) {
-            throw McpException(McpException.Kind.AUTH, "MCP 授权失败", code)
-        }
-        toolFailure(kind ?: McpException.ToolFailure.OTHER, code)
-    }
+    private val uncertain = Regex("""(?i)timed?[\s_-]*out|超时|internal[\s_-]+(?:server[\s_-]+)?error|内部错误""")
+    private val messages = setOf("error", "message", "msg", "reason", "detail", "details", "cause", "data",
+        "errormessage", "errortext")
+    private val outcomeFields = messages + setOf("status", "code", "errorcode")
 
-    private fun classification(reason: String, code: Int?): McpException.ToolFailure? {
-        val text = reason.lowercase().replace('_', ' ').replace(spaces, " ")
-            .trim().trimEnd('。', '.', '!', '！')
-        return when {
-            // 只有明确指向账单的缺失才允许清除关联。未知对象和否定句必须保留本地账单。
-            code == -32603 -> null
-            refusal.matches(text) || text in protocolRejections -> McpException.ToolFailure.OTHER
-            code in setOf(-32700, -32600, -32601, -32602, 401, 403) -> null
-            missingChinese.matches(text) || missingEnglish.matches(text) -> McpException.ToolFailure.NOT_FOUND
-            modifiedBill.matches(text) -> McpException.ToolFailure.MODIFIED
-            else -> null
+    internal fun toolFailure(
+        obj: JsonObject, writing: Boolean = false, parts: List<JsonObject> = envelopes(obj, writing), conflict: Boolean = false,
+    ): Nothing {
+        val code = parts.firstNotNullOfOrNull { jsonInt(it["code"]) }
+        val reasons = parts.flatMap { it.entrySet() }
+            .filter { fieldKey(it.key) in messages && jsonBool(it.value) == null }
+            .mapNotNull { it.value.scalar()?.lowercase()?.replace('_', ' ') }
+            .map { it.replace(spaces, " ").trimEnd('。', '.', '!', '！') }.filter(String::isNotBlank)
+        if (writing && code == -32603) invalidResponse()
+        // 拒绝由协议标志确认。只有每条原因都明确指向原账单，才允许清理关联。
+        val kind = when {
+            reasons.isEmpty() || code in -32602..-32600 || code == -32700 -> McpException.ToolFailure.OTHER
+            reasons.all { missingChinese.matches(it) || missingEnglish.matches(it) } -> McpException.ToolFailure.NOT_FOUND
+            reasons.all { modifiedBill.matches(it) || !writing && it in setOf("modified", "changed", "edited") } ->
+                McpException.ToolFailure.MODIFIED
+            else -> McpException.ToolFailure.OTHER
         }
-    }
-
-    internal fun toolFailure(kind: McpException.ToolFailure, code: Int? = null): Nothing {
-        val message = when (kind) {
-            McpException.ToolFailure.NOT_FOUND -> "一木中找不到该账单，请在一木中核对"
-            McpException.ToolFailure.MODIFIED -> "账单已在一木中手动修改，请在一木中核对"
-            McpException.ToolFailure.TARGET_MISMATCH -> "一木回执与请求的账单不一致，请核对"
-            McpException.ToolFailure.OTHER -> "一木拒绝操作，请检查工具权限及账单参数"
+        if (conflict) {
+            val message = if (kind == McpException.ToolFailure.MODIFIED) "手动修改提示与写入凭证冲突" else "一木回执冲突"
+            throw McpException(McpException.Kind.PROTOCOL, "$message，请核对一木账单")
         }
-        throw McpException(McpException.Kind.TOOL, message, code, toolFailure = kind)
+        if (code == 401 || code == 403) throw McpException(McpException.Kind.AUTH, "MCP 授权失败", code)
+        throw McpException(McpException.Kind.TOOL, kind.message, code, toolFailure = kind)
     }
 
     // 缺失判定会触发删除本地数据，因此只接受完整的肯定句。不能从任意描述、依赖或缓存错误中截词。
@@ -220,85 +176,28 @@ object McpJsonRpc {
             """(?:(?:has (?:already )?been|was|is) )?(?:already )?(?:manually )?deleted)|""" +
             """(?:no such|cannot find|could not find) $SUBJECT)"""
     )
-    private val explicitRefusal = setOf("denied", "refused", "rejected")
-    private val protocolRejections = setOf("invalid request", "invalid params", "invalid parameters", "method not found", "parse error", "not found")
     private val modifiedBill = Regex(
         """(?:(?:${BILL}已(?:经)?(?:被)?(?:手动|人工)?|已(?:经)?(?:被)?(?:手动|人工))(?:修改|编辑|变更)(?:[，,]\s*(?:无法|拒绝)撤销)?|""" +
             """$SUBJECT (?:(?:has been|was|is) )?(?:manually )?(?:modified|changed|edited))"""
     )
-    private val refusal = Regex(
-        """(?:(?:操作|请求|写入|添加|新增|删除|修改|更新|撤销)?(?:被)?(?:拒绝|禁止)|权限不足|无权限|没有权限|拒绝访问|""" +
-            """(?:拒绝|不允许|禁止)(?:写入|$OPERATION)(?:$BILL)?|(?:附件|$BILL)不可删除|""" +
-            """(?:指定)?(?:账户|分类|账本|币种)不存在|(?:account|category|book|currency) not found|$SUBJECT cannot be deleted|""" +
-            """重复(?:账单|请求|操作|写入)|账单重复|账单已存在|参数错误|参数无效|无效参数|""" +
-            """(?:(?:access|permission|operation|request|write|tool|delete|update|undo) )?(?:denied|refused|rejected|forbidden|not allowed)|""" +
-            """unauthorized|insufficient permissions?|invalid (?:token|parameters?|params)|duplicate(?: bill| request| entry)?|bill already exists)"""
-    )
-
-    private val rejected = setOf("error", "failed", "failure", "rejected", "refused", "denied", "conflict", "not_found", "not found")
-    private val completed = setOf("ok", "success", "successful", "succeeded", "done", "completed", "applied")
-
-    internal fun statusOutcome(status: String?): Boolean? = when (status) {
-        in completed -> true
-        in rejected -> false
-        else -> null
-    }
-
-    private val errorFields = setOf("error", "failed", "errors", "failures")
-
-    // error 可承载错误对象或文字。标量 0/false 表示未报错，不能反向作为成功凭证。
-    internal fun veto(key: String, field: JsonElement): McpFlag = when (key) {
-        "iserror", "refused" -> field.mcpFlag()
-        in errorFields -> when {
-            key == "error" && (field.isJsonNull || field.isJsonPrimitive && field.asString.isEmpty()) -> McpFlag.MISSING
-            field.isJsonNull || field.isJsonPrimitive && field.asString.isBlank() -> McpFlag.INVALID
-            field.isJsonArray && key != "error" && field.asJsonArray.size() == 0 -> McpFlag.NO
-            !field.isJsonPrimitive -> McpFlag.YES
-            else -> field.mcpFlag().let {
-                if (it == McpFlag.INVALID && field.asJsonPrimitive.isString) McpFlag.YES else it
-            }
-        }
-        else -> McpFlag.MISSING
-    }
-
-    internal fun isRejected(obj: JsonObject): Boolean = obj.entrySet().any { (name, field) ->
-        when (val key = fieldKey(name)) {
-            "success", "ok" -> field.mcpFlag() != McpFlag.YES
-            "status" -> field.isJsonPrimitive && statusOutcome(field.asString.trim().lowercase()) == false
-            "iserror", "refused", "error" -> when (veto(key, field)) {
-                McpFlag.YES, McpFlag.INVALID -> true
-                else -> false
-            }
-            else -> false
-        }
-    }
 
     internal fun toolData(result: JsonObject, inspectEnvelope: ((JsonObject) -> Unit)? = null): JsonElement {
-        selectPayload(result)
-        if (isRejected(result)) toolFailure(result)
-        inspectEnvelope?.invoke(result)
-        val text = result["content"]?.takeIf { it.isJsonArray }?.asJsonArray?.firstOrNull()
-            ?.takeIf { it.isJsonObject }?.asJsonObject?.get("text")?.takeIf { it.isJsonPrimitive }?.asString
-        var value = result.get("structuredContent")?.takeUnless { it.isJsonNull } ?: text?.let {
-            try { JsonParser.parseString(it) } catch (_: Exception) { invalidResponse() }
-        } ?: result
-        // 外层 MCP 调用成功不代表工具业务成功。逐层检查信封，保留外层分页和写入元数据。
+        fun inspect(obj: JsonObject) {
+            if (isRejected(obj)) toolFailure(result)
+            inspectEnvelope?.invoke(obj)
+        }
+        inspect(result)
+        var payload = selectPayload(result)
         repeat(12) {
-            if (!value.isJsonObject) return value
-            val obj = value.asJsonObject
-            if (obj !== result) {
-                if (isRejected(obj)) toolFailure(result)
-                // 在同名字段被内层覆盖之前逐层收集声明，分页冲突不允许被静默覆盖。
-                inspectEnvelope?.invoke(obj)
-            }
-            val data = obj["data"]?.takeUnless { it.isJsonNull } ?: return obj
-            if (data.isJsonArray) return obj
+            if (!payload.isJsonObject) return payload
+            val obj = payload.asJsonObject
+            if (obj !== result) inspect(obj)
+            val data = obj["data"]?.takeUnless { it.isJsonNull || it.isJsonArray } ?: return obj
             if (!data.isJsonObject) return data
-            val nested = data.asJsonObject
-            for ((key, item) in obj.entrySet()) {
-                if (key != "data" && !nested.has(key)) nested.add(key, item)
+            for ((key, value) in obj.entrySet()) {
+                if (key != "data" && !data.asJsonObject.has(key)) data.asJsonObject.add(key, value)
             }
-            value = nested
+            payload = data
         }
         invalidResponse()
     }

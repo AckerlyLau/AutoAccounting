@@ -50,7 +50,7 @@ object AiAssistantPrefs {
 
     fun controller(
         store: PrefStore, openAiConfig: () -> Unit, defaults: Map<String, String> = promptDefaults,
-        openChat: () -> Unit = {}, openAgentConfig: () -> Unit = {},
+        openChat: () -> Unit = {},
     ): PrefsController {
         val available = { store.bool("featureAiAvailable") }
         fun feature(key: String, icon: Int, title: Int, summary: Int) =
@@ -64,15 +64,11 @@ object AiAssistantPrefs {
             enabled = available,
         )
         return PrefsController(listOf(
-            PrefSection(R.string.setting_ai_config, listOf(
+            PrefSection(R.string.agent_title, listOf(
                 ClickPref("aiConfig", R.drawable.ic_ai, R.string.setting_ai_config,
                     { it.getString(R.string.setting_ai_config_summary) }, openAiConfig),
-            )),
-            PrefSection(R.string.agent_title, listOf(
                 ClickPref("agentOpen", R.drawable.ic_ai, R.string.agent_open,
                     { it.getString(R.string.agent_privacy) }, openChat),
-                ClickPref("agentConfig", R.drawable.ic_ai, R.string.agent_config,
-                    { it.getString(R.string.agent_custom_note) }, openAgentConfig),
             )),
             PrefSection(R.string.setting_ai, listOf(
                 SwitchPref("featureAiAvailable", R.drawable.ic_ai, R.string.setting_ai_feature_available,

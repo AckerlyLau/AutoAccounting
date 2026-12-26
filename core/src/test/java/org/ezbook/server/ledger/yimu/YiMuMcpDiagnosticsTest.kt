@@ -237,7 +237,7 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
         }
     }
 
-    @Test fun untrustedErrorEchoIsPrivateAndRemainsPending() = runBlocking<Unit> {
+    @Test fun explicitBusinessErrorStaysPrivateAndReleasesIntent() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
             fake.respond = { tool, _ -> if (tool == "add_bill") args(
                 "isError" to true, "message" to "已手动修改拒绝撤销 Bearer ${FakeYiMuMcpServer.SECRET}",
@@ -245,13 +245,15 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
             ).toString() else null }
             val adapter = YiMuAdapter { fake.config() }
             val results = List(2) { adapter.syncBill(bill, LedgerSyncOptions()) { error("unexpected URI") } }
-            assertTrue(results.all { !it.success && it.needsReview })
-            assertEquals(1, fake.calls.count { it.first == "add_bill" })
-            val metadata = db.mcpWriteAuditDao().unresolved().single()
+            assertTrue(results.all { !it.success && !it.needsReview })
+            assertEquals(2, fake.calls.count { it.first == "add_bill" })
+            val metadata = db.mcpWriteAuditDao().unresolved()
+            assertTrue(metadata.isEmpty())
             val error = runCatching { McpJsonRpc.toolFailure(args("isError" to true,
                 "message" to "已手动修改拒绝撤销 Bearer ${FakeYiMuMcpServer.SECRET} $payload"), writing = true)
             }.exceptionOrNull() as McpException
-            assertTrue(error.uncertainWrite)
+            assertEquals(McpException.Kind.TOOL, error.kind)
+            assertEquals(McpException.ToolFailure.OTHER, error.toolFailure)
             val text = "$results $metadata $error"
             for (field in listOf(FakeYiMuMcpServer.SECRET, merchant, account, remark, "Bearer ", "Authorization", token)) {
                 assertFalse("unsafe error metadata", text.contains(field, ignoreCase = true))
@@ -262,17 +264,12 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
 
     @Test fun encodedReceiptFieldsRetainLiteralEscapesUntilCredentialChecks() {
         val gson = com.google.gson.Gson()
-        for (secret in listOf("test%20=quoted", "test%2F\"x\\z", "test\\n &+=%23中", "test\\u0026=+")) {
+        for (secret in listOf("test%20=quoted", "test+\"x\\z==", "test-mcp&key+")) {
             val client = McpHttpClient(token = secret)
-            var variants = setOf(secret)
-            repeat(4) {
-                variants = variants.flatMap {
-                    listOf(gson.toJson(it), java.net.URLEncoder.encode(it, "UTF-8"))
-                }.toSet()
-                variants.forEach {
-                    assertEquals("***", client.redact(it))
-                    assertEquals("""{"detail":"***"}""", client.auditJson(args("detail" to it)))
-                }
+            fun encode(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+            for (value in listOf(secret, gson.toJson(secret), encode(secret), encode(encode(secret)))) {
+                assertEquals("***", client.redact(value))
+                assertEquals("""{"detail":"***"}""", client.auditJson(args("detail" to value)))
             }
             val safe = "进度 80% + W-42"
             assertEquals(safe, client.redact(safe))

@@ -144,15 +144,10 @@ abstract class YiMuWrites internal constructor(
             "add_bill", "add_transfer" -> listOf(params)
             else -> emptyList()
         }
-        val targets = when {
-            params.has("id") -> setOf(params.str("id"))
-            params.has("ids") -> params.items("ids").map { it.asString }.toSet()
-            else -> emptySet()
-        }
         // 退款首步在发包锁内核实原单。预检读失败前不登记写入，更不能当作拒删。
         val refundId = prepareRefund?.invoke() ?: 0L
-        val intent = WriteIntent(binding, action, localBillId, targets, refundId)
-        val proof = YiMuWriteTarget.forWrite(params, action)
+        val proof = YiMuWriteTarget(params, action)
+        val intent = WriteIntent(binding, action, localBillId, proof.targets, refundId)
         val data = try {
             transport.callChecked(action, params, beforeSend = {
                 if (isCurrent?.invoke() == false) {
@@ -162,10 +157,7 @@ abstract class YiMuWrites internal constructor(
                 currentCoroutineContext().ensureActive()
             }, verifyTarget = proof::check)
         } catch (e: McpException) {
-            val batch = proof.writeLogId.takeIf { proof.partialBatch && trustedId(it, inputs) }
-            if (batch != null && e.toolFailure == McpException.ToolFailure.TARGET_MISMATCH) {
-                intent.finish(batch) { insertReceipt(action, localBillId, batch) }
-            } else intent.onFailure(e)
+            intent.onFailure(e)
             throw e
         }
 

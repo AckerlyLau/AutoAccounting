@@ -98,6 +98,7 @@ class HomeTabPage : ComposePage() {
         val nav = appNav()
         HomePage(
             viewModel,
+            onAiAssistant = { nav.navigate(R.id.aiAssistantChatPage) },
             onExplore = {
                 PrefManager.introIndex = 0
                 startActivity(Intent(requireContext(), MainActivity::class.java))
@@ -131,10 +132,7 @@ class HomeTabPage : ComposePage() {
             }
             val icon = remember(tick, adapter.pkg) { AppUtils.get(adapter.pkg)?.icon?.toBitmap()?.asImageBitmap() }
             val actions = remember(tick) { homeActions(PrefManager.featureMultiBook, PrefManager.featureAssetManage, PrefManager.featureTag) }
-            HomeSection(stringResource(R.string.home_section_shortcuts),
-                action = stringResource(R.string.agent_title),
-                onAction = { nav.navigate(R.id.aiAssistantChatPage) },
-            ) {
+            HomeSection(stringResource(R.string.home_section_shortcuts)) {
                 HomeQuickGrid(actions) { a -> onAction(a) }
             }
             val switchTab = net.ankio.auto.ui.screen.home.LocalTabSwitcher.current
@@ -182,6 +180,7 @@ class HomeTabPage : ComposePage() {
     private fun onAction(a: HomeAction) {
         val nav = appNav()
         when (a) {
+            HomeAction.AI_ASSISTANT -> nav.navigate(R.id.aiAssistantChatPage)
             HomeAction.DATA -> nav.navigate(R.id.dataPage)
             HomeAction.RULES -> nav.navigate(R.id.rulePage)
             HomeAction.BOOKS -> nav.navigate(R.id.bookPage)

@@ -332,7 +332,10 @@
 
     <string name="setting_title_ai_config">AI 配置</string>
     <string name="setting_ai_config">AI 配置</string>
-    <string name="setting_ai_config_summary">配置 AI 模型和 API 设置</string>
+    <string name="setting_ai_config_summary">配置共用模型与 AI 账务助手选项</string>
+    <string name="ai_config_base">基础 AI 配置</string>
+    <string name="ai_config_shared_note">识账、分类、月度总结与 AI 账务助手默认共用此配置。</string>
+    <string name="agent_options">AI 账务助手选项</string>
     <string name="setting_ai_feature_available">启用 AI 功能</string>
     <string name="setting_ai_feature_available_summary">AI 功能总开关，关闭后将禁用识别与分析</string>
     <string name="ai_test_connection">测试连接</string>
@@ -346,7 +349,7 @@
     <string name="setting_backup_to_local_summary">导出数据到本地文件</string>
     <string name="setting_restore_from_local">从本地恢复</string>
     <string name="setting_restore_from_local_summary">从本地文件导入数据</string>
-    <string name="setting_category_auto_backup">自动备份</string>
+    <string name="setting_category_auto_backup">备份设置</string>
     <string name="setting_category_webdav_backup">WebDAV 备份</string>
     <string name="setting_use_webdav_replace_local">使用 WebDAV 取代本地备份</string>
     <string name="setting_use_webdav_replace_local_summary">启用后，自动备份将使用 WebDAV 而不是本地存储</string>
@@ -1064,7 +1067,7 @@
     <string name="switch_transfer_direction">切换转账方向</string>
     <string name="approximate_rate_format">≈ %1$s %2$s</string>
     <string name="delete_data_count">删除（%d）</string>
-    <string name="setting_bill_export_category">账单导出</string>
+    <string name="setting_bill_export_category">账单定时导出（NAS）</string>
     <string name="setting_bill_export_enabled">同步账单到 NAS</string>
     <string name="setting_bill_export_enabled_summary">每小时只读导出，不修改记账同步队列</string>
     <string name="setting_bill_export_url">NAS 接收地址</string>
@@ -1183,13 +1186,13 @@
     <string name="yimu_lan">切换到本机地址</string>
     <string name="yimu_lan_note">配置使用了局域网 IP。若一木和本应用在同一设备上，建议改用 %1$s。</string>
     <string name="yimu_invalid">请检查地址和令牌。地址只支持本机或局域网 HTTP(S)，不能包含登录信息、查询参数或片段。</string>
-    <string name="yimu_routing">写入与降级</string>
+    <string name="yimu_routing">写入与缓存</string>
     <string name="yimu_silent">优先 MCP 静默记账</string>
     <string name="yimu_fallback">MCP 不可达时自动降级 URL Scheme</string>
     <string name="yimu_fallback_note">关闭后，连接失败的账单保留在待同步列表。</string>
     <string name="yimu_refund_category">退款收入分类</string>
     <string name="yimu_refund_tag">退款标签</string>
-    <string name="yimu_operations">连接与数据</string>
+    <string name="yimu_operations">数据管理</string>
     <string name="yimu_probe">测试连接并探测工具</string>
     <string name="yimu_probe_ok">已连接。可用能力为 %1$s</string>
     <string name="yimu_none">未检测到可用工具</string>
@@ -1298,10 +1301,10 @@
 
     <string name="agent_title">AI 账务助手</string>
     <string name="agent_open">打开 AI 账务助手</string>
-    <string name="agent_config">AI 助手模型配置</string>
+    <string name="agent_config">@string/setting_ai_config</string>
     <string name="agent_tune">AI 帮我调</string>
     <string name="agent_privacy">发送后，所选模型可按需读取财务统计、脱敏账单样本、规则和目录。查账和巡检只读，修改规则需你勾选确认。</string>
-    <string name="agent_custom">使用独立强模型</string>
+    <string name="agent_custom">使用独立模型</string>
     <string name="agent_custom_note">关闭时复用记账 AI 的服务、地址、密钥和模型。助手的思考与工具设置独立生效。</string>
     <string name="agent_model">模型名称</string>
     <string name="agent_shared">复用记账 AI</string>
@@ -1310,7 +1313,7 @@
     <string name="agent_endpoint">API 地址</string>
     <string name="agent_endpoint_note">留空使用服务商默认地址，自定义接口请填入完整基础地址。</string>
     <string name="agent_key">助手 API 密钥</string>
-    <string name="agent_key_note">仅保存在本机，包含在手动备份中</string>
+    <string name="agent_key_note">仅保存在本机，不随备份迁移</string>
     <string name="agent_default_model">使用服务商默认模型</string>
     <string name="agent_request">推理与工具</string>
     <string name="agent_temperature">温度（0.0–1.5）</string>
@@ -1319,8 +1322,8 @@
     <string name="agent_mode">工具调用方式</string>
     <string name="agent_auto">自动检测</string>
     <string name="agent_native">优先使用原生工具</string>
-    <string name="agent_probe">测试连通性与工具能力</string>
-    <string name="agent_probe_note">只发送测试指令，结果按地址和模型缓存</string>
+    <string name="agent_probe">探测助手连接与工具能力</string>
+    <string name="agent_probe_note">按当前填写的配置探测，不保存基础配置。工具能力按地址和模型缓存。</string>
     <string name="agent_native_ok">连接成功，支持原生工具调用</string>
     <string name="agent_react_ok">连接成功，将使用 JSON ReAct</string>
     <string name="agent_connection_error">助手请求失败，请检查模型配置与网络</string>

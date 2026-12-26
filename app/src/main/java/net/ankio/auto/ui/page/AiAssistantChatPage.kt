@@ -28,7 +28,7 @@ class AiAssistantChatPage : ComposePage() {
             val tab = MappingTab.entries.firstOrNull { it.name == arguments?.getString("mapping") }
             vm.refresh(if (tab == null) "" else getString(R.string.agent_mapping_prompt, getString(tab.title)))
         }
-        AgentChatScreen(vm, ::navigateUp) { appNav().navigate(R.id.aiAgentConfigPage) }
+        AgentChatScreen(vm, ::navigateUp) { appNav().navigate(R.id.aiConfigPage) }
     }
 
     companion object {

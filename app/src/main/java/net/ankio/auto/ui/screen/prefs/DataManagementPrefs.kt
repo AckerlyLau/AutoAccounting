@@ -98,16 +98,6 @@ object DataManagementPrefs {
             ClickPref(key, icon, title, { it.getString(summary) }, action, enabled)
 
         return PrefsController(listOf(
-            PrefSection(R.string.setting_bill_export_category, listOf(
-                SwitchPref("bill_export_enabled", R.drawable.ic_sync, R.string.setting_bill_export_enabled, R.string.setting_bill_export_enabled_summary,
-                    exportOn, { store.setBool("bill_export_enabled", it); fx.exportToggled() }),
-                text("bill_export_url", R.drawable.ic_open_in_new, R.string.setting_bill_export_url, R.string.setting_bill_export_url_summary,
-                    "https://example.invalid/autoaccounting/v1/bills", false, exportOn),
-                text("bill_export_token", R.drawable.ic_lock, R.string.setting_bill_export_token, R.string.setting_bill_export_token_summary,
-                    "Bearer token", true, exportOn),
-                click("bill_export_test", R.drawable.ic_sync, R.string.setting_bill_export_test, R.string.setting_bill_export_test_summary,
-                    fx::testExport, { exportOn() && !fx.exportTesting }),
-            )),
             PrefSection(R.string.setting_category_auto_backup, listOf(
                 SwitchPref("backup_encrypt", R.drawable.ic_lock, R.string.backup_encrypt, R.string.backup_key_info,
                     { store.bool("backup_encrypt") }, {
@@ -145,6 +135,16 @@ object DataManagementPrefs {
                 text("setting_webdav_password", R.drawable.ic_lock, R.string.setting_webdav_password, R.string.setting_webdav_password_summary, "", true, davOn),
                 click("backupToWebdav", R.drawable.setting2_icon_to_local, R.string.setting_backup_to_webdav, R.string.setting_backup_to_webdav_summary, fx::backupWebdav, davOn),
                 click("restoreFromWebdav", R.drawable.setting2_icon_from_local, R.string.setting_restore_from_webdav, R.string.setting_restore_from_webdav_summary, fx::restoreWebdav, davOn),
+            )),
+            PrefSection(R.string.setting_bill_export_category, listOf(
+                SwitchPref("bill_export_enabled", R.drawable.ic_sync, R.string.setting_bill_export_enabled, R.string.setting_bill_export_enabled_summary,
+                    exportOn, { store.setBool("bill_export_enabled", it); fx.exportToggled() }),
+                text("bill_export_url", R.drawable.ic_open_in_new, R.string.setting_bill_export_url, R.string.setting_bill_export_url_summary,
+                    "https://example.invalid/autoaccounting/v1/bills", false, exportOn),
+                text("bill_export_token", R.drawable.ic_lock, R.string.setting_bill_export_token, R.string.setting_bill_export_token_summary,
+                    "Bearer token", true, exportOn),
+                click("bill_export_test", R.drawable.ic_sync, R.string.setting_bill_export_test, R.string.setting_bill_export_test_summary,
+                    fx::testExport, { exportOn() && !fx.exportTesting }),
             )),
         ))
     }

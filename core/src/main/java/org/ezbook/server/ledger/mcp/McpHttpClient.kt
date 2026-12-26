@@ -41,12 +41,9 @@ class McpHttpClient private constructor(
             """(?i)\b(?:bearer\s+|(?:authorization|access_token|api_key|token)\s*["']?\s*[:=])"""
         )
 
-        internal fun redactCredential(value: String, token: String): String =
-            redactCredential(value, org.ezbook.server.log.credentialForms(token))
-
-        private fun redactCredential(value: String, forms: Set<String>): String {
+        internal fun redactCredential(value: String, token: String): String {
             val sensitive = containsSensitiveText(value) { text ->
-                credential.containsMatchIn(text) || forms.any { it in text }
+                credential.containsMatchIn(text) || token.isNotBlank() && token in text
             }
             return if (sensitive) "***" else value
         }
@@ -115,8 +112,7 @@ class McpHttpClient private constructor(
     @Volatile private var version: String? = null
     @Volatile private var initialization: JsonObject? = null
 
-    private val credentials = org.ezbook.server.log.credentialForms(token)
-    internal fun redact(value: String): String = redactCredential(value, credentials)
+    internal fun redact(value: String): String = redactCredential(value, token)
 
     // 先脱敏后序列化，避免 JSON 转义让含引号或反斜线的凭证漏过替换。
     internal fun auditJson(value: JsonElement?): String {

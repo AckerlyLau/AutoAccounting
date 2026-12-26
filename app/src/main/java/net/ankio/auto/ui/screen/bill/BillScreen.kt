@@ -59,6 +59,7 @@ import org.ezbook.server.db.model.BillInfoModel
 object BillTags {
     const val SEARCH = "bill:search"
     const val SYNC = "bill:sync"
+    const val MCP_AUDIT = "bill:mcpAudit"
     const val CLEAR = "bill:clear"
     fun chip(key: String) = "bill:chip:$key"
 }
@@ -75,6 +76,7 @@ fun BillScreen(
     onPickMonth: () -> Unit,
     onSync: () -> Unit,
     prefs: BillRowPrefs = BillRowPrefs(),
+    onMcpAudit: (() -> Unit)? = null,
 ) {
     val colors = AnkioTheme.colorScheme
     ListPage(stringResource(R.string.title_order), onBack, actions = {
@@ -84,6 +86,11 @@ fun BillScreen(
         }
         ThemeIconButton(onClick = onSync, modifier = Modifier.testTag(BillTags.SYNC)) {
             ThemeIcon(R.drawable.ic_sync2, stringResource(R.string.item_sync), tint = colors.onSurface)
+        }
+        if (onMcpAudit != null) {
+            ThemeIconButton(onClick = onMcpAudit, modifier = Modifier.testTag(BillTags.MCP_AUDIT)) {
+                ThemeIcon(R.drawable.ic_history, stringResource(R.string.yimu_audit), tint = colors.onSurface)
+            }
         }
         ThemeIconButton(onClick = vm::requestClear, modifier = Modifier.testTag(BillTags.CLEAR)) {
             ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.item_clear), tint = colors.onSurface)

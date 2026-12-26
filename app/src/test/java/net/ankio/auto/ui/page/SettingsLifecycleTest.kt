@@ -1,19 +1,33 @@
 package net.ankio.auto.ui.page
 
 import android.app.LocaleManager
+import android.os.Bundle
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.work.testing.WorkManagerTestInitHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
-import androidx.compose.ui.test.hasScrollAction
-import androidx.compose.ui.test.junit4.createComposeRule
+import net.ankio.auto.R
 import net.ankio.auto.http.license.ActivateAPI
 import net.ankio.auto.storage.CacheManager
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
+import net.ankio.auto.ui.nav.AppNavigator
+import net.ankio.auto.ui.nav.NavDest
+import net.ankio.auto.ui.nav.NavRegistry
+import net.ankio.auto.ui.page.settings.AIAssistantPreferencePage
+import net.ankio.auto.ui.page.settings.AiConfigPage
 import net.ankio.auto.ui.page.settings.SystemPreferencePage
 import net.ankio.auto.ui.page.settings.UiSettingsPage
+import net.ankio.auto.ui.page.settings.YiMuMcpPage
+import net.ankio.auto.ui.screen.bill.BillTags
+import net.ankio.auto.ui.screen.bill.LedgerTestServer
+import net.ankio.auto.ui.screen.common.BackTopBarTags
 import net.ankio.auto.ui.screen.intro.ai.AiTestResult
 import net.ankio.auto.ui.screen.intro.ai.AiViewModel
+import net.ankio.auto.ui.screen.prefs.PrefsTags
 import net.ankio.auto.ui.screen.setting.SettingViewModel
 import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.MockResponse
@@ -31,6 +45,109 @@ import org.robolectric.util.ReflectionHelpers.getField
 @Config(sdk = [35], application = TestApp::class)
 class SettingsLifecycleTest : AppServerTestBase() {
     @get:Rule val compose = createComposeRule()
+
+    private var destination = 0
+    private var returned = false
+    private val nav = object : AppNavigator {
+        override fun navigate(dest: Int, args: Bundle?) { destination = dest }
+        override fun back() { returned = true }
+    }
+
+    private fun item(key: String) = compose.onNodeWithTag(PrefsTags.item(key))
+
+    @Test fun assistantSettingsLinkToOneConfigAndChatEvenWhenAiIsOff() {
+        PrefManager.featureAiAvailable = false
+        val page = AIAssistantPreferencePage()
+        compose.setContent { page.Render(nav) }
+        item("agentConfig").assertDoesNotExist()
+        item("aiConfig").performClick()
+        assertEquals(R.id.aiConfigPage, destination)
+        for (id in listOf(destination, R.id.aiAgentConfigPage)) {
+            assertTrue((NavRegistry.destOf(id) as NavDest.Page).create() is AiConfigPage)
+        }
+        item("agentOpen").performClick()
+        assertEquals(R.id.aiAssistantChatPage, destination)
+    }
+
+    @Test fun unifiedPageSavesOnlyTheBaseConfigurationThatPassedTesting() {
+        PrefManager.agentUseCustomModel = true
+        PrefManager.agentApiModel = "separate"
+        PrefManager.apiProvider = "ChatGPT"
+        PrefManager.apiUri = license.url("/").toString()
+        PrefManager.apiModel = "previous"
+        PrefManager.featureAiAvailable = false
+        val page = AiConfigPage()
+        compose.setContent { page.Render(nav) }
+        val vm = compose.runOnIdle { ViewModelProvider(page.requireActivity())[AiViewModel::class.java] }
+        fun awaitLoad() = drive { withTimeout(5000) { while (vm.isLoading) delay(10) } }
+        awaitLoad()
+        assertEquals(license.url("/").toString(), vm.apiUri)
+        compose.runOnIdle { vm.updateModel("tested") }
+        license.enqueue(MockResponse().setHeader("Content-Type", "application/json")
+            .setBody("""{"choices":[{"message":{"role":"assistant","content":"OK"}}]}"""))
+        compose.onNodeWithText(app.getString(R.string.ai_test_text)).performScrollTo().performClick()
+        awaitLoad()
+        assertTrue(vm.testResult is AiTestResult.Success)
+        compose.runOnIdle { vm.updateModel("untested") }
+        compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        assertTrue(returned)
+        assertTrue(PrefManager.featureAiAvailable)
+        assertEquals("tested", PrefManager.apiModel)
+        assertEquals("separate", PrefManager.agentApiModel)
+    }
+
+    @Test fun yimuGroupsAndAvailabilityFollowTheSwitchImmediately() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        PrefManager.yimuMcpEnabled = false
+        PrefManager.yimuSyncWorkEnabled = false
+        PrefManager.yimuMcpSilentWrite = false
+        val page = YiMuMcpPage()
+        compose.setContent { page.Render(nav) }
+        val order = listOf("loopback", "probe", "bind", "silent", "fallback", "localBillCacheDays", "sentinel")
+        val positions = order.map { item(it).fetchSemanticsNode().positionInRoot.y }
+        assertTrue(positions.zipWithNext().all { (first, second) -> first < second })
+        val dependent = listOf("probe", "bind", "silent", "fallback", "localBillCacheDays", "sentinel", "pay",
+            "open", "worker", "mode", "reviews", "pull", "refundAi", "strategy", "done", "partial",
+            "refundCategory", "refundTag", "sync")
+        for (key in dependent) item(key).assertIsNotEnabled()
+        for (key in listOf("enabled", "paste", "endpoint", "token", "loopback", "import", "audit")) {
+            item(key).assertIsEnabled()
+        }
+        item("silent").performScrollTo().performClick()
+        assertFalse(PrefManager.yimuMcpSilentWrite)
+        item("enabled").performScrollTo().performClick()
+        for (key in dependent) item(key).assertIsEnabled()
+        item("hours").assertIsNotEnabled()
+        item("worker").performScrollTo().performClick()
+        item("hours").assertIsEnabled()
+        item("silent").performScrollTo().performClick()
+        assertTrue(PrefManager.yimuMcpSilentWrite)
+        item("enabled").performScrollTo().performClick()
+        item("hours").assertIsNotEnabled()
+        item("probe").assertIsNotEnabled()
+        item("audit").performScrollTo().performClick()
+        assertEquals(R.id.mcpAuditPage, destination)
+    }
+
+    @Test fun billsExposeAuditOnlyForTheActiveYiMuLedgerAndRefreshOnReturn() {
+        LedgerTestServer(license)
+        PrefManager.yimuMcpEnabled = false
+        val page = BillPage()
+        compose.setContent { page.Render(nav) }
+        val audit = compose.onNodeWithTag(BillTags.MCP_AUDIT)
+        audit.assertDoesNotExist()
+        compose.runOnIdle {
+            PrefManager.yimuMcpEnabled = true
+            page.onResume()
+        }
+        audit.assertIsDisplayed().assertContentDescriptionEquals(app.getString(R.string.yimu_audit)).performClick()
+        assertEquals(R.id.mcpAuditPage, destination)
+        compose.runOnIdle {
+            PrefManager.bookApp = "other.test.book"
+            page.onResume()
+        }
+        audit.assertDoesNotExist()
+    }
 
     @Test fun detachedSettingsStillReportsActivationFailure() {
         val visible = mutableStateOf(true)

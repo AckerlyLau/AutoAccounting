@@ -140,7 +140,7 @@ class LedgerBillPageTest : AppServerTestBase() {
         assertTrue(runBlocking { BillAPI.range().isEmpty() })
     }
 
-    private fun editWithDecimalFlag(onList: String, onRead: String, accepted: Boolean) {
+    private fun editWithExclusionFlag(onList: String, onRead: String, accepted: Boolean) {
         val row = ledger.rows
         ledger.rows = row.replace("}]", ",$onList}]")
         openPage()
@@ -164,11 +164,11 @@ class LedgerBillPageTest : AppServerTestBase() {
         assertTrue(drive { BillAPI.range().isEmpty() })
     }
 
-    @Test fun decimalFlagAllowsEquivalentRemoteEdit() =
-        editWithDecimalFlag(""""is_excluded":"1.00"""", """"excluded":1""", accepted = true)
+    @Test fun equivalentExclusionFlagAllowsRemoteEdit() =
+        editWithExclusionFlag(""""is_excluded":true""", """"excluded":1""", accepted = true)
 
-    @Test fun decimalFlagBlocksChangedRemoteEdit() =
-        editWithDecimalFlag(""""is_excluded":"1.00"""", """"is_excluded":0""", accepted = false)
+    @Test fun changedExclusionFlagBlocksRemoteEdit() =
+        editWithExclusionFlag(""""is_excluded":true""", """"is_excluded":0""", accepted = false)
 
     @Test fun recentUsesFreshRemoteRowsAndAlwaysKeepsLocalQueue() {
         cacheLocal()

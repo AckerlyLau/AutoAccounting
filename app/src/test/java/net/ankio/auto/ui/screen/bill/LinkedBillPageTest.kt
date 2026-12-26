@@ -135,11 +135,11 @@ class LinkedBillPageTest : AppServerTestBase() {
         assertTrue("remote1" in ledger.updated)
     }
 
-    @Test fun linkedDeleteDecimalRefusalPreservesConfirmedBill() = checkDeleteAfterSync("1.00", refused = true)
+    @Test fun linkedDeleteRefusalWithReceiptPreservesConfirmedBill() = checkDeleteAfterSync(refused = true)
 
-    @Test fun linkedDeleteDecimalZeroRemovesConfirmedBill() = checkDeleteAfterSync("0.00", refused = false)
+    @Test fun linkedDeleteSuccessRemovesConfirmedBill() = checkDeleteAfterSync(refused = false)
 
-    private fun checkDeleteAfterSync(flag: String, refused: Boolean) {
+    private fun checkDeleteAfterSync(refused: Boolean) {
         PrefManager.yimuMcpSilentWrite = true
         respond("""{"success":true,"write_log_id":"W170","bill_id":"A170"}""")
         val saved = drive {
@@ -152,7 +152,7 @@ class LinkedBillPageTest : AppServerTestBase() {
         assertEquals("W170", receipt.writeLogId)
         assertEquals("A170", receipt.remoteBillId)
         ledger.rows = """[{"id":"A170","time":${saved.time},"type":"expense","amount":${saved.money}}]"""
-        respond("""{"write_log_id":"D42","bill_id":"A170","refused":$flag}""")
+        respond("""{"write_log_id":"D42","bill_id":"A170","refused":$refused}""")
         confirmDelete(linked = true, localId = saved.id)
         val failures = listOf(R.string.yimu_delete_failed, R.string.yimu_delete_denied).map(app::getString)
         await { ShadowToast.getTextOfLatestToast() in failures || runBlocking { BillAPI.get(saved.id) == null } }
@@ -204,11 +204,11 @@ class LinkedBillPageTest : AppServerTestBase() {
 
     @Test fun conflictingStatusNeverClearsBillAsAlreadyDeleted() {
         respond("""{"status":"success","data":{"success":false,"message":"bill not found"}}""")
-        assertRefusedDeletion()
+        assertRefusedDeletion(needsReview = true)
     }
 
-    @Test fun nestedRejectionOverridesOuterDeleteSuccess() {
-        respond("""{"write_log_id":"D04","success":true,"data":[{"bill_id":"remote1","success":false}]}""")
+    @Test fun bareNotFoundDoesNotProveTheBillWasDeleted() {
+        respond("""{"success":false,"message":"not found"}""")
         assertRefusedDeletion()
     }
 
@@ -217,9 +217,11 @@ class LinkedBillPageTest : AppServerTestBase() {
         assertRefusedDeletion()
     }
 
-    private fun assertRefusedDeletion() {
+    private fun assertRefusedDeletion(needsReview: Boolean = false) {
         confirmDelete(true)
-        await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.yimu_delete_denied) }
+        val reason = if (needsReview) R.string.yimu_delete_failed else R.string.yimu_delete_denied
+        await { ShadowToast.getTextOfLatestToast() == app.getString(reason) }
+        assertEquals(if (needsReview) 1 else 0, drive { db.mcpWriteAuditDao().unresolved().size })
         compose.onNodeWithTag(BillRowTags.row(row.id)).assertExists()
         assertEquals(row, runBlocking { BillAPI.get(row.id) })
         assertNotNull(runBlocking { YiMuMcpAPI.activeWrite(row.id) })

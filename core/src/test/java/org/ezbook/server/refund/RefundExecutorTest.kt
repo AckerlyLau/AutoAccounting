@@ -92,11 +92,11 @@ class RefundExecutorTest : CoreTestBase() {
     @Test fun conflictingRefundIncomeTargetsKeepTagAuditAndStopBeforeAnotherAdd() =
         conflictingRefundIncome(""""after":{"id":"B"}""")
 
-    @Test fun conflictingIncomeSummaryCannotApplyOrUndoARefund() =
-        conflictingRefundIncome(""""after_summary":{"bill_id":"B"}""")
+    @Test fun pendingRefundIncomeRequiresReviewBeforeAnyRetry() =
+        conflictingRefundIncome(""""status":"pending"""")
 
-    @Test fun conflictingIncomeSuccessRowCannotApplyOrUndoARefund() =
-        conflictingRefundIncome(""""successes":[{"remote_id":"B"}]""")
+    @Test fun partiallyFailedRefundIncomeCannotBeMarkedAsApplied() =
+        conflictingRefundIncome(""""failed_count":1""")
 
     private fun conflictingRefundIncome(fields: String) = runBlocking<Unit> {
         db.externalBillDao().insert(origin)

@@ -158,17 +158,12 @@ class YiMuMcpPage : PrefsPage() {
 
     override fun createController(): PrefsController {
         val available = { !busy }
+        val mcp = { !busy && PrefManager.yimuMcpEnabled }
         val icon = R.drawable.ic_sync
         return PrefsController(listOf(
             PrefSection(R.string.yimu_connection, listOf(
                 SwitchPref("enabled", icon, R.string.yimu_enabled, R.string.yimu_enabled_note,
                     { PrefManager.yimuMcpEnabled }, { PrefManager.yimuMcpEnabled = it; probeResult = null; configureSync() }, available),
-                ChoicePref("localBillCacheDays", icon, R.string.yimu_cache_days, { ctx ->
-                    listOf(7, 30).map { ctx.getString(R.string.yimu_days, it) to it.toString() }
-                }, { PrefManager.localBillCacheDays.toString() }, {
-                    PrefManager.localBillCacheDays = it.toInt()
-                    net.ankio.auto.App.pruneBillCache()
-                }, available, summaryRes = R.string.yimu_cache_note),
                 TextPref("paste", icon, R.string.yimu_paste, { it.getString(R.string.yimu_paste_note) },
                     { "" }, ::paste, multiLine = true, enabled = available),
                 TextPref("endpoint", icon, R.string.yimu_url, { PrefManager.yimuMcpUrl },
@@ -182,59 +177,65 @@ class YiMuMcpPage : PrefsPage() {
                     }, enabled = available, password = true),
                 SwitchPref("loopback", R.drawable.ic_lock, R.string.yimu_loopback, R.string.yimu_loopback_note,
                     { PrefManager.yimuMcpLoopbackOnly }, { PrefManager.yimuMcpLoopbackOnly = it; probeResult = null }, available),
+                ClickPref("probe", icon, R.string.yimu_probe, { if (busy) it.getString(R.string.loading) else probeResult },
+                    ::probe, mcp),
+                ClickPref("bind", icon, R.string.yimu_confirm_binding, { it.getString(R.string.yimu_binding_note) },
+                    { confirmBinding = true }, mcp),
             )),
             PrefSection(R.string.yimu_routing, listOf(
                 SwitchPref("silent", icon, R.string.yimu_silent, null,
-                    { PrefManager.yimuMcpSilentWrite }, { PrefManager.yimuMcpSilentWrite = it }, available),
+                    { PrefManager.yimuMcpSilentWrite }, { PrefManager.yimuMcpSilentWrite = it }, mcp),
                 SwitchPref("fallback", icon, R.string.yimu_fallback, R.string.yimu_fallback_note,
-                    { PrefManager.yimuMcpFallbackUri }, { PrefManager.yimuMcpFallbackUri = it }, available),
+                    { PrefManager.yimuMcpFallbackUri }, { PrefManager.yimuMcpFallbackUri = it }, mcp),
+                ChoicePref("localBillCacheDays", icon, R.string.yimu_cache_days, { ctx ->
+                    listOf(7, 30).map { ctx.getString(R.string.yimu_days, it) to it.toString() }
+                }, { PrefManager.localBillCacheDays.toString() }, {
+                    PrefManager.localBillCacheDays = it.toInt()
+                    net.ankio.auto.App.pruneBillCache()
+                }, mcp, summaryRes = R.string.yimu_cache_note),
             )),
             PrefSection(R.string.yimu_sentinel, listOf(
                 SwitchPref("sentinel", icon, R.string.yimu_sentinel_notice, R.string.yimu_sentinel_note,
-                    { PrefManager.yimuSentinelNotify }, { PrefManager.yimuSentinelNotify = it }),
+                    { PrefManager.yimuSentinelNotify }, { PrefManager.yimuSentinelNotify = it }, mcp),
                 SwitchPref("pay", icon, R.string.yimu_sentinel_pay, R.string.yimu_pay_note,
-                    { PrefManager.yimuSentinelPayNotify }, { PrefManager.yimuSentinelPayNotify = it }),
+                    { PrefManager.yimuSentinelPayNotify }, { PrefManager.yimuSentinelPayNotify = it }, mcp),
                 SwitchPref("open", icon, R.string.yimu_open, null,
-                    { PrefManager.yimuSyncOnAppOpen }, { PrefManager.yimuSyncOnAppOpen = it }),
+                    { PrefManager.yimuSyncOnAppOpen }, { PrefManager.yimuSyncOnAppOpen = it }, mcp),
                 SwitchPref("worker", icon, R.string.yimu_work, null,
-                    { PrefManager.yimuSyncWorkEnabled }, { PrefManager.yimuSyncWorkEnabled = it; configureSync() }),
+                    { PrefManager.yimuSyncWorkEnabled }, { PrefManager.yimuSyncWorkEnabled = it; configureSync() }, mcp),
                 ChoicePref("hours", icon, R.string.yimu_period, { ctx ->
                     YiMuSyncScheduler.periods.map { ctx.getString(R.string.yimu_hours, it) to it.toString() }
                 }, { PrefManager.yimuSyncWorkHours.toString() },
-                    { PrefManager.yimuSyncWorkHours = it.toInt(); configureSync() }, { PrefManager.yimuSyncWorkEnabled }),
+                    { PrefManager.yimuSyncWorkHours = it.toInt(); configureSync() }, { mcp() && PrefManager.yimuSyncWorkEnabled }),
                 ChoicePref("mode", icon, R.string.yimu_mode, { ctx -> listOf(
                     ctx.getString(R.string.yimu_suggest) to "suggest", ctx.getString(R.string.yimu_popup) to "popup",
                     ctx.getString(R.string.yimu_auto) to "auto_apply",
-                ) }, { PrefManager.yimuReviewMode }, { PrefManager.yimuReviewMode = it }),
+                ) }, { PrefManager.yimuReviewMode }, { PrefManager.yimuReviewMode = it }, mcp),
                 ClickPref("reviews", R.drawable.ic_history, R.string.yimu_reviews,
-                    { it.getString(R.string.yimu_pending_count, pending) }, { appNav().navigate(R.id.yiMuReviewPage) }, available),
-                ClickPref("pull", icon, R.string.yimu_pull, { it.getString(R.string.yimu_pull_note) }, ::pull, available),
+                    { it.getString(R.string.yimu_pending_count, pending) }, { appNav().navigate(R.id.yiMuReviewPage) }, mcp),
+                ClickPref("pull", icon, R.string.yimu_pull, { it.getString(R.string.yimu_pull_note) }, ::pull, mcp),
             )),
             PrefSection(R.string.yimu_matching, listOf(
                 SwitchPref("refundAi", icon, R.string.yimu_refund_ai, R.string.yimu_refund_ai_note,
-                    { PrefManager.yimuRefundAiEnabled }, { PrefManager.yimuRefundAiEnabled = it }),
+                    { PrefManager.yimuRefundAiEnabled }, { PrefManager.yimuRefundAiEnabled = it }, mcp),
                 ChoicePref("strategy", icon, R.string.yimu_strategy, { ctx -> listOf(
                     ctx.getString(R.string.yimu_strategy_b) to "strategy_b",
                     ctx.getString(R.string.yimu_strategy_a) to "strategy_a",
-                ) }, { PrefManager.yimuRefundStrategy }, { PrefManager.yimuRefundStrategy = it }),
+                ) }, { PrefManager.yimuRefundStrategy }, { PrefManager.yimuRefundStrategy = it }, mcp),
                 TextPref("done", icon, R.string.yimu_done_tag, { PrefManager.yimuRefundDoneTag },
-                    { PrefManager.yimuRefundDoneTag }, { PrefManager.yimuRefundDoneTag = it.trim().ifBlank { "已退款" }; true }),
+                    { PrefManager.yimuRefundDoneTag }, { PrefManager.yimuRefundDoneTag = it.trim().ifBlank { "已退款" }; true }, enabled = mcp),
                 TextPref("partial", icon, R.string.yimu_partial_tag, { PrefManager.yimuPartialRefundTag },
-                    { PrefManager.yimuPartialRefundTag }, { PrefManager.yimuPartialRefundTag = it.trim().ifBlank { "部分退款" }; true }),
+                    { PrefManager.yimuPartialRefundTag }, { PrefManager.yimuPartialRefundTag = it.trim().ifBlank { "部分退款" }; true }, enabled = mcp),
                 TextPref("refundCategory", R.drawable.ic_book, R.string.yimu_refund_category,
                     { PrefManager.yimuMcpRefundCategory }, { PrefManager.yimuMcpRefundCategory },
-                    { PrefManager.yimuMcpRefundCategory = it.trim().ifBlank { "退款" }; true }),
+                    { PrefManager.yimuMcpRefundCategory = it.trim().ifBlank { "退款" }; true }, enabled = mcp),
                 TextPref("refundTag", R.drawable.ic_book, R.string.yimu_refund_tag,
                     { PrefManager.yimuMcpRefundTag }, { PrefManager.yimuMcpRefundTag },
-                    { PrefManager.yimuMcpRefundTag = it.trim().ifBlank { "退款" }; true }),
+                    { PrefManager.yimuMcpRefundTag = it.trim().ifBlank { "退款" }; true }, enabled = mcp),
             )),
             PrefSection(R.string.yimu_operations, listOf(
-                ClickPref("probe", icon, R.string.yimu_probe, { if (busy) it.getString(R.string.loading) else probeResult },
-                    ::probe, available),
-                ClickPref("bind", icon, R.string.yimu_confirm_binding, { it.getString(R.string.yimu_binding_note) },
-                    { confirmBinding = true }, available),
                 ClickPref("sync", icon, R.string.yimu_sync, { it.getString(R.string.yimu_sync_note) },
-                    { confirmSync = true }, available),
+                    { confirmSync = true }, mcp),
                 ClickPref("import", R.drawable.setting2_icon_backup, R.string.yimu_import,
                     { it.getString(R.string.yimu_import_note) }, {
                         picker.launch(arrayOf("text/csv", "text/plain", "application/vnd.ms-excel",

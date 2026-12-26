@@ -273,7 +273,7 @@ class YiMuMcpTest : CoreTestBase() {
         assertEquals(0, db.externalBillDao().count())
     }
 
-    @Test fun explicitBatchFailuresTakePrecedenceOverBillIdsAndKeepUndoHandle() = scenario {
+    @Test fun batchFailureWithLogKeepsUnresolvedIntentInsteadOfAuthorizingUndo() = scenario {
         val c = YiMuMcpClient(config())
         val batch = listOf(bill, bill.copy(amount = 36.8))
         nextToolResponse = """{"success":true,"write_log_id":"partial","bill_ids":["a","b"],"results":[
@@ -284,7 +284,11 @@ class YiMuMcpTest : CoreTestBase() {
         val audit = McpAuditService.list().single()
         assertTrue(audit.remoteBillId.isBlank() && !audit.undone)
         assertTrue(db.mcpWriteAuditDao().hasUnconfirmedAdd(17))
-        c.undoWrite("partial")
+        assertTrue(audit.writeLogId.startsWith("local-review:"))
+        assertTrue(runCatching { c.undoWrite("partial") }.isFailure)
+        assertTrue(runCatching { c.addBills(batch, 17) }.isFailure)
+        assertEquals(listOf("add_bills"), calls.map { it.first })
+        YiMuMcpAPI.dismiss(audit)
         nextToolResponse = """{"write_log_id":"fresh","results":[{"bill_id":"a","success":true},{"bill_id":"b","ok":true}]}"""
         assertEquals(listOf("a", "b"), c.addBills(batch, 17).remoteIds)
         assertEquals(2, db.externalBillDao().count())

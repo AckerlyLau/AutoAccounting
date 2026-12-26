@@ -146,7 +146,7 @@ class McpAuditPage : ComposePage() {
                 dismiss -> R.string.yimu_dismiss_confirm
                 refund != null -> R.string.yimu_undo_refund
                 else -> R.string.yimu_confirm
-            }), "${title(row)} ${row.summary}\n${getString(prompt)}",
+            }), "${title(row)}\n${getString(prompt)}",
                 onConfirm = {
                     target = null
                     busy = true

@@ -26,6 +26,5 @@ class AIAssistantPreferencePage : PrefsPage() {
         AiAssistantPrefs.controller(AiAssistantPrefs.store(),
             openAiConfig = { appNav().navigate(R.id.aiConfigPage) },
             openChat = { appNav().navigate(R.id.aiAssistantChatPage) },
-            openAgentConfig = { appNav().navigate(R.id.aiAgentConfigPage) },
         )
 }

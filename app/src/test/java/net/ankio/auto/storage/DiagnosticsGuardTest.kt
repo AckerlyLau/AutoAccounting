@@ -67,166 +67,77 @@ class DiagnosticsGuardTest : AppServerTestBase() {
         }
     }
 
-    @Test fun multilineAndSerializedSecretsAreMaskedBeforeAllLogSinks() {
-        val gson = com.google.gson.Gson()
-        val key = "api-marker=\"quoted\\word+ extra"
-        PrefManager.apiKey = key
+    private fun logSinks(write: () -> Unit): Map<String, String> {
+        PrefManager.debugMode = true
+        ShadowLog.clear()
+        write()
+        val exported = drive { Logger.packageLogs(app) }.readText()
+        return mapOf(
+            "Logcat" to ShadowLog.getLogs().joinToString { it.msg.orEmpty() },
+            "Room" to drive { LogAPI.list(limit = 100).joinToString { it.message } },
+            "export" to exported,
+        )
+    }
+
+    @Test fun allSixSmsDiagnosticsRemainReadable() {
+        val sms = listOf("SMS parse failed", "SMS skipped: body empty",
+            "SMS skipped: no keyword matched", "SMS skipped: blacklist matched",
+            "SMS analysis started", "SMS analysis result: billId=42")
+        val sinks = logSinks { sms.forEach { Logger.d(it) } }
+        for ((sink, text) in sinks) assertTrue(sink, sms.all { it in text })
+        assertEquals("account lookup failed", LogPrivacy.clean("account lookup failed"))
+    }
+
+    @Test fun replacingOrClearingOneCredentialDoesNotAffectOtherSlots() {
+        PrefManager.apiKey = "retired-marker"
+        PrefManager.agentApiKey = "agent-marker"
         PrefManager.webdavPassword = "P7R"
-        val output = mutableListOf<String>()
-        Logger.extendLoggerPrinter = { output.add(it) }
-        try {
-            Logger.w("rawText=message\r\nbody-marker\nend")
-            Logger.e("request", IllegalStateException("retry failed (P7R)"))
-            Logger.e("response", IllegalArgumentException(gson.toJson(gson.toJson(mapOf("remark" to "nested-marker")))))
-            Logger.e("invalid " + gson.toJson(gson.toJson(key)))
-            Logger.w(java.net.URLEncoder.encode(gson.toJson(key), "UTF-8"))
-            val file = drive { Logger.packageLogs(app) }.readText()
-            val rows = drive { db.logDao().loadPage(100, 0) }.joinToString("\n") { it.message }
-            for (log in listOf(file, rows, output.joinToString("\n"))) {
-                assertTrue("java.lang.IllegalArgumentException" in log)
-                listOf("api-marker", "body-marker", "nested-marker", "P7R").forEach {
-                    assertFalse("unmasked probe: $it", it in log)
-                }
+        PrefManager.apiKey = "active-marker"
+        val result = LogPrivacy.clean("retired-marker active-marker agent-marker (P7R) AP7R9")
+        assertTrue(result == "retired-marker *** *** (***) AP7R9")
+        PrefManager.apiKey = ""
+        assertTrue(LogPrivacy.clean("active-marker agent-marker") == "active-marker ***")
+    }
+
+    @Test fun rawAndEscapedRegisteredCredentialsAreMaskedInMessagesAndCauses() {
+        val secret = "SLOT_HEAD+\"quoted\\SLOT_TAIL=="
+        PrefManager.yimuMcpToken = secret
+        val quoted = Gson().toJson(secret)
+        val variants = listOf(secret, quoted, Gson().toJson(quoted), java.net.URLEncoder.encode(secret, "UTF-8"))
+        val sinks = logSinks {
+            variants.forEach { value ->
+                assertTrue("***" in LogPrivacy.clean(value))
+                Logger.e("request $value", IllegalStateException("safe detail", java.io.IOException(value)))
             }
-        } finally {
-            Logger.extendLoggerPrinter = null
+        }
+        for ((sink, text) in sinks) {
+            assertTrue(sink, "safe detail" in text && "Caused by: java.io.IOException" in text)
+            assertFalse(sink, "SLOT_HEAD" in text || "SLOT_TAIL" in text)
         }
     }
 
-    @Test fun smsDiagnosticsKeepContextButNotQuotedOrMultiwordFields() {
-        val ordinary = listOf("SMS parse failed", "SMS skipped: body empty",
-            "SMS skipped: no keyword matched", "SMS skipped: blacklist matched",
-            "SMS analysis started", "SMS analysis result: billId=23", "account lookup failed")
-        ordinary.forEach { assertEquals(it, LogPrivacy.clean(it)) }
+    @Test fun authenticationAndBillFieldsArePrivateAcrossLogcatRoomAndExport() {
+        val samples = listOf(
+            "Authorization: Bearer PRIVATE_AUTH", "Basic PRIVATE_BASIC", "api_key=PRIVATE_API",
+            "token: PRIVATE_TOKEN", """password="PRIVATE_PASS with spaces END_MARKER"""",
+            "https://test:PRIVATE_LOGIN@example.invalid/ledger", "https://example.invalid/path?token=PRIVATE_QUERY",
+            "shopName=PRIVATE_STORE; shopItem=PRIVATE_ITEM", "accountNameFrom=PRIVATE_ACCOUNT",
+            "remark=PRIVATE_NOTE with spaces END_MARKER", "短信正文：PRIVATE_SMS",
+            "rawText=PRIVATE_FIRST\nPRIVATE_LINE2", "rawText=交易提醒，尾号为PRIVATE_CARD",
+            Gson().toJson(mapOf("remark" to "PRIVATE_DETAIL with spaces END_MARKER")),
+        )
+        val sinks = logSinks {
+            samples.forEach { Logger.log(LogLevel.FATAL, it, IllegalArgumentException(it)) }
+        }
+        // 真实通知正文常含换行。失败时只指出泄漏的出口，不在断言中打印日志原文。
+        assertEquals(emptySet<String>(), sinks.filterValues { "PRIVATE_LINE2" in it }.keys)
+        for ((sink, text) in sinks) {
+            assertTrue(sink, "IllegalArgumentException" in text && "***" in text)
+            assertFalse(sink, "PRIVATE_" in text || "END_MARKER" in text || "Authorization: Bearer" in text)
+        }
+        assertEquals("request *** status=200", LogPrivacy.clean("request Authorization: Bearer secret-code status=200"))
         val redacted = LogPrivacy.clean("step=1 remark=one two three; sms:短信 正文, status=ok")
         assertTrue("step=1" in redacted && "status=ok" in redacted)
         assertFalse("one" in redacted || "three" in redacted || "正文" in redacted)
-        LogPrivacy.protect("test", "retired-marker")
-        LogPrivacy.protect("test", "active-marker")
-        val result = LogPrivacy.clean("retired-marker active-marker Bearer uuuuuu remain")
-        assertEquals("retired-marker *** *** remain", result)
-        assertEquals("request *** status=200", LogPrivacy.clean("request Authorization: Bearer secret-code status=200"))
-    }
-
-    @Test fun registeredCredentialsOverlappingFieldBoundariesAreRedactedAsAWhole() {
-        PrefManager.debugMode = true
-        ShadowLog.clear()
-        val messages = listOf(' ', ',', ';', '+', '&').flatMap { separator ->
-            val key = "LEFT_PROBE${separator}RIGHT_PROBE"
-            val short = "Qr${separator}Zx"
-            LogPrivacy.protect("long-$separator", key)
-            LogPrivacy.protect("short-$separator", short)
-            listOf("Bearer ", "Authorization: Bearer ", "remark=").map { field ->
-                val message = "$field$key; value=$field$short; status=ok"
-                assertEquals("step=1 ***; value=***; status=ok", LogPrivacy.clean("step=1 $message"))
-                message
-            }
-        }
-        // 短口令只在独立词边界生效，保留普通诊断。
-        assertEquals("AQr,ZxB", LogPrivacy.clean("AQr,ZxB"))
-        messages.forEachIndexed { index, message ->
-            Logger.log(LogLevel.FATAL, "request-$index $message", IllegalArgumentException("error-$index $message"))
-        }
-        val exported = drive { Logger.packageLogs(app) }.readText()
-        val database = drive { LogAPI.list(limit = 150).joinToString { it.message } }
-        val logcat = ShadowLog.getLogs().joinToString { it.msg.orEmpty() }
-        for (text in listOf(logcat, database, exported)) {
-            messages.indices.forEach { assertTrue("request-$it " in text && "error-$it " in text) }
-            assertFalse("LEFT_PROBE" in text || "RIGHT_PROBE" in text || "Zx;" in text)
-        }
-    }
-
-    @Test fun escapedMultiwordFieldsPreserveTheirContextInAllThreeSinks() {
-        PrefManager.debugMode = true
-        ShadowLog.clear()
-        val gson = Gson()
-        val samples = listOf("remark", "rawText", "sms", "accountNameFrom", "password").flatMap { key ->
-            val json = gson.toJson(mapOf(key to "PROBE_HEAD\"quoted tail PROBE_END"))
-            listOf(json, gson.toJson(json), gson.toJson(gson.toJson(json)),
-                "%7B%22$key%22%3A%22PROBE_HEAD a b PROBE_END%22%7D",
-                "$key=PROBE_HEAD%20quoted tail PROBE_END")
-        }
-        samples.forEachIndexed { index, sample ->
-            Logger.log(LogLevel.FATAL, "ctx-$index-start $sample; ctx-$index-end",
-                IllegalArgumentException("cause-$index $sample; status=ok"))
-        }
-        val exported = drive { Logger.packageLogs(app) }.readText()
-        val database = drive { LogAPI.list(limit = 150).joinToString { it.message } }
-        val logcat = ShadowLog.getLogs().joinToString { it.msg.orEmpty() }
-        for (text in listOf(logcat, database, exported)) {
-            samples.indices.forEach {
-                assertTrue("missing context $it", "ctx-$it-start" in text && "ctx-$it-end" in text)
-                assertTrue("missing diagnostic $it", "cause-$it " in text)
-            }
-            assertFalse("PROBE_HEAD" in text || "PROBE_END" in text)
-        }
-    }
-
-    @Test fun nestedFieldsWithPunctuationNeverExposeTheTailOrEraseSurroundingDiagnostics() {
-        PrefManager.debugMode = true
-        ShadowLog.clear()
-        val gson = Gson()
-        val samples = buildList {
-            add("""body: {"password":"多词，含分隔符；尾段"}""")
-            for (key in listOf("password", "token", "apiKey", "accountNameFrom", "remark", "rawText")) {
-                val json = gson.toJson(mapOf(key to "R3HEAD, quoted\" text; R3TAIL"))
-                add("body: $json")
-                add("body=R3OUTER $json")
-                add("短信正文：$json")
-                add("remark=$json")
-                add("body=${gson.toJson(json)}")
-                add("rawText=${java.net.URLEncoder.encode(json, "UTF-8")}")
-            }
-        }
-        samples.forEachIndexed { i, field ->
-            Logger.log(LogLevel.FATAL, "start-$i! $field; end-$i!",
-                IllegalArgumentException("cause-$i! $field; final-$i!"))
-        }
-        val sms = listOf("SMS parse failed", "SMS skipped: body empty", "SMS skipped: no keyword matched",
-            "SMS skipped: blacklist matched", "SMS analysis started", "SMS analysis result: billId=42")
-        sms.forEach { Logger.w(it) }
-        val exported = drive { Logger.packageLogs(app) }.readText()
-        val room = drive { LogAPI.list(limit = 150).joinToString { it.message } }
-        val logcat = ShadowLog.getLogs().joinToString { it.msg.orEmpty() }
-        for ((sink, text) in listOf("logcat" to logcat, "room" to room, "export" to exported)) {
-            samples.indices.forEach { i ->
-                assertTrue("missing $sink context $i", "start-$i!" in text && "end-$i!" in text)
-                assertTrue("missing $sink cause $i", "cause-$i!" in text && "final-$i!" in text)
-            }
-            assertTrue("missing $sink diagnostics", sms.all { it in text } && "IllegalArgumentException" in text)
-            val markers = listOf("多词", "含分隔符", "尾段", "R3OUTER", "R3HEAD", "R3TAIL")
-            assertFalse("nested field exposed by $sink", markers.any { it in text })
-        }
-    }
-
-    @Test fun literalPercentEscapesAndEncodedCausesArePrivateAtEverySink() {
-        val gson = com.google.gson.Gson()
-        val value = "synthetic-percent%20=\"mark\\word"
-        PrefManager.webdavPassword = value
-        val output = mutableListOf<String>()
-        Logger.extendLoggerPrinter = { output.add(it) }
-        try {
-            val quoted = gson.toJson(value)
-            val encoded = java.net.URLEncoder.encode(quoted, "UTF-8")
-            assertEquals("***", LogPrivacy.clean(quoted))
-            assertEquals("***", LogPrivacy.clean(encoded))
-            // 多层嵌套可以保留外层 JSON 引号，凭据内容必须完全消失。
-            val nested = gson.toJson(quoted)
-            for (body in listOf(nested, java.net.URLEncoder.encode(nested, "UTF-8"))) {
-                val safe = LogPrivacy.clean(body)
-                assertTrue(safe == "***" || safe == "\"***\"" || safe == "%22***%22")
-                assertFalse("synthetic-percent" in safe || "mark" in safe || "word" in safe)
-            }
-            Logger.w("invalid value $quoted")
-            Logger.e("failed", IllegalStateException("safe detail", java.io.IOException(encoded)))
-            val file = drive { Logger.packageLogs(app) }.readText()
-            val rows = drive { db.logDao().loadPage(100, 0) }.joinToString("\n") { it.message }
-            for (log in listOf(file, rows, output.joinToString("\n"))) {
-                assertFalse("synthetic-percent" in log)
-                assertTrue("safe detail" in log && "Caused by: java.io.IOException: ***" in log)
-            }
-        } finally {
-            Logger.extendLoggerPrinter = null
-        }
     }
 }

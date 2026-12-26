@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.os.Looper
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.lifecycle.ViewModelProvider
 import com.google.gson.Gson
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.R
@@ -13,8 +14,11 @@ import net.ankio.auto.testing.TestApp
 import net.ankio.auto.testing.field
 import net.ankio.auto.ui.nav.AppNavigator
 import net.ankio.auto.ui.page.AiAssistantChatPage
-import net.ankio.auto.ui.page.settings.AiAgentConfigPage
+import net.ankio.auto.ui.page.settings.AgentSettings
+import net.ankio.auto.ui.page.settings.AiConfigPage
 import net.ankio.auto.ui.screen.common.ConfirmTags
+import net.ankio.auto.ui.screen.intro.ai.AiFormTags
+import net.ankio.auto.ui.screen.intro.ai.AiViewModel
 import net.ankio.auto.ui.screen.mapping.MappingTab
 import net.ankio.auto.ui.screen.prefs.PrefsTags
 import net.ankio.auto.ui.utils.ToastUtils
@@ -168,7 +172,7 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag("agent:voice").performClick()
         assertEquals(app.getString(R.string.agent_voice_error), ShadowToast.getTextOfLatestToast())
         compose.onNodeWithTag("agent:model").performClick()
-        assertEquals(R.id.aiAgentConfigPage, destination)
+        assertEquals(R.id.aiConfigPage, destination)
         assertEquals(0, license.requestCount)
     }
 
@@ -252,8 +256,85 @@ class AgentChatPageTest : AppServerTestBase() {
         }
     }
 
+    @Test fun ordinaryLinksAndEmailSurviveChatRedactionInCurrentAndPreviousTurns() {
+        open()
+        val reference = "https://example.invalid/help?lang=zh 和 support@example.invalid"
+        val question = "请解释 $reference，凭据 api_key=CHAT_SECRET"
+        for ((index, prompt) in listOf(question, "继续").withIndex()) {
+            val answer = "答复$index"
+            license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"$answer"}}]}"""))
+            compose.field("agent:input").performTextInput(prompt)
+            compose.onNodeWithTag("agent:send").performClick()
+            waitUntil { exists("agent:send") && compose.onAllNodesWithText(answer).fetchSemanticsNodes().isNotEmpty() }
+            val body = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
+            val turns = com.google.gson.JsonParser.parseString(body).asJsonObject.getAsJsonArray("messages")
+            val first = turns.first { it.asJsonObject["role"].asString == "user" }.asJsonObject
+            assertTrue(reference in first["content"].asString)
+            assertFalse("CHAT_SECRET" in body)
+        }
+    }
+
+    @Test fun sharedProbeUsesUnsavedFormAndSwitchingPreservesBothProfiles() {
+        val independentKey = PrefManager.agentApiKey
+        PrefManager.agentUseCustomModel = false
+        PrefManager.apiProvider = "ChatGPT"
+        PrefManager.apiUri = license.url("/saved/v1").toString()
+        PrefManager.apiModel = "saved-model"
+        PrefManager.apiKey = "saved-test-key"
+        PrefManager.featureAiAvailable = false
+        val page = AiConfigPage()
+        compose.setContent { page.Render(nav) }
+        val vm = compose.runOnIdle { ViewModelProvider(page.requireActivity())[AiViewModel::class.java] }
+        waitUntil { !vm.isLoading }
+        val fields = listOf("agentProvider", "agentUri", "agentKey", "agentModel")
+        fun checkFields(visible: Boolean) {
+            for (key in fields) assertEquals(key, visible, exists(PrefsTags.item(key)))
+            for (key in listOf("agentTemp", "agentThinking", "agentMode", "agentProbe")) {
+                compose.onNodeWithTag(PrefsTags.item(key)).assertIsEnabled()
+            }
+        }
+        fun probe(path: String, model: String, key: String) {
+            tool("list_catalog")
+            click(PrefsTags.item("agentProbe"))
+            val ok = app.getString(R.string.agent_native_ok)
+            waitUntil { compose.onAllNodesWithText(ok).fetchSemanticsNodes().isNotEmpty() }
+            val request = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS))
+            assertEquals(path, request.path)
+            assertTrue(request.getHeader("Authorization") == "Bearer $key")
+            val body = request.body.readUtf8()
+            assertFalse(key in body)
+            assertEquals(model, com.google.gson.JsonParser.parseString(body).asJsonObject["model"].asString)
+        }
+        fun field(tag: String) = compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
+        checkFields(false)
+        field(AiFormTags.URI).performTextReplacement(license.url("/draft/v1").toString())
+        field(AiFormTags.TOKEN).performTextReplacement("draft-test-key")
+        field(AiFormTags.MODEL).performTextReplacement("draft-model")
+        assertEquals(license.url("/draft/v1").toString(), vm.apiUri)
+        probe("/draft/v1/chat/completions", "draft-model", "draft-test-key")
+        click(PrefsTags.item("agentCustom"))
+        checkFields(true)
+        compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
+        probe("/v1/chat/completions", "custom-m", independentKey)
+        click(PrefsTags.item("agentCustom"))
+        checkFields(false)
+        assertEquals("draft-model", vm.model)
+        assertFalse(PrefManager.featureAiAvailable)
+        assertEquals("saved-model", PrefManager.apiModel)
+        assertTrue(PrefManager.apiKey == "saved-test-key")
+        assertEquals("custom-m", PrefManager.agentApiModel)
+        assertTrue(PrefManager.agentApiKey == independentKey)
+        val active = drive {
+            PrefManager.syncAllToBackend()
+            AgentSettings.client().profile
+        }
+        assertFalse(active.custom)
+        assertEquals("saved-model", active.model)
+        assertEquals(license.url("/saved/v1").toString(), active.endpoint)
+    }
+
     @Test fun configMasksKeyAndProbeDoesNotCopyCredentialsToDatabaseOrDiagnostics() {
-        val page = AiAgentConfigPage()
+        val page = AiConfigPage()
         compose.setContent { page.Render(nav) }
         compose.onNodeWithText("test-agent-", substring = true).assertDoesNotExist()
         license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"tool_calls":[{"id":"t","function":{"name":"list_catalog","arguments":"{}"}}]}}]}"""))

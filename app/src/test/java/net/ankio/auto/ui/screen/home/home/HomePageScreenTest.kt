@@ -16,26 +16,37 @@
 package net.ankio.auto.ui.screen.home.home
 
 import android.app.Application
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import net.ankio.auto.R
 import net.ankio.auto.testing.MainDispatcherRule
 import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.ui.screen.common.ConfirmTags
 import net.ankio.auto.ui.screen.home.home.cards.book.BookCard
 import net.ankio.auto.ui.screen.home.home.cards.book.BookCardTags
 import net.ankio.auto.ui.screen.home.home.cards.book.HomeAction
+import net.ankio.auto.ui.screen.home.home.cards.book.HomeQuickGrid
 import net.ankio.auto.ui.screen.home.home.cards.book.homeActions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -63,6 +74,7 @@ class HomePageScreenTest {
                 }
             }
         }
+        compose.onAllNodesWithTag(HomeTags.AI_ASSISTANT).assertCountEquals(0)
         compose.onNodeWithTag(HomeTags.LOG).performClick()
         compose.onNodeWithTag(HomeTags.EXPLORE).performClick()
         compose.onNodeWithTag(BookCardTags.APP).performSemanticsAction(SemanticsActions.OnClick)
@@ -72,6 +84,43 @@ class HomePageScreenTest {
         compose.onNodeWithTag(ConfirmTags.OK).performClick()
         assertEquals(listOf("log", "explore", "app", "sync", "ASSET_MAP", "doc"), events)
         assertTrue(env.helpDocumentationOpened)
+    }
+
+    @Test fun assistantOpensFromHeaderAndFirstShortcutOnNarrowScreen() {
+        val vm = HomeViewModel(FakeHomeEnv())
+        val title = ApplicationProvider.getApplicationContext<Application>().getString(R.string.agent_title)
+        val events = mutableListOf<String>()
+        compose.setContent {
+            TestTheme {
+                Box(Modifier.size(320.dp, 480.dp)) {
+                    HomePage(
+                        vm,
+                        onExplore = { events += "explore" },
+                        onLog = { events += "log" },
+                        onOpenHelpDoc = {},
+                        onAiAssistant = { events += "header" },
+                    ) {
+                        // 模拟首页状态与月度卡片占满首屏，快捷宫格需向下滚动。
+                        Spacer(Modifier.height(500.dp))
+                        HomeQuickGrid(homeActions(true, true, true)) { events += it.name }
+                    }
+                }
+            }
+        }
+        val header = compose.onNodeWithTag(HomeTags.AI_ASSISTANT)
+        header.assertIsDisplayed().assertContentDescriptionEquals(title)
+        val explore = compose.onNodeWithTag(HomeTags.EXPLORE)
+        assertTrue(header.getUnclippedBoundsInRoot().right <= explore.getUnclippedBoundsInRoot().left)
+        header.performTouchInput { click() }
+        explore.assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithTag(HomeTags.LOG).assertIsDisplayed().performTouchInput { click() }
+
+        val tile = compose.onNodeWithTag(BookCardTags.action(HomeAction.AI_ASSISTANT))
+        tile.performScrollTo().assertIsDisplayed().assertTextEquals(title)
+        val data = compose.onNodeWithTag(BookCardTags.action(HomeAction.DATA))
+        assertTrue(tile.getUnclippedBoundsInRoot().right <= data.getUnclippedBoundsInRoot().left)
+        tile.performTouchInput { click() }
+        assertEquals(listOf("header", "explore", "log", "AI_ASSISTANT"), events)
     }
 
     /** 分区：小标题位于卡片上方，分区之间留 16dp 间距 */

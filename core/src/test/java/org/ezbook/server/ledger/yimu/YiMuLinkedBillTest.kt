@@ -307,8 +307,11 @@ class YiMuLinkedBillTest : CoreTestBase() {
             ambiguous.addProperty("id", 2)
             val error = runCatching { McpJsonRpc.result(ambiguous, 2, verify) }.exceptionOrNull() as McpException
             // 有 structuredContent 时不再让展示用 content 改变业务结论。
-            val expected = if (ambiguous.has("result")) ToolFailure.NOT_FOUND else ToolFailure.TARGET_MISMATCH
-            assertEquals(expected, error.toolFailure)
+            if (ambiguous.has("result")) assertEquals(ToolFailure.NOT_FOUND, error.toolFailure)
+            else {
+                assertEquals(McpException.Kind.PROTOCOL, error.kind)
+                assertTrue(error.uncertainWrite)
+            }
         }
         nextToolResponse = args("status" to "success", "write_log_id" to "updated").toString()
         assertTrue(sync(edited.copy(tags = bill.tags)).success)

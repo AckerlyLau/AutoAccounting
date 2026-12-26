@@ -35,6 +35,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -86,6 +88,7 @@ private fun PrefItem(p: Pref, c: PrefsController, pos: SettingCardPosition) {
     val ctx = LocalContext.current
     val on = p.enabled()
     val m = Modifier.testTag(PrefsTags.item(p.key)).alpha(if (on) 1f else 0.38f)
+        .semantics { if (!on) disabled() }
     val icon: @Composable () -> Unit = { ResIcon(p.icon) }
     when (p) {
         is SwitchPref -> ThemeSettingSwitch(

@@ -349,7 +349,10 @@
 
     <string name="setting_title_ai_config">AI Configuration</string>
     <string name="setting_ai_config">AI Configuration</string>
-    <string name="setting_ai_config_summary">Configure AI model and API settings</string>
+    <string name="setting_ai_config_summary">Set up the shared AI model and assistant options</string>
+    <string name="ai_config_base">Base AI settings</string>
+    <string name="ai_config_shared_note">Bill recognition, categorization, monthly summaries and the AI ledger assistant share these settings by default.</string>
+    <string name="agent_options">AI ledger assistant options</string>
     <string name="setting_ai_feature_available">Enable AI Features</string>
     <string name="setting_ai_feature_available_summary">Master switch for AI recognition and analysis</string>
     <string name="ai_test_connection">Test Connection</string>
@@ -363,7 +366,7 @@
     <string name="setting_backup_to_local_summary">Export data to local file</string>
     <string name="setting_restore_from_local">Restore from local</string>
     <string name="setting_restore_from_local_summary">Import data from local file</string>
-    <string name="setting_category_auto_backup">Auto Backup</string>
+    <string name="setting_category_auto_backup">Backup settings</string>
     <string name="setting_category_webdav_backup">WebDAV Backup</string>
     <string name="setting_use_webdav_replace_local">Use WebDAV instead of local backup</string>
     <string name="setting_use_webdav_replace_local_summary">When enabled, auto backup will use WebDAV instead of local storage</string>
@@ -1099,7 +1102,7 @@
     <string name="delete_data_count">Delete (%d)</string>
     <string name="version_format" translatable="false">v%s</string>
     <string name="bill_amount_format" translatable="false">%1$s%2$s%3$s</string>
-    <string name="setting_bill_export_category">Bill export</string>
+    <string name="setting_bill_export_category">Scheduled bill export (NAS)</string>
     <string name="setting_bill_export_enabled">Export bills to NAS</string>
     <string name="setting_bill_export_enabled_summary">Read-only hourly export; never changes the accounting sync queue</string>
     <string name="setting_bill_export_url">NAS endpoint</string>
@@ -1219,13 +1222,13 @@
     <string name="yimu_lan">Use a local address</string>
     <string name="yimu_lan_note">This configuration uses a LAN address. If YiMu runs on this device, use %1$s.</string>
     <string name="yimu_invalid">Check the endpoint and token. Use a local or private HTTP(S) URL without credentials, query or fragment.</string>
-    <string name="yimu_routing">Posting and fallback</string>
+    <string name="yimu_routing">Posting and cache</string>
     <string name="yimu_silent">Prefer silent MCP posting</string>
     <string name="yimu_fallback">Use URL scheme if MCP is unavailable</string>
     <string name="yimu_fallback_note">When off, failed connections leave bills pending.</string>
     <string name="yimu_refund_category">Refund income category</string>
     <string name="yimu_refund_tag">Refund tag</string>
-    <string name="yimu_operations">Connection and data</string>
+    <string name="yimu_operations">Data management</string>
     <string name="yimu_probe">Test connection and detect tools</string>
     <string name="yimu_probe_ok">Connected. Available features include %1$s</string>
     <string name="yimu_none">No supported tools found</string>
@@ -1334,10 +1337,10 @@
 
     <string name="agent_title">AI ledger assistant</string>
     <string name="agent_open">Open AI ledger assistant</string>
-    <string name="agent_config">Assistant model settings</string>
+    <string name="agent_config">@string/setting_ai_config</string>
     <string name="agent_tune">Tune with AI</string>
     <string name="agent_privacy">Your model can read financial totals, masked bill samples, rules and catalog entries. Inquiries and reconciliation are read-only. You approve rule changes.</string>
-    <string name="agent_custom">Separate model</string>
+    <string name="agent_custom">Use a separate model</string>
     <string name="agent_custom_note">Turn off to use the accounting AI provider, endpoint, key and model. Assistant tool and reasoning settings stay separate.</string>
     <string name="agent_model">Model</string>
     <string name="agent_shared">Accounting AI</string>
@@ -1346,7 +1349,7 @@
     <string name="agent_endpoint">API endpoint</string>
     <string name="agent_endpoint_note">Leave blank for the provider default. For a custom service, enter its base URL.</string>
     <string name="agent_key">Assistant API key</string>
-    <string name="agent_key_note">Stored locally and included in manual backups</string>
+    <string name="agent_key_note">Stored only on this device and excluded from backups</string>
     <string name="agent_default_model">Provider default</string>
     <string name="agent_request">Reasoning and tools</string>
     <string name="agent_temperature">Temperature (0.0–1.5)</string>
@@ -1355,8 +1358,8 @@
     <string name="agent_mode">Tool mode</string>
     <string name="agent_auto">Automatic</string>
     <string name="agent_native">Prefer native tools</string>
-    <string name="agent_probe">Test connection and tools</string>
-    <string name="agent_probe_note">Only sends a test prompt. Results are cached by endpoint and model.</string>
+    <string name="agent_probe">Test assistant connection and tool support</string>
+    <string name="agent_probe_note">Tests the current settings without saving the base configuration. Tool support is cached by endpoint and model.</string>
     <string name="agent_native_ok">Connected. Native tools available.</string>
     <string name="agent_react_ok">Connected. Using JSON ReAct.</string>
     <string name="agent_connection_error">Request failed. Check the model settings and network.</string>

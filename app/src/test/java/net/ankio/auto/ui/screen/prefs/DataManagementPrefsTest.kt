@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.prefs
 
+import net.ankio.auto.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -39,6 +40,12 @@ class DataManagementPrefsTest {
     }
     private val store = MapPrefStore(mutableMapOf("setting_backup_keep_count" to 10))
     private val c = DataManagementPrefs.controller(store, fx)
+
+    @Test fun backupsPrecedeScheduledExport() {
+        assertEquals(listOf(R.string.setting_category_auto_backup, R.string.setting_category_local_backup,
+            R.string.setting_category_webdav_backup, R.string.setting_bill_export_category), c.sections.map { it.title })
+        assertTrue(c.sections.last().items.contains(c.find("bill_export_test")))
+    }
 
     @Test fun keepCountClampsAndRejectsGarbage() {
         assertEquals(100, DataManagementPrefs.parseKeepCount("500"))

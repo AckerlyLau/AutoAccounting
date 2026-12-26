@@ -25,7 +25,8 @@ class AiAssistantPrefsTest {
     private val defaults = AiAssistantPrefs.promptDefaults.mapValues { "DEF_${it.key}" }
     private val store = MapPrefStore()
     private var opened = 0
-    private val c = AiAssistantPrefs.controller(store, { opened++ }, defaults)
+    private var chats = 0
+    private val c = AiAssistantPrefs.controller(store, { opened++ }, defaults, openChat = { chats++ })
 
     @Test fun featuresDisabledUntilAvailable() {
         val bill = c.find("aiBillRecognition") as SwitchPref
@@ -38,8 +39,12 @@ class AiAssistantPrefsTest {
     }
 
     @Test fun configAlwaysClickable() {
+        val links = c.sections.flatMap { it.items }.filterIsInstance<ClickPref>()
+        assertEquals(listOf("aiConfig", "agentOpen"), links.map { it.key })
         c.click(c.find("aiConfig"))
+        c.click(c.find("agentOpen"))
         assertEquals(1, opened)
+        assertEquals(1, chats)
     }
 
     @Test fun blankPromptFallsBackToDefault() {

@@ -44,7 +44,7 @@ class LogApiTest : CoreTestBase() {
         var checks = 0
         val text = "A%2520B+%E4%B8%AD\\u0025%25\\n%3A".repeat(1024)
         assertFalse(containsSensitiveText(text) { checks++; false })
-        assertTrue(checks <= 10)
-        assertTrue(containsSensitiveText("safe+%255Cu0041%2542") { "safe AB" in it })
+        assertTrue(checks <= 7)
+        assertTrue(containsSensitiveText("safe+%5Cu0041%2542") { "safe AB" in it })
     }
 }

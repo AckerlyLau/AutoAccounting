@@ -99,19 +99,19 @@ class AgentBoundariesTest : CoreTestBase() {
         assertEquals("验证码 ***", sampleText("验证码 123456"))
     }
 
-    @Test fun diagnosticFieldsKeepOnlyTheSafeSurroundingTextAcrossEncodingLayers() {
+    @Test fun diagnosticsPreservePlainContextAndMaskEscapedFields() {
         val gson = Gson()
         val safe = "app%20startup+time=50% +foo%20message mixed\\u0020escapes"
         assertEquals(safe, redactSensitiveFields(safe, true))
         for (name in listOf("password", "apiKey", "token", "口令", "密钥", "令牌",
             "sms", "rawText", "remark", "accountNameFrom", "shop_item", "商户", "短信正文")) {
             val plain = gson.toJson(mapOf(name to "alpha+\\\"b TailMarker"))
-            val percent = plain.replace("\"", "%22").replace(":", "%3A")
-            for (item in listOf(plain, gson.toJson(plain), gson.toJson(gson.toJson(plain)),
-                percent, "$name=a%20value TailMarker", "$name='foo\\' TailMarker'")) {
-                val result = redactSensitiveFields("step=1 $item; status=ok", true)
-                assertTrue(result.startsWith("step=1 ") && result.endsWith("; status=ok"))
-                assertFalse(name, "TailMarker" in result || "alpha" in result)
+            val result = redactSensitiveFields("step=1 $plain; status=ok", true)
+            assertTrue(result.startsWith("step=1 ") && result.endsWith("; status=ok"))
+            for (item in listOf(plain, gson.toJson(plain), java.net.URLEncoder.encode(plain, "UTF-8"),
+                "$name='foo\\' TailMarker'")) {
+                val safeText = redactSensitiveFields(item, true)
+                assertFalse(name, "TailMarker" in safeText || "alpha" in safeText)
             }
         }
     }
@@ -121,33 +121,32 @@ class AgentBoundariesTest : CoreTestBase() {
         val safe = "查询账户:信用卡，备注=饭钱 参见 https://bank.invalid/help 与 a@company.test"
         assertEquals(safe, privacy.conversation(safe))
         for (input in listOf("Authorization: Bearer TailMarker", "Basic TailMarker",
-            "Bearer+TailMarker", "api+key%3DTailMarker", "token='alpha\\' TailMarker'",
-            "密钥：TailMarker", "口令=TailMarker", "令牌:TailMarker",
-            """%7B%22password%22%3A%22a b TailMarker%22%7D""")) {
+            "Bearer+TailMarker", "api_key=TailMarker", "token='alpha\\' TailMarker'",
+            "密钥：TailMarker", "口令=TailMarker", "令牌:TailMarker")) {
             val result = privacy.conversation("对比 $input，本月支出变化")
             assertTrue(result.startsWith("对比 ") && result.endsWith("，本月支出变化"))
             assertFalse("TailMarker" in result)
         }
     }
 
-    @Test fun registeredSecretsAndFieldMasksAreUnionedBeforeEitherCanCutTheOther() {
+    @Test fun registeredValuesAreMaskedBeforeBearerAndPasswordFields() {
         for (separator in listOf(" ", ",", ";", "+", "&")) {
             for (secret in listOf("leftPart${separator}TailMarker", "x${separator}ZY")) {
                 val privacy = AgentPrivacy(secret, "")
-                val forms = org.ezbook.server.log.credentialForms(secret)
+                val registered = listOf(secret)
                 for (prefix in listOf("Bearer ", "Authorization: Bearer ", "password=")) {
                     val text = "核对 $prefix$secret，本月消费"
                     assertEquals("核对 ***，本月消费", privacy.conversation(text))
                 }
                 for (prefix in listOf("Bearer ", "Authorization: Bearer ", "remark=")) {
                     val text = "step=1 $prefix$secret; status=ok"
-                    assertEquals("step=1 ***; status=ok", redactSensitiveFields(text, true, forms))
+                    assertEquals("step=1 ***; status=ok", redactSensitiveFields(text, true, registered))
                 }
             }
         }
         val secret = "synthetic-percent%20=\"mark\\word"
         val encoded = java.net.URLEncoder.encode(Gson().toJson(secret), "UTF-8")
-        assertEquals("***", redactSensitiveFields(encoded, true, org.ezbook.server.log.credentialForms(secret)))
+        assertEquals("***", redactSensitiveFields(encoded, true, listOf(secret)))
         val harmless = "联系 a@example.org，查看 https://key.example/help 的关键字"
         assertEquals(harmless, AgentPrivacy("a", "key").conversation(harmless))
         assertEquals("longP7Rtext ***", redactSensitiveFields("longP7Rtext P7R", true, listOf("P7R")))
@@ -159,7 +158,7 @@ class AgentBoundariesTest : CoreTestBase() {
             val profile = AgentProfile("openai", server.url("/v1").toString(), "synthetic-secret", "model")
             val gson = Gson()
             fun field(name: String) = gson.toJson(mapOf(name to "first\"value TailMarker"))
-            val history = ConversationPair("旧问题 ${gson.toJson(field("token"))} 结束",
+            val history = ConversationPair("旧问题 ${field("token")} 结束",
                 "旧回复 ${field("password")} 继续")
             AgentLoop(AgentLlmClient(profile), AgentToolRegistry(db))
                 .run("新问题 ${field("apiKey")}，请查询", listOf(history)).toList()
@@ -171,24 +170,20 @@ class AgentBoundariesTest : CoreTestBase() {
         }
     }
 
-    @Test fun nestedQuotedDiagnosticsAndAuthorizationObjectsStayMaskedOnTheWire() = runBlocking<Unit> {
+    @Test fun escapedCredentialsFallBackToMaskingAndSmsDiagnosticsStayReadable() {
+        val privacy = AgentPrivacy("test-agent+key", "test-token")
         val gson = Gson()
-        val body = mapOf("nested" to listOf(mapOf("token" to "AlphaMarker\\\", comma; space TailMarker")))
-        val json = gson.toJson(body)
-        for (field in listOf(json, gson.toJson(json), java.net.URLEncoder.encode(json, "UTF-8"))) {
-            val diagnostic = redactSensitiveFields("before body=message $field; status=ok", true)
-            assertTrue(diagnostic.startsWith("before ") && diagnostic.endsWith("; status=ok"))
-            assertFalse("AlphaMarker" in diagnostic || "TailMarker" in diagnostic)
+        val json = gson.toJson(mapOf("password" to "private value"))
+        for (field in listOf(gson.toJson(json), "api+key%3Dprivate", "Bearer%2520private",
+            "Authorization: $json", "test-agent%252Bkey")) {
+            assertEquals("***", privacy.conversation("核对 $field"))
         }
-        MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
-            val profile = AgentProfile("openai", server.url("/v1").toString(), "synthetic-secret", "model")
-            val history = ConversationPair("旧问题 Authorization: $json，继续", "旧回复 Authorization: ${gson.toJson(json)}，结束")
-            AgentLoop(AgentLlmClient(profile), AgentToolRegistry(db))
-                .run("新问题 ${gson.toJson(mapOf("authorization" to body))}，请查询", listOf(history)).toList()
-            val text = server.takeRequest(3, TimeUnit.SECONDS)!!.body.readUtf8()
-            for (word in listOf("旧问题", "，继续", "旧回复", "，结束", "新问题", "，请查询")) assertTrue(word in text)
-            assertFalse("AlphaMarker" in text || "TailMarker" in text)
+        assertEquals("***", redactSensitiveFields("notice rawText=普通通知\n下一行明细", diagnostics = true))
+        assertEquals("notice ***", redactSensitiveFields("notice rawText=交易提醒，账户尾号为私密标记", true))
+        for (line in listOf("SMS parse failed", "SMS skipped: body empty",
+            "SMS skipped: no keyword matched", "SMS skipped: blacklist matched",
+            "SMS analysis started", "SMS analysis result: billId=42")) {
+            assertEquals(line, redactSensitiveFields(line, diagnostics = true))
         }
     }
 

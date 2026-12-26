@@ -43,30 +43,78 @@ class RpcWriteOutcomeTest : CoreTestBase() {
         return seen
     }
 
-    @Test fun malformedUnknownAndContradictoryErrorsNeverPermitAnotherAdd() = runBlocking<Unit> {
+    @Test fun businessFailuresReleaseIntentAndAcceptAnImmediateCorrection() = runBlocking<Unit> {
+        val cases = listOf(
+            """{"isError":true,"content":[{"text":"分类「外卖」不存在"}]}""",
+            """{"structuredContent":{"success":false,"message":"金额必须大于0","remark":"timeout"},
+                "content":[{"text":"internal error"}]}""",
+            """{"structuredContent":{"data":{"ok":false,"error":"未开启允许AI记账"}}}""",
+            """{"refused":true,"message":"拒绝操作"}""",
+            """{"status":"rejected","reason":"请先设置默认账户"}""",
+            """{"code":-32000,"message":"拒绝操作"}""",
+        )
         FakeYiMuMcpServer().use { server ->
-            val adapter = YiMuAdapter { server.config() }
-            for ((i, response) in listOf(
-                """{"code":-32000}""", """{"code":-32000,"message":null}""",
-                """{"code":-32000,"message":true}""", """{"code":-32000,"message":{}}""",
-                """{"code":-32000,"message":"  "}""", """{"code":-32000,"message":"Server error"}""",
-                """{"code":-32000,"message":"无法确认账单是否已修改"}""", timeout,
-                """{"code":-32603,"message":"Internal error"}""",
-                """{"code":-32000,"message":"拒绝","data":{"reason":"服务端超时"}}""",
-                """{"code":-32000,"message":"permission denied","data":{"success":true}}""",
-                """{"code":401,"message":"unauthorized","data":{"added":1}}""",
-            ).withIndex()) {
-                val original = server.server.dispatcher
-                val seen = server.replyOnce("add_bill", response)
+            val dispatcher = server.server.dispatcher
+            val client = YiMuMcpClient(server.config())
+            for (reply in cases) {
+                val calls = server.replyOnce("add_bill", reply, result = !reply.contains("code"))
+                val input = BillInput("expense", bill.money, bill.time, "外卖")
+                val error = runCatching { client.addBill(input, bill.id) }.exceptionOrNull() as McpException
+                assertEquals(McpException.Kind.TOOL, error.kind)
+                assertEquals(McpException.ToolFailure.OTHER, error.toolFailure)
+                assertTrue(audit.unresolved().isEmpty())
+                assertEquals(1, calls.get())
+                val retry = client.addBill(input.copy(category = "餐饮"), bill.id)
+                assertTrue(retry.remoteId.isNotBlank())
+                assertEquals(2, calls.get())
+                client.undoWrite(retry.writeLogId)
+                server.server.dispatcher = dispatcher
+            }
+        }
+    }
+
+    @Test fun invalidRpcAndUncertainToolErrorsNeverReplayOrOpenUri() = runBlocking<Unit> {
+        val errors = listOf(
+            """{"code":-32000}""", """{"code":-32000,"message":null}""",
+            """{"code":-32000,"message":false}""", """{"code":-32000,"message":" "}""",
+            timeout, """{"code":-32603,"message":"拒绝操作"}""",
+            """{"code":-32000,"message":"拒绝","data":{"reason":"服务端超时"}}""",
+            """{"code":-32000,"message":"denied","data":{"success":true}}""",
+            """{"code":401,"message":"unauthorized","data":{"added":1}}""",
+        )
+        val results = listOf(
+            """{"isError":true,"content":[{"text":"write confirmation timed out"}]}""",
+            """{"structuredContent":{"success":false,"message":"internal error"}}""",
+            """{"success":false,"status":"timeout"}""",
+            """{"structuredContent":{"success":false,"errorText":"写入超时"}}""",
+            """{"ok":false,"code":"INTERNAL_ERROR"}""",
+            """{"success":false,"data":{"error_text":"internal server error"}}""",
+            """{"isError":true,"data":{"write_log_id":"W70"}}""",
+            """{"isError":true,"data":{"committed":true}}""",
+            """{"status":"pending"}""", """{"pending":true}""", """{"failed_count":1}""",
+            """{"success":true,"data":{"ok":false}}""", """{"message":"未知结果"}""",
+            """{"success":null}""", """{"ok":"unknown"}""",
+        )
+        FakeYiMuMcpServer().use { server ->
+            val config = server.config().copy(fallbackUri = true)
+            val adapter = YiMuAdapter { config }
+            val dispatcher = server.server.dispatcher
+            for ((i, response) in (errors + results).withIndex()) {
+                val seen = server.replyOnce("add_bill", response, result = i >= errors.size)
                 val source = bill.copy(id = bill.id + i)
                 repeat(2) {
-                    val result = adapter.syncBill(source, LedgerSyncOptions()) { error("unexpected URI") }
-                    assertTrue("case $i", result.needsReview && !result.success)
+                    val sync = adapter.syncBill(source, LedgerSyncOptions()) { error("unexpected URI") }
+                    assertTrue("case $i", sync.needsReview && !sync.success)
                     assertEquals(1, seen.get())
                 }
-                assertEquals(source.id, audit.unresolved().single().localBillId)
-                YiMuMcpAPI.dismiss(audit.unresolved().single())
-                server.server.dispatcher = original
+                val pending = audit.unresolved().single()
+                assertEquals(source.id, pending.localBillId)
+                assertTrue(pending.writeLogId.startsWith("local-review:"))
+                assertTrue(pending.remoteBillId.isBlank())
+                assertEquals(0, db.externalBillDao().count())
+                assertNull(YiMuMcpAPI.deletableWrite(source.id))
+                YiMuMcpAPI.dismiss(pending)
+                server.server.dispatcher = dispatcher
             }
         }
     }
@@ -90,7 +138,8 @@ class RpcWriteOutcomeTest : CoreTestBase() {
             "permission denied" to McpException.ToolFailure.OTHER,
             "duplicate bill" to McpException.ToolFailure.OTHER,
         )) {
-            val error = args("code" to -32000, "message" to message, "data" to args("bill_id" to "Q1", "reason" to message))
+            val data = args("bill_id" to "Q1", "status" to "failed", "reason" to message)
+            val error = args("code" to -32000, "message" to message, "data" to data)
             val reply = args("jsonrpc" to "2.0", "id" to 2, "error" to error)
             val failure = runCatching { McpJsonRpc.result(reply, 2, verify) }.exceptionOrNull() as McpException
             assertEquals(expected, failure.toolFailure)
@@ -143,44 +192,6 @@ class RpcWriteOutcomeTest : CoreTestBase() {
             val match = db.refundMatchDao().byLocalBill(bill.id).single()
             assertEquals(ADJUST_ORIGIN, match.strategy)
             assertEquals(listOf(audit.unresolved().single().writeLogId), match.auditIds())
-        }
-    }
-
-    @Test fun inconsistentOrOpaqueToolErrorsCannotAuthorizeRetry() = runBlocking<Unit> {
-        FakeYiMuMcpServer().use { server ->
-            val cfg = server.config()
-            val adapter = YiMuAdapter { cfg }
-            for ((i, response) in listOf(
-                """{"isError":true,"content":[{"type":"text","text":"write confirmation timed out"}]}""",
-                """{"structuredContent":{"success":false}}""",
-                """{"structuredContent":{"success":false,"message":"提交成功，等待结果超时"}}""",
-                """{"isError":true,"message":"operation denied after commit"}""",
-                """{"isError":true,"message":"拒绝","data":{"write_log_id":"W70"}}""",
-                """{"isError":true,"message":"拒绝","data":{"committed":true}}""",
-                """{"isError":true,"content":[{"text":"permission denied"},{"text":"write acknowledgement timed out"}]}""",
-                """{"isError":true,"message":"拒绝","data":{"successes":[{"bill_id":"X"}]}}""",
-                """{"isError":true,"message":"拒绝","data":{"status":"pending"}}""",
-                """{"isError":true,"message":"拒绝","data":{"detail":"unknown result"}}""",
-            ).withIndex()) {
-                val original = server.server.dispatcher
-                val seen = server.replyOnce("add_bill", response, result = true)
-                val source = bill.copy(id = bill.id + i)
-                repeat(2) {
-                    val result = adapter.syncBill(source, LedgerSyncOptions()) { error("unexpected URI") }
-                    assertTrue("case $i", result.needsReview && !result.success)
-                    assertEquals(1, seen.get())
-                }
-                assertEquals(source.id, audit.unresolved().single().localBillId)
-                YiMuMcpAPI.dismiss(audit.unresolved().single())
-                server.server.dispatcher = original
-            }
-            val denied = server.replyOnce("add_bill",
-                """{"structuredContent":{"success":false,"bill_id":"requested","message":"权限不足"}}""", result = true)
-            suspend fun write() = adapter.syncBill(bill, LedgerSyncOptions()) { error("unexpected URI") }
-            assertFalse(write().success)
-            assertTrue(audit.unresolved().isEmpty())
-            assertTrue(write().success)
-            assertEquals(2, denied.get())
         }
     }
 
@@ -268,7 +279,7 @@ class RpcWriteOutcomeTest : CoreTestBase() {
             suspend fun delete() = YiMuMcpAPI.deleteRemoteBill(config, id, original.writeLogId)
             for (withReceipt in listOf(false, true)) {
                 val extra = if (withReceipt) """"write_log_id":"D42",""" else ""
-                server.nextToolResponse = """{$extra"bill_id":"$target","refused":10e-1,"message":"拒绝删除"}"""
+                server.nextToolResponse = """{$extra"bill_id":"$target","refused":true,"message":"拒绝删除"}"""
                 val failure = runCatching { delete() }.exceptionOrNull() as McpException
                 assertEquals(withReceipt, failure.uncertainWrite)
                 assertEquals(previous, BillAPI.get(id))
@@ -287,42 +298,6 @@ class RpcWriteOutcomeTest : CoreTestBase() {
         }
     }
 
-    @Test fun vetoOrInvalidFlagWithReceiptCannotLinkDeleteReplayOrSwitchToUri() = runBlocking<Unit> {
-        FakeYiMuMcpServer().use { server ->
-            val config = server.config().copy(fallbackUri = true)
-            YiMuMcpAPI.confirmBinding(config)
-            val adapter = YiMuAdapter { config }
-            val receipt = """"bill_id":"B180","write_log_id":"W170""""
-            for ((i, result) in listOf(
-                """{"is_error":1e0,"structuredContent":{$receipt}}""",
-                """{"structuredContent":{$receipt,"refused":" 0.01e+2 "}}""",
-                """{"structuredContent":{$receipt,"data":{"refused":1.00}}}""",
-                """{"structuredContent":{$receipt,"successes":[{"bill_id":"B180","refused":1.00}]}}""",
-                """{"structuredContent":{$receipt,"ok":1.00000000000000000001}}""",
-                """{"structuredContent":{$receipt,"results":[{"failed_count":1e-400}]}}""",
-                """{"structuredContent":{$receipt,"needsReview":1e-400}}""",
-                """{"structuredContent":{$receipt,"error":1e-400}}""",
-            ).withIndex()) {
-                val original = server.server.dispatcher
-                val seen = server.replyOnce("add_bill", result, result = true)
-                val local = bill.copy(id = bill.id + i)
-                repeat(2) {
-                    val sync = adapter.syncBill(local, LedgerSyncOptions()) { error("unexpected URI") }
-                    assertTrue("case $i", !sync.success && sync.needsReview)
-                    assertEquals(1, seen.get())
-                }
-                assertNull(YiMuMcpAPI.deletableWrite(local.id))
-                assertNull(audit.find("W170"))
-                assertEquals(0, db.externalBillDao().count())
-                val pending = audit.unresolved().single()
-                assertEquals(local.id, pending.localBillId)
-                assertTrue(pending.remoteBillId.isBlank())
-                YiMuMcpAPI.dismiss(pending)
-                server.server.dispatcher = original
-            }
-        }
-    }
-
     @Test fun refundIncomeVetoDoesNotCommitOrReplayEitherStep() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { server ->
             val config = server.config().copy(refundStrategy = "strategy_b_tag_income", fallbackUri = true)
@@ -332,8 +307,7 @@ class RpcWriteOutcomeTest : CoreTestBase() {
             db.externalBillDao().insert(origin)
             server.refundOrigin = origin
             server.respond = { tool, _ ->
-                if (tool == "add_bill") """{"success":true,"bill_id":"B","write_log_id":"WI",
-                    "successes":[{"bill_id":"B","refused":"1.00"}]}""" else null
+                if (tool == "add_bill") """{"success":false,"bill_id":"B","write_log_id":"WI"}""" else null
             }
             val refund = bill.copy(type = BillType.IncomeRefund, extendData = origin.remoteId)
             repeat(2) {
@@ -356,7 +330,7 @@ class RpcWriteOutcomeTest : CoreTestBase() {
             val client = YiMuMcpClient(server.config())
             val first = client.addBill(BillInput("expense", bill.money, bill.time, bill.cateName), bill.id)
             val seen = server.replyOnce("undo_write",
-                """{"success":1e0,"structuredContent":{"isError":false,"error":0.00}}""", result = true)
+                """{"success":true,"structuredContent":{"isError":false,"error":0}}""", result = true)
             repeat(2) { assertTrue(runCatching { client.undoWrite(first.writeLogId) }.isFailure) }
             assertEquals(1, seen.get())
             assertFalse(audit.forWrite(first.writeLogId).single().undone)
