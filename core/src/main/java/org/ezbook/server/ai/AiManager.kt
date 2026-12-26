@@ -21,9 +21,6 @@ import net.ankio.ai.providers.BaseAIProvider
 import org.ezbook.server.platform.CoreProcess
 import org.ezbook.server.settings.SettingUtils
 
-/** 本地模型 provider 展示名（保留常量供宿主 UI 兼容）。 */
-const val LOCAL_PROVIDER_NAME = "本地模型"
-
 /**
  * AI 管理器（核心门面）。
  *
@@ -31,9 +28,8 @@ const val LOCAL_PROVIDER_NAME = "本地模型"
  * 子模块（[net.ankio.ai.AiManager]）；这里保留同名单例与旧 API，
  * 把 [SettingUtils] 的设置存储适配为 [AiConfigSource] 注入。
  */
-class AiManager {
-
-    private val delegate = net.ankio.ai.AiManager(SettingAiConfigSource)
+class AiManager(source: AiConfigSource = SettingAiConfigSource) {
+    private val delegate = net.ankio.ai.AiManager(source)
 
     /** 获取所有可用的AI提供者名称 */
     fun getProviderNames(): List<String> = delegate.getProviderNames()

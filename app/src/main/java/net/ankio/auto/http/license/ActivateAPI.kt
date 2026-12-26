@@ -18,6 +18,7 @@ package net.ankio.auto.http.license
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import net.ankio.auto.App
+import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.storage.CacheManager
 import net.ankio.auto.utils.DateUtils
 import net.ankio.auto.utils.PrefManager
@@ -36,41 +37,34 @@ object ActivateAPI {
             return "Invalid activation code format"
         }
 
-        val result = App.licenseNetwork.post(
-            "/activate", hashMapOf(
-                "activationCode" to code
-            )
-        )
-
-        return runCatching {
+        return runCatchingExceptCancel {
+            val result = App.licenseNetwork.post("/activate", hashMapOf("activationCode" to code))
             val json = Gson().fromJson(result, JsonObject::class.java)
-            if (json.get("code").asInt != 200) {
-                return json.get("msg").asString
-            } else {
-                PrefManager.token = json.get("data").asString
-                return null
-            }
-        }.getOrNull()
+            if (json.get("code").asString != "200") return@runCatchingExceptCancel "Activation rejected"
+            val token = json.get("data").asJsonPrimitive
+            check(token.isString && token.asString.isNotBlank())
+            PrefManager.token = token.asString
+            null
+        }.getOrElse { "Unable to verify activation" }
     }
 
     suspend fun info(): HashMap<String, String> {
         // 先尝试从缓存获取数据
         val cachedData = CacheManager.getString(CACHE_KEY_INFO)
         if (cachedData != null) {
-            return runCatching {
+            return runCatchingExceptCancel {
                 @Suppress("UNCHECKED_CAST")
                 Gson().fromJson(cachedData, HashMap::class.java) as HashMap<String, String>
             }.getOrElse { hashMapOf() }
         }
 
         // 缓存未命中，请求网络数据
-        val result = App.licenseNetwork.get("/info")
-
-        return runCatching {
+        return runCatchingExceptCancel {
+            val result = App.licenseNetwork.get("/info")
             val json = Gson().fromJson(result, JsonObject::class.java)
             val responseData = if (json.get("code").asInt != 200) {
                 hashMapOf(
-                    "error" to json.get("msg").asString
+                    "error" to "Activation unavailable"
                 )
             } else {
                 val data = json.get("data").asJsonObject

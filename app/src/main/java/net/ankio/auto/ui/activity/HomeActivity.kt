@@ -28,6 +28,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import net.ankio.auto.service.PendingSyncNotification
 import net.ankio.auto.service.YiMuSentinelCoordinator
 import net.ankio.auto.service.YiMuReviewNotification
@@ -55,13 +58,20 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
         super.onCreate(savedInstanceState)
         setupUpdateListeners()
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
-            readSyncRequest(intent)
+            readNotification(intent)
         }
     }
 
     private var syncRequested = false
 
-    private fun readSyncRequest(intent: Intent) {
+    private var reviewRequested by mutableStateOf(false)
+
+    private fun readNotification(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.action == YiMuReviewNotification.ACTION) {
+            reviewRequested = true
+            intent.action = null
+        }
         if (intent.action == PendingSyncNotification.ACTION) {
             syncRequested = true
             intent.action = null
@@ -70,7 +80,8 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        readSyncRequest(intent)
+        setIntent(intent)
+        readNotification(intent)
         if (lifecycle.currentState == Lifecycle.State.RESUMED) syncIfRequested()
     }
 
@@ -123,9 +134,9 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
 
         val controller = rememberNavController()
         navController = controller
-        LaunchedEffect(controller) {
-            if (intent.action == YiMuReviewNotification.ACTION) {
-                intent.action = null
+        LaunchedEffect(controller, reviewRequested) {
+            if (reviewRequested) {
+                reviewRequested = false
                 navigator.navigate(R.id.yiMuReviewPage)
             }
         }

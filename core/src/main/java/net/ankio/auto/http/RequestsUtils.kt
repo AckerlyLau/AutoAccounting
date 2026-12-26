@@ -91,7 +91,11 @@ class RequestsUtils {
 
     private fun Request.Builder.addHeaders() = apply {
         headers.forEach { (key, value) ->
-            addHeader(key, value)
+            try {
+                addHeader(key, value)
+            } catch (_: IllegalArgumentException) {
+                throw IllegalArgumentException("Invalid HTTP header")
+            }
         }
 
         addHeader("User-Agent", "AutoAccounting/${ClientConfig.versionCode}")
@@ -101,7 +105,7 @@ class RequestsUtils {
     /**
      * 统一执行请求并返回字符串响应体
      * - 成功: 返回 body（空则返回空字符串）
-     * - 失败: 抛出包含 HTTP 状态码和错误信息的异常
+     * - 失败: 抛出只包含 HTTP 状态码的异常
      */
     private fun executeAndGetBody(request: Request): String {
         // 本地地址直连，避免被代理劫持导致 502
@@ -111,11 +115,7 @@ class RequestsUtils {
         actualClient.newCall(request).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                // 构建包含状态码的错误信息
-                val errorMsg = when {
-                    body.isNotEmpty() -> "HTTP ${resp.code}: $body"
-                    else -> "HTTP ${resp.code}: ${resp.message}"
-                }
+                val errorMsg = "HTTP ${resp.code}"
                 throw HttpException(resp.code, errorMsg)
             }
             return body
@@ -217,7 +217,7 @@ class RequestsUtils {
             if (host.startsWith("127.") || host == "localhost") noProxyClient else client
         actualClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                val errorMsg = "HTTP ${response.code}: ${response.message}"
+                val errorMsg = "HTTP ${response.code}"
                 throw HttpException(response.code, errorMsg)
             }
 

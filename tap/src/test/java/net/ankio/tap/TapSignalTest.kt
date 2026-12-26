@@ -140,4 +140,34 @@ class TapSignalTest {
         assertFalse(SensorEventProcessor.az.mean.isNaN())
         assertTrue("尖峰应被识别为主峰", SensorEventProcessor.hasMajorPeak || SensorEventProcessor.timestamp > 0)
     }
+
+    @Test fun bothPipelinesResynchronizeAfterDozeAndClockReset() {
+        val dt = 2_500_000L
+        val a = net.ankio.tap.columbus.sensors.Resample3C()
+        val b = net.ankio.tap.samsung.Resample()
+        a.init(0f, 1f, 2f, dt, dt)
+        b.init(0f, 1f, 2f, dt, dt)
+        for (time in listOf(86_400_000_000_000L, 10L)) {
+            assertFalse(a.update(1f, 2f, 3f, time))
+            assertFalse(b.update(1f, 2f, 3f, time))
+            assertEquals(time, b.results.t)
+            assertTrue(a.update(2f, 3f, 4f, time + dt))
+            assertTrue(b.update(2f, 3f, 4f, time + dt))
+        }
+    }
+
+    @Test fun varianceRoundingCannotPoisonTheSlidingWindow() {
+        for (sample in listOf(0.001f, 9.807f, 0.3f, 1.0001f)) {
+            val queue = DataQueue()
+            repeat(400) {
+                queue.enqueue(sample, true)
+                assertTrue(queue.std.isFinite())
+            }
+            repeat(1000) {
+                queue.dequeue(true)
+                queue.enqueue(sample, true)
+                assertTrue(queue.std.isFinite())
+            }
+        }
+    }
 }

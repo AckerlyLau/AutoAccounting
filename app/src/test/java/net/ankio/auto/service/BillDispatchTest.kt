@@ -5,6 +5,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.service.overlay.InProcessBillOverlayHost
+import net.ankio.auto.service.overlay.BillOverlayHost
+import net.ankio.auto.service.overlay.BillWindowManager
+import net.ankio.auto.service.overlay.OverlayHostContext
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.utils.PrefManager
@@ -120,5 +123,33 @@ class BillDispatchTest : AppServerTestBase() {
         val intent = autoBill()
         overlay.onStartCommand(intent.toIntent(), 0, 1)
         assertSaved(intent, viaService = true)
+    }
+
+    @Test fun failedEditorAndDeleteSheetsReleaseTheQueueForAutomaticBills() {
+        PrefManager.floatTimeoutOff = 0
+        PrefManager.confirmDeleteBill = true
+        for (action in listOf("POP_EDIT_WINDOW", "NO_ACCOUNT")) {
+            val host = object : BillOverlayHost {
+                override val hostContext = OverlayHostContext(app).apply { markActive() }
+                override fun launch(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) =
+                    InProcessBillOverlayHost.launch(block)
+            }
+            val manager = BillWindowManager(host)
+            host.hostContext.markDestroyed()
+            PrefManager.floatTimeoutAction = action
+            val first = autoBill().also { it.billInfoModel.auto = false }
+            val second = autoBill()
+            manager.handleBillIntent(first)
+            manager.handleBillIntent(second)
+            drive {
+                withTimeout(5000) {
+                    while (BillAPI.get(second.billInfoModel.id)?.state != BillState.Edited ||
+                        ReflectionHelpers.getField<Boolean>(manager, "processing")) delay(10)
+                }
+                assertEquals(BillState.Wait2Edit, BillAPI.get(first.billInfoModel.id)?.state)
+            }
+            assertFalse(ReflectionHelpers.getField<Boolean>(manager, "processing"))
+            manager.destroy()
+        }
     }
 }

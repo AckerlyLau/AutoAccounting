@@ -53,7 +53,7 @@ class SystemPrefsTest {
     @Test fun updatesOnlyOfferRuleChecksAndChannelSelection() {
         assertTrue(runCatching { c.find("autoCheckAppUpdate") }.isFailure)
         assertTrue(c.find("autoCheckRuleUpdate") is SwitchPref)
-        assertTrue(c.find("appChannel") is ChoicePref)
+        assertTrue(runCatching { c.find("appChannel") }.isFailure)
     }
 
     @Test fun oldThemePrefsRemovedAndClear() {

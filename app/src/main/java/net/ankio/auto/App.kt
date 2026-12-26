@@ -94,7 +94,9 @@ open class App : Application() {
         ClientConfig.versionCode = BuildConfig.VERSION_CODE
         registerActivityLifecycleCallbacks(AppForegroundTracker)
         registerBillDispatcher()
+        PrefManager.migrateCredentials()
         CoreRuntime.init(this)
+        launchIO { net.ankio.auto.http.api.SettingAPI.clearLocalSecrets() }
         // 初始化核心组件（优先初始化PrefManager以获取用户设置）
         initSystemComponents()
         pruneBillCache()
@@ -169,11 +171,10 @@ open class App : Application() {
     /**
      * 应用语言设置
      */
-    private fun applyLocale(languageTag: String) {
-        val locale = getLocale(languageTag)
-        Locale.setDefault(locale)
-        val config = resources.configuration
-        config.setLocale(locale)
-        createConfigurationContext(config)
+    fun applyLocale(languageTag: String) {
+        val locales = if (languageTag == "SYSTEM") android.os.LocaleList.getEmptyLocaleList()
+            else android.os.LocaleList.forLanguageTags(languageTag)
+        val manager = getSystemService(android.app.LocaleManager::class.java)
+        if (manager.applicationLocales != locales) manager.applicationLocales = locales
     }
 }

@@ -96,4 +96,38 @@ class IntakePipelineTest : AppServerTestBase() {
         SmsReceiver().onReceive(app, sms("验证码 123456 #$seq")) // 无关键字
         assertEquals(null, next())
     }
+
+    @Test fun smsNotificationRejectedBeforeDedupCannotConsumeTheReceiverEvent() {
+        val body = "银行支付 31 元 #$seq"
+        post("com.android.mms", "95588", body, 200, 100)
+        SmsReceiver().onReceive(app, sms(body))
+        assertEquals("DATA", next()!!.type.name)
+    }
+
+    @Test fun acceptedMessagingAppsAreSmsAndBlankExpandedTextKeepsTheBody() {
+        for ((id, pkg) in listOf("com.google.android.apps.messaging", "com.samsung.android.messaging").withIndex()) {
+            PrefManager.appWhiteList = mutableListOf(pkg)
+            val body = "支付成功 $id #$seq"
+            val notice = Notification.Builder(app, "c").setContentTitle("95588").setContentText(body).build()
+            notice.extras.putCharSequence(Notification.EXTRA_BIG_TEXT, "   ")
+            NotificationService().onNotificationPosted(StatusBarNotification(
+                pkg, pkg, id, null, Process.myUid(), 0, 0, notice, Process.myUserHandle(), 10L
+            ))
+            val row = next()!!
+            assertEquals("DATA", row.type.name)
+            assertTrue(row.data.contains(body))
+        }
+    }
+
+    @Test fun rejectedKeywordsDoNotReserveNoticeOrSmsKeys() {
+        for ((id, pkg) in listOf("com.android.mms", "com.tencent.mm").withIndex()) {
+            val text = "支付广告 $id $seq"
+            PrefManager.appWhiteList = mutableListOf(pkg)
+            PrefManager.dataFilterBlacklist = "广告"
+            post(pkg, "95588", text, id, 11)
+            PrefManager.dataFilterBlacklist = ""
+            post(pkg, "95588", text, id, 11)
+            assertTrue(next()!!.data.contains(text))
+        }
+    }
 }

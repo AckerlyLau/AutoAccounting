@@ -20,12 +20,18 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.SettingModel
 
 object SettingAPI {
+    private val deviceKeys = Setting.localOnlyKeys
+
+    suspend fun clearLocalSecrets() = coreCall(Unit) {
+        Db.get().settingDao().deleteKeys(deviceKeys)
+    }
+
     suspend fun get(key: String, default: String): String = coreCall(default) {
-        Db.get().settingDao().query(key)?.value ?: default
+        if (key in deviceKeys) default else Db.get().settingDao().query(key)?.value ?: default
     }
 
     suspend fun set(key: String, value: String) = coreCall(Unit) {
-        require(key.isNotEmpty() && key != Setting.YIMU_MCP_TOKEN)
+        require(key.isNotEmpty() && key !in deviceKeys)
         Db.get().settingDao().insert(SettingModel().apply {
             this.key = key
             this.value = value
@@ -36,7 +42,7 @@ object SettingAPI {
         // 先校验整个快照，兼容来自 Java 或反序列化的非类型安全 Map。
         val raw: Map<*, *> = settings
         val rows = raw.map { (name, item) ->
-            require(name is String && name.isNotBlank() && name != Setting.YIMU_MCP_TOKEN && item is String)
+            require(name is String && name.isNotBlank() && name !in deviceKeys && item is String)
             SettingModel().apply {
                 key = name
                 value = item
@@ -48,5 +54,5 @@ object SettingAPI {
 
     suspend fun clearDatabase() = DatabaseAPI.clear()
 
-    suspend fun list(): List<SettingModel> = coreCall(emptyList()) { Db.get().settingDao().load() }
+    suspend fun list(): List<SettingModel> = coreCall(emptyList()) { Db.get().settingDao().load().filterNot { it.key in deviceKeys } }
 }

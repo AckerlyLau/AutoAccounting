@@ -14,7 +14,6 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import net.ankio.tap.columbus.BaseTapRT
-import net.ankio.tap.columbus.sensors.TapRT
 import net.ankio.tap.samsung.SamsungBackTapDetectionService
 
 /**
@@ -44,135 +43,84 @@ class TapBackDetector(
     private val callbackHandler = Handler(callbackLooper)
 
     private var classifier: TapTfClassifier? = null
-    private var tapRuntime: BaseTapRT? = null
+    @Volatile private var tapRuntime: BaseTapRT? = null
 
-    private var sensorEventCount = 0L
-    private var loggedFirstAccel = false
-    private var loggedFirstGyro = false
+    private var listener: SensorEventListener? = null
 
-    private val listener = object : SensorEventListener {
+    private fun listenerFor(tap: BaseTapRT) = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent?) {
-            val tap = tapRuntime ?: return
-            if (event == null) return
-            when (event.sensor.type) {
-                Sensor.TYPE_ACCELEROMETER ->
-                    if (!loggedFirstAccel) {
-                        loggedFirstAccel = true
-                        TapLogger.d(SUB, "first accelerometer batch t=${event.timestamp}")
-                    }
-                Sensor.TYPE_GYROSCOPE ->
-                    if (!loggedFirstGyro) {
-                        loggedFirstGyro = true
-                        TapLogger.d(SUB, "first gyroscope batch t=${event.timestamp}")
-                    }
-            }
-            tap.updateData(
-                event.sensor.type,
-                event.values[0],
-                event.values[1],
-                event.values[2],
-                event.timestamp,
-                SAMPLING_INTERVAL_NS,
-                isHeuristic = false,
-            )
-            sensorEventCount++
-            if (sensorEventCount % SENSOR_DIAG_EVERY == 0L) {
-                TapLogger.d(SUB, "sensor throttle #${sensorEventCount} ${tap.debugSummary()}")
-            }
-            val timing = tap.checkDoubleTapTiming(event.timestamp)
-            if (timing == 2) {
-                TapLogger.i(SUB, "checkDoubleTapTiming=2 -> posting onDoubleBackTap to callbackLooper")
-                callbackHandler.post { onDoubleBackTap() }
+            if (event == null || tapRuntime !== tap || !started) return
+            val type = event.sensor.type
+            if (type != Sensor.TYPE_ACCELEROMETER &&
+                (type != Sensor.TYPE_GYROSCOPE || tap is SamsungBackTapDetectionService)) return
+            val v = event.values
+            if (v.size < 3 || !v[0].isFinite() || !v[1].isFinite() || !v[2].isFinite()) return
+            tap.updateData(type, v[0], v[1], v[2], event.timestamp, SAMPLING_INTERVAL_NS, false)
+            if (tap.checkDoubleTapTiming(event.timestamp) == 2) {
+                callbackHandler.post { if (tapRuntime === tap && started) onDoubleBackTap() }
             }
         }
-
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
     }
 
-    private var started = false
-
+    @Volatile private var started = false
     fun isStarted(): Boolean = started
 
+    @Synchronized
     fun start() {
         if (started) return
-        if (accelerometer == null || gyroscope == null) {
-            TapLogger.w(SUB, "no accelerometer or gyroscope")
-            return
-        }
-        sensorEventCount = 0L
-        loggedFirstAccel = false
-        loggedFirstGyro = false
-
-        val looper = sensorLooper ?: HandlerThread("tap-back-sensor").also { t ->
-            t.start()
-            ownedSensorThread = t
-        }.looper
-        sensorHandler = Handler(looper)
-
         val model = forcedBuiltinModel ?: TapDeviceModelResolver.resolve(appContext)
-        classifier = TapTfClassifier(appContext.assets, model)
-        tapRuntime = if (model.isSamsungRegi()) {
-            val samsungSens = mapColumbusNoiseToSamsungMultiplier(sensitivity)
-            SamsungBackTapDetectionService(
-                tripleTapEnabled = false,
-                sensitivity = samsungSens,
-                classifier = classifier!!,
-            ).also { it.reset(false) }
-        } else {
-            ProjectTapRt(SIZE_WINDOW_NS, classifier!!, sensitivity).also { rt ->
-                applyHybridColumbusInit(rt)
+        val samsung = model.isSamsungRegi()
+        if (accelerometer == null || !samsung && gyroscope == null) return
+        try {
+            val looper = sensorLooper ?: HandlerThread("tap-back-sensor").also {
+                ownedSensorThread = it
+                it.start()
+            }.looper
+            val handler = Handler(looper).also { sensorHandler = it }
+            val interpreter = TapTfClassifier(appContext.assets, model).also { classifier = it }
+            val runtime = if (samsung) {
+                SamsungBackTapDetectionService(false, mapColumbusNoiseToSamsungMultiplier(sensitivity),
+                    interpreter).also { it.reset(false) }
+            } else {
+                ProjectTapRt(SIZE_WINDOW_NS, interpreter, sensitivity).also(::applyHybridColumbusInit)
+            }
+            tapRuntime = runtime
+            val active = listenerFor(runtime).also { listener = it }
+            fun register(sensor: Sensor) = sensorManager.registerListener(
+                active, sensor, SensorManager.SENSOR_DELAY_FASTEST, handler
+            )
+            started = register(accelerometer) && (samsung || register(checkNotNull(gyroscope)))
+        } catch (_: Exception) {
+            TapLogger.w(SUB, "Sensor registration failed")
+        } finally {
+            if (!started) stop()
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        started = false
+        tapRuntime = null
+        listener?.let { runCatching { sensorManager.unregisterListener(it) } }
+        listener = null
+        // 先断开旧回调，再在同一队列里关闭旧解释器。快速重启时不能误关下一次的实例。
+        val handler = sensorHandler
+        val previous = classifier
+        val thread = ownedSensorThread
+        sensorHandler = null
+        classifier = null
+        ownedSensorThread = null
+        val cleanup = Runnable {
+            try {
+                previous?.close()
+            } finally {
+                thread?.quit()
             }
         }
-
-        runCatching {
-            sensorManager.registerListener(
-                listener,
-                accelerometer,
-                SensorManager.SENSOR_DELAY_FASTEST,
-                sensorHandler!!,
-            )
-            sensorManager.registerListener(
-                listener,
-                gyroscope,
-                SensorManager.SENSOR_DELAY_FASTEST,
-                sensorHandler!!,
-            )
-        }.onFailure { ex ->
-            TapLogger.e(SUB, "registerListener failed", ex)
-            tapRuntime = null
-            classifier?.close()
-            classifier = null
-            ownedSensorThread?.quitSafely()
-            ownedSensorThread = null
-            sensorHandler = null
-            return
-        }
-
-        started = true
-        TapLogger.i(
-            SUB,
-            "started builtin=${model.id} path=${model.assetPath} samsung=${model.isSamsungRegi()} " +
-                    "sensitivity=$sensitivity sensorThread=${looper.thread.name} callback=${callbackLooper.thread.name}",
-        )
+        if (handler?.post(cleanup) != true) cleanup.run()
     }
 
-    fun stop() {
-        if (!started) return
-        sensorManager.unregisterListener(listener)
-        ownedSensorThread?.quitSafely()
-        ownedSensorThread = null
-        sensorHandler = null
-        classifier?.close()
-        classifier = null
-        tapRuntime = null
-        started = false
-        TapLogger.i(SUB, "stopped (processed ~$sensorEventCount sensor events this session)")
-    }
-
-    /**
-     * 与 TapTap `GestureSensorImpl.startListening(heuristicMode = true)` 滤波/峰值参数一致，
-     * 再配合 [TapRT.updateData] 的 ML 分支（混合模式）。
-     */
     private fun applyHybridColumbusInit(rt: ProjectTapRt) {
         rt.getLowpassKey().setPara(0.2f)
         rt.getHighpassKey().setPara(0.2f)
@@ -181,16 +129,6 @@ class TapBackDetector(
         rt.reset(false)
     }
 
-    private fun BaseTapRT.debugSummary(): String = when (this) {
-        is TapRT -> debugPipelineSummary()
-        is SamsungBackTapDetectionService -> debugPipelineSummary()
-        else -> "runtime=${this::class.java.simpleName}"
-    }
-
-    /**
-     * 将 Columbus 噪声参数映射到三星峰值乘子区间（对齐 TapTap `SAMSUNG_SENSITIVITY_VALUES` 量级）。
-     * Columbus 越小越灵敏 → 三星乘子略抬高。
-     */
     private fun mapColumbusNoiseToSamsungMultiplier(columbusNoise: Float): Float {
         val ratio = (columbusNoise / 0.05f).coerceIn(0.25f, 4f)
         return (1f / ratio).coerceIn(0.25f, 1.5f)
@@ -200,6 +138,5 @@ class TapBackDetector(
         private const val SUB = "TapBack"
         private const val SIZE_WINDOW_NS = 160_000_000L
         private const val SAMPLING_INTERVAL_NS = 2_500_000L
-        private const val SENSOR_DIAG_EVERY = 8_000L
     }
 }

@@ -1,5 +1,6 @@
 package net.ankio.auto.storage
 
+import net.ankio.auto.storage.backup.BackupKey
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.EncryptionMethod
@@ -18,54 +19,36 @@ object ZipUtils {
         sourceFile: File,
         zipFile: String,
         password: String? = null,
-        excludeRootDir: Boolean = false
+        excludeRootDir: Boolean = false,
+        comment: String? = null
     ) {
+        require(sourceFile.exists()) { "Archive input missing" }
+        val target = File(zipFile).absoluteFile
+        val temp = File.createTempFile("archive-", ".zip", target.parentFile)
         try {
-            val zip = if (!password.isNullOrEmpty())
-                ZipFile(zipFile, password.toCharArray())
-            else
-                ZipFile(zipFile)
-
+            check(temp.delete())
             val params = ZipParameters().apply {
                 if (!password.isNullOrEmpty()) {
                     isEncryptFiles = true
                     encryptionMethod = EncryptionMethod.AES
                 }
+                isIncludeRootFolder = !excludeRootDir
             }
-
-            when {
-                sourceFile.isFile -> {
-                    // 单文件直接添加
-                    zip.addFile(sourceFile, params)
-                }
-
-                sourceFile.isDirectory && excludeRootDir -> {
-                    // 压缩目录内容，排除根目录
-                    sourceFile.listFiles()?.forEach { child ->
-                        if (child.isFile) {
-                            zip.addFile(child, params)
-                        } else if (child.isDirectory) {
-                            zip.addFolder(child, params)
-                        }
-                    }
-                }
-
-                sourceFile.isDirectory -> {
-                    // 压缩整个目录（包含根目录）
-                    zip.addFolder(sourceFile, params)
-                }
+            ZipFile(temp, password.orEmpty().toCharArray()).use { zip ->
+                if (sourceFile.isFile) zip.addFile(sourceFile, params) else zip.addFolder(sourceFile, params)
+                if (comment != null) zip.setComment(comment)
+                check(zip.isValidZipFile)
             }
-        } catch (e: Exception) {
-            Logger.e("Zip failed: ${e.message}")
+            check(temp.renameTo(target))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw java.io.IOException("Archive creation failed")
+        } finally {
+            temp.delete()
         }
     }
 
-    /**
-     * 解压，自动判断是否加密
-     * @param zipFilePath zip文件路径
-     * @param desDirectory 解压到哪里
-     * @param password 可选，若为null或空自动尝试无密码解压
-     */
     fun unzip(
         zipFilePath: String,
         desDirectory: String,
@@ -73,14 +56,20 @@ object ZipUtils {
         callback: ((String) -> Unit)? = null
     ) {
         try {
-            val zipFile = ZipFile(zipFilePath)
-            if (zipFile.isEncrypted && !password.isNullOrEmpty()) {
-                zipFile.setPassword(password.toCharArray())
+            ZipFile(zipFilePath).use { zip ->
+                check(zip.isValidZipFile && zip.fileHeaders.isNotEmpty())
+                if (zip.isEncrypted) {
+                    val key = password ?: if (zip.comment == BackupKey.ARCHIVE_TAG) BackupKey.current() else null
+                    check(!key.isNullOrEmpty())
+                    zip.setPassword(key.toCharArray())
+                }
+                zip.extractAll(desDirectory)
+                zip.fileHeaders.forEach { callback?.invoke(it.fileName) }
             }
-            zipFile.extractAll(desDirectory)
-            zipFile.fileHeaders.forEach { callback?.invoke(it.fileName) }
-        } catch (e: Exception) {
-            Logger.e("Unzip failed: ${e.message}")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw java.io.IOException("Archive extraction failed")
         }
     }
 }

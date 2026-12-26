@@ -44,7 +44,6 @@ object SystemPrefs {
         ),
         strs = mapOf(
             "language" to ({ PrefManager.language } to { v: String -> PrefManager.language = v }),
-            "appChannel" to ({ PrefManager.appChannel } to { v: String -> PrefManager.appChannel = v }),
         ),
     )
 
@@ -75,8 +74,6 @@ object SystemPrefs {
             )),
             PrefSection(R.string.setting_category_update, listOf(
                 sw("autoCheckRuleUpdate", R.drawable.setting2_icon_rule, R.string.setting_auto_check_rule_update, R.string.setting_auto_check_rule_update_summary),
-                ChoicePref("appChannel", R.drawable.setting2_icon_update_channel, R.string.setting_app_channel,
-                    R.array.update_channel_texts, R.array.update_channel_values, { store.str("appChannel") }, { store.setStr("appChannel", it) }),
             )),
             PrefSection(R.string.setting_category_advanced_features_settings, listOf(
                 sw("debugMode", R.drawable.setting2_icon_debug, R.string.setting_debug_mode, R.string.setting_debug_mode_summary),

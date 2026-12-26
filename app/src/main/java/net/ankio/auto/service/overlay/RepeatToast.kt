@@ -99,6 +99,7 @@ class RepeatToast(
 
         // 在主线程添加视图
         mainHandler.post {
+            if (host !== created || !isShown) return@post
             try {
                 wm.addView(view, params)
                 // 5 秒后自动移除

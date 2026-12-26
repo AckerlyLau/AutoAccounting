@@ -137,8 +137,8 @@ abstract class BaseSheetDialog(context: Context) : LifecycleOwner, DefaultLifecy
         sheet.shape = if (roundStyle()) ThemeSheetShape.FullyRounded else ThemeSheetShape.TopRounded
         runCatching { sheet.show { this@BaseSheetDialog.Content() } }
             .onFailure {
-                Logger.e("显示对话框失败", it)
-                hostObservation.detach()
+                Logger.w("无法创建对话框窗口")
+                dismissImmediately()
             }
     }
 
@@ -147,6 +147,12 @@ abstract class BaseSheetDialog(context: Context) : LifecycleOwner, DefaultLifecy
     }
 
     /** 播放退场动画后关闭 */
+    /** 宿主销毁不等待动画帧。 */
+    internal fun dismissImmediately() {
+        hostObservation.detach()
+        sheet.dismissNow()
+    }
+
     open fun dismiss() {
         sheet.requestDismiss()
     }

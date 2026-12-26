@@ -2,6 +2,15 @@ package net.ankio.auto.service
 
 import android.content.Intent
 import android.os.Looper
+import android.provider.Settings
+import com.google.android.accessibility.selecttospeak.SelectToSpeakService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import kotlin.concurrent.thread
@@ -123,6 +132,124 @@ class CoreServiceRefreshTest : AppServerTestBase() {
             assertNull(shadowOf(app).nextStartedService)
         } finally {
             controller.destroy()
+        }
+    }
+
+    @Test fun screenOffSuspendsSensorsAndWakeRespectsChanges() {
+        PrefManager.ocrBackTapTrigger = true
+        val controller = Robolectric.buildService(CoreService::class.java).create()
+        val children = getField<List<Any>>(controller.get(), "services")
+        val service = children.filterIsInstance<BackTapOcrTriggerService>().single()
+        fun detector() = getField<TapBackDetector?>(service, "detector")
+        fun screen(action: String) {
+            app.sendBroadcast(Intent(action))
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        try {
+            val old = requireNotNull(detector())
+            screen(Intent.ACTION_SCREEN_OFF)
+            assertNull(detector())
+            service.refreshTrigger()
+            assertNull(detector())
+            assertFalse(old.isStarted())
+            screen(Intent.ACTION_SCREEN_ON)
+            assertNotSame(old, requireNotNull(detector()))
+            screen(Intent.ACTION_SCREEN_OFF)
+            PrefManager.ocrBackTapTrigger = false
+            screen(Intent.ACTION_SCREEN_ON)
+            assertNull(detector())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test fun disabledAiCannotSwitchOcrToVision() {
+        PrefManager.aiVisionRecognition = true
+        PrefManager.aiBillRecognition = true
+        PrefManager.featureAiAvailable = false
+        assertFalse(OcrService.visionEnabled(true))
+        assertFalse(OcrService.visionEnabled(false))
+        PrefManager.featureAiAvailable = true
+        PrefManager.aiBillRecognition = false
+        assertTrue(OcrService.visionEnabled(true))
+        assertFalse(OcrService.visionEnabled(false))
+        PrefManager.aiBillRecognition = true
+        assertTrue(OcrService.visionEnabled(false))
+    }
+
+    @Test fun permissionFailureDoesNotLatchCaptureAndHiddenSuccessStillCompletes() {
+        val controller = Robolectric.buildService(CoreService::class.java).create()
+        try {
+            val children = getField<List<Any>>(controller.get(), "services")
+            val ocr = children.filterIsInstance<OcrService>().single()
+            repeat(2) {
+                val request = Intent().putExtra("intentType", IntentType.OCR.name).putExtra("manual", true)
+                ocr.onStartCommand(request, 0, 1)
+                shadowOf(Looper.getMainLooper()).idle()
+                assertFalse(getField<Boolean>(ocr, "ocrDoing"))
+                assertNull(shadowOf(app).nextStartedActivity)
+            }
+            val views = net.ankio.auto.service.ocr.OcrViews()
+            var count = 0
+            for (allowed in listOf(false, true)) {
+                ShadowSettings.setCanDrawOverlays(allowed)
+                PrefManager.ocrShowAnimation = !allowed
+                views.showSuccess(app, "success") { count++ }
+                assertNull(getField<Any?>(views, "host"))
+            }
+            assertEquals(2, count)
+            views.destroy()
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test fun resultAnimationIsReplacedOnReentryAndDestroyDetachesWindow() {
+        ShadowSettings.setCanDrawOverlays(true)
+        PrefManager.ocrShowAnimation = true
+        val views = net.ankio.auto.service.ocr.OcrViews()
+        views.showError(app, "first")
+        views.dismiss()
+        views.show(app, "next")
+        assertFalse(getField<Boolean>(views, "dismissing"))
+        assertNull(getField<Any?>(views, "timeoutJob"))
+        assertNotNull(getField<Any?>(views, "host"))
+        views.destroy()
+        assertNull(getField<Any?>(views, "host"))
+        assertTrue(overlays().isEmpty())
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun topPackageTimeoutAndServiceCancellationBothUnlockOcr() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val controller = Robolectric.buildService(CoreService::class.java).create()
+        val access = Robolectric.buildService(SelectToSpeakService::class.java).create()
+        val children = getField<List<Any>>(controller.get(), "services")
+        val ocr = children.filterIsInstance<OcrService>().single()
+        var destroyed = false
+        try {
+            org.robolectric.util.ReflectionHelpers.setStaticField(
+                SelectToSpeakService::class.java, "instance", access.get()
+            )
+            Settings.Secure.putString(app.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                "${app.packageName}/${SelectToSpeakService::class.java.name}")
+            val request = Intent().putExtra("intentType", IntentType.OCR.name)
+            ocr.onStartCommand(request, 0, 1)
+            advanceTimeBy(1000)
+            assertTrue(getField<Boolean>(ocr, "ocrDoing"))
+            advanceTimeBy(10_000)
+            assertFalse(getField<Boolean>(ocr, "ocrDoing"))
+            ocr.onStartCommand(request, 0, 2)
+            advanceTimeBy(1000)
+            assertTrue(getField<Boolean>(ocr, "ocrDoing"))
+            controller.destroy()
+            destroyed = true
+            runCurrent()
+            assertFalse(getField<Boolean>(ocr, "ocrDoing"))
+        } finally {
+            if (!destroyed) controller.destroy()
+            access.destroy()
+            Dispatchers.resetMain()
         }
     }
 }

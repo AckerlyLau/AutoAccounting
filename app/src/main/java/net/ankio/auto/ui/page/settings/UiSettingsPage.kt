@@ -21,6 +21,8 @@ import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.utils.NightMode
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import net.ankio.auto.R
 import net.ankio.theme.ThemeSettings
 import net.ankio.theme.settings.UiSettingsOptions
@@ -58,7 +60,7 @@ class UiSettingsPage : ComposePage() {
         net.ankio.auto.ui.screen.common.ListPage(getString(R.string.setting_title_appearance), ::navigateUp) {
             UiSettingsScreen(
                 options = options,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 onThemeChanged = {
                     NightMode.apply(requireContext())
                     activity?.recreate()

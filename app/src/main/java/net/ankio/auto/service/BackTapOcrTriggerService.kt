@@ -6,6 +6,10 @@
 package net.ankio.auto.service
 
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.os.PowerManager
 import androidx.annotation.MainThread
 import net.ankio.auto.service.api.ICoreService
 import net.ankio.auto.storage.Logger
@@ -26,14 +30,27 @@ class BackTapOcrTriggerService : ICoreService() {
 
     private var detector: TapBackDetector? = null
 
+    private var interactive = false
+    private var destroyed = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            interactive = intent.action == Intent.ACTION_SCREEN_ON
+            refreshTrigger()
+        }
+    }
+
     override fun onCreate(coreService: CoreService) {
         super.onCreate(coreService)
+        coreService.registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+        }, Context.RECEIVER_NOT_EXPORTED)
+        interactive = coreService.getSystemService(PowerManager::class.java).isInteractive
         refreshTrigger()
     }
 
     @MainThread
     fun refreshTrigger() {
-        if (!PrefManager.ocrBackTapTrigger) {
+        if (destroyed || !interactive || !PrefManager.ocrBackTapTrigger) {
             stopDetector()
             return
         }
@@ -48,11 +65,11 @@ class BackTapOcrTriggerService : ICoreService() {
                 putExtra("intentType", IntentType.OCR.name)
                 putExtra("manual", false)
             }
-            coreService.startService(intent)
+            runCatching { coreService.startService(intent) }
         }
         next.start()
-        detector = next
         if (next.isStarted()) {
+            detector = next
             Logger.d("BackTapOcrTrigger: sensor listener started")
         } else {
             Logger.e("BackTapOcrTrigger: unavailable (no accelerometer/gyroscope)")
@@ -63,7 +80,11 @@ class BackTapOcrTriggerService : ICoreService() {
         // 仅依赖生命周期；OCR 由 Intent 分发给 [OcrService]
     }
 
-    override fun onDestroy() = stopDetector()
+    override fun onDestroy() {
+        destroyed = true
+        runCatching { coreService.unregisterReceiver(screenReceiver) }
+        stopDetector()
+    }
 
     private fun stopDetector() {
         val previous = detector

@@ -12,6 +12,7 @@ import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import org.ezbook.server.log.ServerLog
+import org.ezbook.server.log.containsSensitiveText
 import java.io.IOException
 import javax.net.SocketFactory
 import java.net.InetAddress
@@ -39,21 +40,12 @@ class McpHttpClient private constructor(
         private val credential = Regex(
             """(?i)\b(?:bearer\s+|(?:authorization|access_token|api_key|token)\s*["']?\s*[:=])"""
         )
-        private val encoded = Regex("""\\(?:u([0-9a-fA-F]{4})|(["\\/]))|%([0-9a-fA-F]{2})""")
 
-        /** 只为检测凭据解码。命中后遮盖整个字段，绝不把解码后的文本写回审计或日志。 */
         internal fun redactCredential(value: String, token: String): String {
-            var text = value
-            repeat(5) {
-                if (token.isNotBlank() && text.contains(token) || credential.containsMatchIn(text)) return "***"
-                if (!encoded.containsMatchIn(text)) return value
-                // 兼容嵌套 JSON、Gson 的 HTML 安全转义（如等号）和百分号转义。
-                text = encoded.replace(text) { match ->
-                    val (unicode, literal, percent) = match.destructured
-                    literal.ifEmpty { (unicode + percent).toInt(16).toChar().toString() }
-                }
+            val sensitive = containsSensitiveText(value) {
+                token.isNotBlank() && it.contains(token) || credential.containsMatchIn(it)
             }
-            return "***"
+            return if (sensitive) "***" else value
         }
 
         const val DEFAULT_ENDPOINT = "http://127.0.0.1:8067/mcp"

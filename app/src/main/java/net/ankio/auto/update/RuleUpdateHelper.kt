@@ -19,6 +19,9 @@ import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.ankio.auto.R
 import net.ankio.auto.http.api.CategoryMapAPI
@@ -51,6 +54,7 @@ import java.io.File
  * - 下载并应用规则包（含规则与分类映射）
  */
 object RuleUpdateHelper {
+    private val updating = Mutex()
 
     /** 是否允许自动检查规则更新 */
     fun isAutoCheckEnabled(): Boolean = PrefManager.autoCheckRuleUpdate
@@ -58,15 +62,14 @@ object RuleUpdateHelper {
     suspend fun check(): UpdateModel? {
         return runCatchingExceptCancel {
             val json = RuleAPI.lastVer(PrefManager.ruleVersion.isEmpty())
-            val model = VersionUtils.fromJSON(json) ?: return null
+            val model = checkNotNull(VersionUtils.fromJSON(json))
             if (VersionUtils.isCloudVersionNewer(
                     PrefManager.ruleVersion,
                     model.version
                 )
             ) model else null
         }.onFailure {
-            val channel = PrefManager.appChannel
-            CacheManager.remove("app_version_${channel}")
+            CacheManager.remove("rule_version")
         }.getOrNull()
     }
 
@@ -82,23 +85,9 @@ object RuleUpdateHelper {
             ToastUtils.info(R.string.check_update)
         }
 
-        val update = runCatching {
-            val json = RuleAPI.lastVer(PrefManager.ruleVersion.isEmpty())
-            try {
-                VersionUtils.fromJSON(json)
-            } catch (_: NullPointerException) {
-                val channel = PrefManager.appChannel
-                CacheManager.remove("app_version_${channel}")
-                null
-            }
-        }.getOrNull()
+        val update = check()
 
         if (update == null) {
-            if (fromUser) ToastUtils.error(R.string.no_need_to_update)
-            return
-        }
-
-        if (!VersionUtils.isCloudVersionNewer(PrefManager.ruleVersion, update.version)) {
             if (fromUser) ToastUtils.error(R.string.no_need_to_update)
             return
         }
@@ -109,8 +98,7 @@ object RuleUpdateHelper {
                 .setRuleTitle(context.getString(R.string.rule))
                 .setOnClickUpdate {
                     launchOnMain {
-                        updateRule(context, update)
-                        withMain { onUpdated?.invoke() }
+                        if (updateRule(context, update)) withMain { onUpdated?.invoke() }
                     }
                 }
                 .show()
@@ -120,53 +108,54 @@ object RuleUpdateHelper {
     /**
      * 执行规则更新：下载、解压、落库并更新本地版本信息。
      */
-    suspend fun updateRule(context: Context, updateModel: UpdateModel) =
+    suspend fun updateRule(context: Context, updateModel: UpdateModel): Boolean = updating.withLock {
         withContext(Dispatchers.IO) {
+            val file = context.cacheDir.resolve("rule.zip")
+            val zipDir = context.cacheDir.resolve("rule")
             var loading: LoadingUtils? = null
-            withMain {
-                loading = LoadingUtils(context).apply {
-                    show(context.getString(R.string.downloading))
-                }
-            }
             try {
-                val file = context.cacheDir.resolve("rule.zip")
-                if (!RuleAPI.download(updateModel.version, file)) {
-                    withMain { ToastUtils.error(context.getString(R.string.net_error_msg_rule)) }
-                    return@withContext
-                }
+                runCatchingExceptCancel {
+                    withMain {
+                        loading = LoadingUtils(context)
+                        loading?.show(context.getString(R.string.downloading))
+                    }
+                    check(zipDir.deleteRecursively())
+                    if (file.exists()) check(file.delete())
+                    check(RuleAPI.download(updateModel.version, file))
+                    val passwd = if (VersionUtils.isCloudVersionNewer("v0.5.6", updateModel.version)) {
+                        PrefManager.token
+                    } else null
 
-                val zipDir = context.cacheDir.resolve("rule")
-                val passwd = if (VersionUtils.isCloudVersionNewer("v0.5.6", updateModel.version)) {
-                    PrefManager.token
-                } else null
+                    ZipUtils.unzip(file.absolutePath, zipDir.absolutePath, passwd) { filename ->
+                        loading?.setText(
+                            context.getString(R.string.unzip, filename.substringAfterLast("/"))
+                        )
+                    }
+                    loading?.setText(context.getString(R.string.unzip_finish))
+                    val distDir = if (VersionUtils.isCloudVersionNewer("v0.5.6", updateModel.version)) {
+                        zipDir
+                    } else {
+                        zipDir.resolve("home/runner/work/AutoRule/AutoRule/dist")
+                    }
 
-                ZipUtils.unzip(file.absolutePath, zipDir.absolutePath, passwd) { filename ->
-                    loading?.setText(
-                        context.getString(R.string.unzip, filename.substringAfterLast("/"))
-                    )
-                }
-                loading?.setText(context.getString(R.string.unzip_finish))
-                file.delete()
+                    updateRulesFromDist(distDir, loading, context)
+                    updateCategoriesFromDist(distDir, loading, context)
 
-                val distDir = if (VersionUtils.isCloudVersionNewer("v0.5.6", updateModel.version)) {
-                    zipDir
-                } else {
-                    zipDir.resolve("home/runner/work/AutoRule/AutoRule/dist")
-                }
-
-                updateRulesFromDist(distDir, loading, context)
-                updateCategoriesFromDist(distDir, loading, context)
-
-                PrefManager.ruleVersion = updateModel.version
-                PrefManager.ruleUpdate = updateModel.date
-                withMain { ToastUtils.info(R.string.update_success) }
-            } catch (e: Exception) {
-                Logger.e("更新规则错误", e)
-                withMain { ToastUtils.error(R.string.update_error) }
+                    PrefManager.ruleVersion = updateModel.version
+                    PrefManager.ruleUpdate = updateModel.date
+                    withMain { ToastUtils.info(R.string.update_success) }
+                }.onFailure {
+                    CacheManager.remove("rule_version")
+                    Logger.w("规则更新未完成")
+                    withMain { ToastUtils.error(R.string.update_error) }
+                }.isSuccess
             } finally {
-                withMain { loading?.close() }
+                zipDir.deleteRecursively()
+                file.delete()
+                withContext(NonCancellable + Dispatchers.Main) { loading?.close() }
             }
         }
+    }
 
     /** 从 dist 目录写入规则到数据库 */
     private suspend fun updateRulesFromDist(

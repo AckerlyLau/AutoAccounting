@@ -34,6 +34,7 @@ object Setting {
     const val LOCAL_BILL_CACHE_DAYS = "setting_local_bill_cache_days"
     const val YIMU_MCP_ENABLED = "setting_yimu_mcp_enabled"
     const val YIMU_MCP_URL = "setting_yimu_mcp_url"
+    const val BILL_EXPORT_TOKEN = "bill_export_token"
     const val YIMU_MCP_TOKEN = "setting_yimu_mcp_token"
     const val YIMU_MCP_LOOPBACK_ONLY = "setting_yimu_mcp_loopback_only"
     const val YIMU_MCP_SILENT_WRITE = "setting_yimu_mcp_silent_write"
@@ -259,4 +260,11 @@ object Setting {
 
     // -------- 其他 --------
     const val DONATE_TIME: String = "donate_time"                  // 捐赠时间
+
+    // 本机凭据共用清单，同时覆盖旧设置文件中的键名。
+    internal val localOnlyKeys = listOf(
+        BILL_EXPORT_TOKEN, YIMU_MCP_TOKEN, "yimu_mcp_token", TOKEN, WEBDAV_PASSWORD, AGENT_API_KEY,
+    )
+    // 记账引擎需要读取当前 API_KEY，但备份快照中同样不能保留。
+    val credentialKeys = localOnlyKeys + API_KEY
 }

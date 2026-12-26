@@ -12,6 +12,9 @@ import androidx.core.graphics.scale
 import androidx.lifecycle.lifecycleScope
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import net.ankio.auto.App
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.ankio.auto.R
@@ -44,7 +47,11 @@ import java.io.File
 class OcrService : ICoreService() {
 
     // OCR处理器
-    private lateinit var ocrProcessor: OcrProcessor
+    private lateinit var captureContext: Context
+    private val ocrProcessor by lazy {
+        OcrProcessor().debug(PrefManager.debugMode)
+            .log { string, type -> Logger.log(LogLevel.fromAndroidLevel(type), string) }
+    }
     private var saveProgressView: SaveProgressView? = null
 
     private val ocrView = OcrViews()
@@ -56,12 +63,11 @@ class OcrService : ICoreService() {
     override fun onCreate(coreService: CoreService) {
         super.onCreate(coreService)
 
-        ocrProcessor = OcrProcessor().debug(PrefManager.debugMode)
-            .log { string, type -> Logger.log(LogLevel.fromAndroidLevel(type), string) }
-        // 模型加载（~10MB assets + native 初始化）放后台，避免阻塞服务创建；
-        // 未就绪时 startProcess 会自行等待加载完成。
-        coreService.lifecycleScope.launch { ocrProcessor.attach(coreService) }
-
+        captureContext = coreService
+        coreService.lifecycleScope.launch {
+            runCatchingExceptCancel { ocrProcessor.attach(coreService) }
+                .onFailure { Logger.w("OCR model unavailable") }
+        }
         Logger.i("OCR service initialized")
 
         refreshKeepAliveOverlay()
@@ -94,7 +100,7 @@ class OcrService : ICoreService() {
     override fun onDestroy() {
         saveProgressView?.destroy()
         saveProgressView = null
-        ocrView.dismiss()
+        ocrView.destroy()
         ocrProcessor.close()
     }
 
@@ -108,7 +114,7 @@ class OcrService : ICoreService() {
      */
     private fun triggerVibration() {
         try {
-            val vibrator = coreService.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            val vibrator = captureContext.getSystemService(VibratorManager::class.java)?.defaultVibrator
                 ?: return
             if (!vibrator.hasVibrator()) {
                 Logger.w("Device does not support vibration")
@@ -128,277 +134,107 @@ class OcrService : ICoreService() {
      * 支持多种触发方式：双击背部、Intent、磁贴等
      * 所有异常和状态通过顶部横幅展示。
      */
+    @MainThread
     private suspend fun triggerOcr(manual: Boolean) {
-        if (ocrDoing) {
-            Logger.d("[TapBack→OCR] skip: pipeline busy (ocrDoing=true) manual=$manual")
-            return
-        }
-
-        val keyguardManager =
-            coreService.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
-        if (keyguardManager.isKeyguardLocked) {
-            Logger.d("[TapBack→OCR] skip: keyguard locked manual=$manual")
-            return
-        }
-
-        if (PrefManager.landscapeDnd && DisplayUtils.isWindowLandscape(coreService)) {
-            Logger.d("[TapBack→OCR] skip: landscape DND enabled manual=$manual")
-            return
-        }
-
-        val accessible = if (manual) OcrTools.requestPermission() else OcrTools.hasPermission()
-        if (!accessible) {
-            Logger.d("[TapBack→OCR] skip: accessibility not ready manual=$manual")
-            if (manual) ocrView.showError(
-                coreService,
-                coreService.getString(R.string.ocr_error_accessibility_not_ready)
-            )
-            ocrDoing = false
-            return
-        }
-
+        if (ocrDoing || !captureLock.tryLock()) return
         ocrDoing = true
-        OcrTools.collapseStatusBar()
-        val pkg = OcrTools.getTopApp() ?: run {
-            Logger.d("[TapBack→OCR] skip: getTopApp() null (no foreground package) manual=$manual")
-            if (manual) ocrView.showError(
-                coreService,
-                coreService.getString(R.string.ocr_error_no_foreground_app)
-            )
-            ocrDoing = false
-            return
-        }
-
-        val packageName = when {
-            manual -> pkg
-            pkg in PrefManager.appWhiteList -> pkg
-            else -> {
-                Logger.d(
-                    "[TapBack→OCR] skip: package not in whitelist pkg=$pkg manual=$manual " +
-                            "(double-tap only runs OCR for whitelisted apps)",
-                )
-                ocrDoing = false
+        try {
+            val ctx = captureContext
+            if (ctx.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) return
+            if (PrefManager.landscapeDnd && DisplayUtils.isWindowLandscape(ctx)) return
+            if (!(if (manual) OcrTools.requestPermission() else OcrTools.hasPermission())) return
+            OcrTools.collapseStatusBar()
+            val pkg = OcrTools.getTopApp()
+            if (pkg == null) {
+                if (manual) ocrView.showError(ctx, ctx.getString(R.string.ocr_error_no_foreground_app))
                 return
             }
+            if (!manual && pkg !in PrefManager.appWhiteList) return
+            triggerVibration()
+            executeOcrFlow(pkg, manual)
+        } catch (e: CancellationException) {
+            ocrView.destroy()
+            throw e
+        } catch (_: Exception) {
+            Logger.w("OCR failed")
+            ocrView.destroy()
+        } finally {
+            ocrDoing = false
+            captureLock.unlock()
         }
-
-        triggerVibration()
-        Logger.i("[TapBack→OCR] proceed: pkg=$packageName manual=$manual")
-        executeOcrFlow(packageName, manual)
     }
 
-    /**
-     * 执行OCR识别的完整流程
-     *
-     * 关键顺序：先截图（屏幕干净），再弹横幅告知用户进度。
-     * 所有错误和结果均通过横幅展示，不使用 Toast。
-     * @param manual 是否手动触发，手动且识别成功时弹窗询问是否记住此页面
-     */
-    private fun executeOcrFlow(packageName: String, manual: Boolean = false) {
-
-        coreService.lifecycleScope.launch {
-            val startTime = System.currentTimeMillis()
-            try {
-                // 在截图/AI/无障碍自动关闭前立刻采样当前页面结构指纹与 Activity，避免回调时被清空或已切页
-                val structFp = SelectToSpeakService.instance
-                    ?.collectStructureFingerprint()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: SelectToSpeakService.structFp
-                    ?: ""
-                val activityName = SelectToSpeakService.topActivity ?: ""
-                // 1. 先在IO线程截图（视觉模式返回图片Base64，规则模式返回OCR文本）
-                val useVision = PrefManager.aiVisionRecognition
-                val data = withContext(Dispatchers.IO) { performOcrCapture(useVision) }
-                    ?: return@launch  // performOcrCapture 内部已通过横幅展示错误
-
-                if (!useVision && !AnalysisUtils.inWhitelist(data)) {
-                    Logger.d("OCR text filtered by keyword rules")
-                    ocrView.showError(
-                        coreService,
-                        coreService.getString(R.string.ocr_error_keyword_filtered)
-                    )
-                    return@launch
-                }
-
-                Logger.d("OCR data length: ${data.length}")
-
-                // 2. 更新横幅：正在AI识别
-                ocrView.updateStatus(coreService.getString(R.string.ocr_status_ai_analyzing))
-
-                // 3. 发送给JS引擎（视觉模式传图，规则模式传文本）
-                val result = withContext(Dispatchers.IO) {
-                    send2JsEngine(data, packageName, manual)
-                }
-
-                val totalTime = System.currentTimeMillis() - startTime
-                Logger.d("OCR completed in ${totalTime}ms")
-
-                // 4. 在横幅上显示最终结果（展示核心返回的具体信息）
-                val billData = result.data
-                if (billData != null) {
-                    val moneyText = String.format("¥%.2f", billData.billInfoModel.money)
-
-                    ocrView.showSuccess(coreService, moneyText) {
-                        if (PrefManager.ocrAccessibilityAutoTrigger) {
-                            showRememberPageDialog(structFp, packageName, activityName)
-                        }
+    // 保持在同一协程里，取包名、截图或识别被取消都经过同一个 finally。
+    private suspend fun executeOcrFlow(packageName: String, manual: Boolean) {
+        val ctx = captureContext
+        try {
+            val fingerprint = SelectToSpeakService.instance?.collectStructureFingerprint()
+                ?.takeIf { it.isNotBlank() } ?: SelectToSpeakService.structFp.orEmpty()
+            val activity = SelectToSpeakService.topActivity.orEmpty()
+            val useVision = visionEnabled(manual)
+            val data = withContext(Dispatchers.IO) { performOcrCapture(useVision) } ?: return
+            if (!useVision && (!AnalysisUtils.inWhitelist(data) || AnalysisUtils.inBlackList(data))) {
+                ocrView.showError(ctx, ctx.getString(R.string.ocr_error_keyword_filtered))
+                return
+            }
+            ocrView.updateStatus(ctx.getString(R.string.ocr_status_ai_analyzing))
+            val result = withContext(Dispatchers.IO) { send2JsEngine(data, packageName, manual) }
+            val bill = result.data?.billInfoModel
+            if (bill != null) {
+                ocrView.showSuccess(ctx, String.format("¥%.2f", bill.money)) {
+                    if (manual && PrefManager.ocrAccessibilityAutoTrigger &&
+                        !PageSignatureManager.matches(packageName, activity, fingerprint)) {
+                        val host = if (ctx is CoreService) ctx
+                        else net.ankio.auto.service.overlay.InProcessBillOverlayHost.hostContext
+                        RememberPageDialog.show(host, packageName, activity, fingerprint)
                     }
-                } else {
-                    ocrView.showError(coreService, result.msg)
                 }
-
-            } catch (e: Exception) {
-                Logger.e("OCR flow error", e)
-                ocrView.dismiss()
-            } finally {
-                ocrDoing = false
-                // 常驻后台关闭时，OCR 结束后停止无障碍服务
-                if (!PrefManager.ocrAccessibilityKeepAlive) {
-                    SelectToSpeakService.instance?.disableSelf()
-                }
+            } else {
+                ocrView.showError(ctx, ctx.getString(R.string.ocr_error_ocr_failed))
             }
-        }
-
-    }
-    /**
-     * 展示记住页面弹窗
-     * 若已有匹配规则则不再弹窗。Service 环境下 BaseSheetDialog 自动使用悬浮窗模式
-     */
-    private fun showRememberPageDialog(
-        structFp: String,
-        packageName: String,
-        activityName: String,
-    ) {
-        if (PageSignatureManager.matches(packageName, activityName, structFp)) return
-        coreService.lifecycleScope.launch {
-            withContext(Dispatchers.Main) {
-                RememberPageDialog.show(
-                    context = coreService,
-                    packageName = packageName,
-                    activityName = activityName,
-                    structureFingerprint = structFp,
-                )
+        } finally {
+            if (!PrefManager.ocrAccessibilityKeepAlive) {
+                runCatching { SelectToSpeakService.instance?.disableSelf() }
             }
         }
     }
 
-
-    /**
-     * 执行屏幕截图，可选 OCR 识别
-     *
-     * 流程：截图 → 弹横幅 → 压缩 → [useVision=false 时 OCR] → 返回结果
-     * @param useVision 为 true 时跳过 OCR，仅返回图片 Base64；否则返回 OCR 文本
-     * @return 视觉模式返回图片 Base64，规则模式返回 OCR 文本，失败返回 null
-     */
     private suspend fun performOcrCapture(useVision: Boolean): String? {
-        val captureStartTime = System.currentTimeMillis()
-
-        // 截图输出路径
-        val outFile = File(coreService.externalCacheDir, "screen.png")
-        if (outFile.exists()) outFile.delete()
-
-        // 通过 OcrTools 执行截图（无障碍服务）
-        runCatchingExceptCancel {
-            val success = OcrTools.takeScreenshot(outFile)
-            if (!success) throw IllegalStateException("Screenshot failed")
-        }.onFailure {
-            Logger.e("OCR screenshot failed", it)
-
-            withContext(Dispatchers.Main) {
-                ocrView.showError(
-                    coreService,
-                    coreService.getString(R.string.ocr_error_capture_failed)
-                )
-            }
-            return null
+        val ctx = captureContext
+        val file = File.createTempFile("ocr-", ".png", ctx.externalCacheDir ?: ctx.cacheDir)
+        var current: Bitmap? = null
+        fun own(bitmap: Bitmap): Bitmap {
+            if (current !== bitmap) current?.recycle()
+            current = bitmap
+            return bitmap
         }
-
-        val captureTime = System.currentTimeMillis() - captureStartTime
-        Logger.d("Screenshot captured in ${captureTime}ms")
-
-        withContext(Dispatchers.Main) {
-            ocrView.show(
-                coreService,
-                coreService.getString(R.string.ocr_status_processing_screenshot)
-            )
-        }
-
-        // 解码截图
-        val bitmap = BitmapFactory.decodeFile(outFile.absolutePath)
-        if (bitmap == null) {
-            Logger.e("Failed to decode screenshot")
-            outFile.delete()
-            withContext(Dispatchers.Main) {
-                ocrView.showError(
-                    coreService,
-                    coreService.getString(R.string.ocr_error_capture_failed)
-                )
-            }
-            return null
-        }
-
-        // 裁剪状态栏区域
-        val croppedBitmap = cropScreenshotTop(bitmap).also { cropped ->
-            if (cropped !== bitmap) bitmap.recycle()
-        }
-
-        // 缩小图片加速 OCR（短边缩到 OCR_MAX_SHORT_EDGE，像素量大幅减少）
-        val (srcW, srcH) = croppedBitmap.width to croppedBitmap.height
-        val scaledBitmap = scaleDownForOcr(croppedBitmap).also { scaled ->
-            if (scaled !== croppedBitmap) croppedBitmap.recycle()
-        }
-        Logger.d("Image scaled: ${srcW}x${srcH} -> ${scaledBitmap.width}x${scaledBitmap.height}")
-
-        // 将缩小后的图片编码为 JPEG Base64（供后续存储/发AI）
-        val imageBase64 = bitmapToBase64(scaledBitmap)
-
-        val text = if (useVision) {
-            ""
-        } else {
-            // 截图完成，显示顶部横幅"正在OCR识别"（截图干净，不会被污染）
-            withContext(Dispatchers.Main) {
-                ocrView.show(coreService, coreService.getString(R.string.ocr_status_recognizing))
-            }
-            // 规则模式：需 OCR 文本做规则匹配
-            runCatching {
-                ocrProcessor.startProcess(scaledBitmap)
-            }.getOrElse {
-                Logger.e("OCR recognition failed")
-                outFile.delete()
-                scaledBitmap.recycle()
+        var error = R.string.ocr_error_capture_failed
+        try {
+            return runCatchingExceptCancel {
+                check(OcrTools.takeScreenshot(file))
                 withContext(Dispatchers.Main) {
-                    ocrView.showError(
-                        coreService,
-                        coreService.getString(R.string.ocr_error_ocr_failed)
-                    )
+                    ocrView.show(ctx, ctx.getString(R.string.ocr_status_processing_screenshot))
                 }
-                return null
-            }.also {
-                // 识别结果为空
-                if (it.isBlank()) {
-                    withContext(Dispatchers.Main) {
-                        ocrView.showError(
-                            coreService,
-                            coreService.getString(R.string.ocr_error_empty_result)
-                        )
-                    }
-                    outFile.delete()
-                    return null
-                }
-            }
+                val decoded = own(checkNotNull(BitmapFactory.decodeFile(file.absolutePath)))
+                val cropped = own(cropScreenshotTop(decoded))
+                val scaledBitmap = own(scaleDownForOcr(cropped))
+                if (useVision) return@runCatchingExceptCancel "data:image/jpeg;base64,${bitmapToBase64(scaledBitmap)}"
+                error = R.string.ocr_error_ocr_failed
+                withContext(Dispatchers.Main) { ocrView.show(ctx, ctx.getString(R.string.ocr_status_recognizing)) }
+                ocrProcessor.attach(ctx)
+                val text = ocrProcessor.startProcess(scaledBitmap)
+                error = R.string.ocr_error_empty_result
+                check(text.isNotBlank())
+                text
+            }.onFailure {
+                withContext(Dispatchers.Main) { ocrView.showError(ctx, ctx.getString(error)) }
+            }.getOrNull()
+        } finally {
+            current?.recycle()
+            file.delete()
         }
-
-        scaledBitmap.recycle()
-        outFile.delete()
-
-        return if (useVision) "data:image/jpeg;base64,${imageBase64}" else text
     }
 
-    /**
-     * 缩小 Bitmap 加速 OCR：短边不超过 [OCR_MAX_SHORT_EDGE]。
-     * 对于 OCR 文字识别，720px 短边足够清晰，像素量比 1440p 减少 75%。
-     * @return 缩小后的 Bitmap，如果已足够小则原样返回
-     */
     private fun scaleDownForOcr(source: Bitmap): Bitmap {
         val shortSide = minOf(source.width, source.height)
         if (shortSide <= OCR_MAX_SHORT_EDGE) return source
@@ -416,7 +252,7 @@ class OcrService : ICoreService() {
      */
     private fun bitmapToBase64(bitmap: Bitmap): String {
         val stream = java.io.ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 60, stream)
+        check(bitmap.compress(Bitmap.CompressFormat.JPEG, 60, stream))
         return Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
     }
 
@@ -426,7 +262,7 @@ class OcrService : ICoreService() {
      * @return 去掉顶部导航栏后的位图
      */
     private fun cropScreenshotTop(source: Bitmap): Bitmap {
-        val cropHeight = DisplayUtils.getStatusBarHeight(coreService)
+        val cropHeight = DisplayUtils.getStatusBarHeight(captureContext)
         if (cropHeight <= 0) return source
         if (source.height <= cropHeight) return source
         return Bitmap.createBitmap(source, 0, cropHeight, source.width, source.height - cropHeight)
@@ -440,8 +276,6 @@ class OcrService : ICoreService() {
         app: String,
         manual: Boolean = false
     ): ResultModel<BillResultModel> {
-        val useVision = PrefManager.aiVisionRecognition
-        Logger.d("app=$app, chars=${text.length}, useVision=$useVision, manual=$manual")
         val result = JsAPI.analysis(
             DataType.OCR,
             text,
@@ -459,6 +293,31 @@ class OcrService : ICoreService() {
     }
 
     companion object : IService {
+        private val captureLock = Mutex()
+
+        internal fun visionEnabled(manual: Boolean) = PrefManager.featureAiAvailable &&
+            PrefManager.aiVisionRecognition && (manual || PrefManager.aiBillRecognition)
+
+        /** 使用固定参数，避免把导出 Activity 的任意 extras 或 action 转给服务。 */
+        fun request(context: Context, manual: Boolean) {
+            if (!PrefManager.noForegroundService) {
+                val intent = Intent(context, CoreService::class.java)
+                    .putExtra("intentType", IntentType.OCR.name).putExtra("manual", manual)
+                if (runCatching { context.startForegroundService(intent) }.getOrNull() != null) return
+            }
+            val app = context.applicationContext
+            App.launch {
+                val single = OcrService()
+                single.captureContext = app
+                try {
+                    single.triggerOcr(manual)
+                } finally {
+                    // 结果横幅自带退场计时。单次识别不注册保活窗口或传感器。
+                    single.ocrProcessor.close()
+                }
+            }
+        }
+
 
 
         /**

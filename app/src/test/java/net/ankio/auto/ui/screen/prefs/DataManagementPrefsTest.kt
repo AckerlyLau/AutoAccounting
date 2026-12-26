@@ -26,6 +26,7 @@ class DataManagementPrefsTest {
     private val log = mutableListOf<String>()
     private var testing = false
     private val fx = object : DataManagementPrefs.Effects {
+        override fun showRecoveryCode() { log += "key" }
         override fun backupLocal() { log += "backupLocal" }
         override fun restoreLocal() { log += "restoreLocal" }
         override fun pickBackupFolder() { log += "folder" }
@@ -69,6 +70,12 @@ class DataManagementPrefsTest {
         assertEquals(listOf("backupDav"), log)
         assertFalse(DataManagementPrefs.isWebdavConfigured(store))
         listOf("setting_webdav_url", "setting_webdav_user", "setting_webdav_password").forEach { store.setStr(it, "x") }
+        assertFalse(DataManagementPrefs.isWebdavConfigured(store))
+        val url = c.find("setting_webdav_url") as TextPref
+        assertFalse(url.set("ftp://invalid.example"))
+        assertFalse(url.set("https://user:pass@example.invalid"))
+        assertTrue(url.set(" https://example.invalid/dav/  "))
+        assertEquals("https://example.invalid/dav/", store.str("setting_webdav_url"))
         assertTrue(DataManagementPrefs.isWebdavConfigured(store))
     }
 

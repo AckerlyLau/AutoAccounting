@@ -50,6 +50,7 @@ class PrefManagerTest {
         Int::class.javaPrimitiveType -> if (p.name == "LocalBillCacheDays") 7 else (current as Int) + 7
         Long::class.javaPrimitiveType -> (current as Long) + 11L
         else -> when (p.name) {
+            "WebdavUrl" -> "https://example.org/dav"
             "AgentTemperature" -> "1.1"
             "AgentToolMode" -> "react"
             else -> "v_${p.name}"
@@ -62,13 +63,13 @@ class PrefManagerTest {
         val mismatched = mutableListOf<String>()
         val keyOwners = mutableMapOf<String, MutableList<String>>()
         for (p in all) {
-            val before = prefs.all.keys.toSet()
+            val before = prefs.all.keys + PrefManager.testSecretKeys()
             val value = next(p, p.getter.invoke(PrefManager))
             p.setter.invoke(PrefManager, value)
             if (p.getter.invoke(PrefManager) != value) mismatched += p.name
-            (prefs.all.keys - before).forEach { keyOwners.getOrPut(it) { mutableListOf() } += p.name }
+            (prefs.all.keys + PrefManager.testSecretKeys() - before).forEach { keyOwners.getOrPut(it) { mutableListOf() } += p.name }
             // 再次写入同值时没有新键，说明该项复用了已有键
-            if ((prefs.all.keys - before).isEmpty()) keyOwners.getOrPut("<reused by ${p.name}>") { mutableListOf() } += p.name
+            if ((prefs.all.keys + PrefManager.testSecretKeys() - before).isEmpty()) keyOwners.getOrPut("<reused by ${p.name}>") { mutableListOf() } += p.name
         }
         assertEquals("getter/setter 不一致的设置项", emptyList<String>(), mismatched)
         val reused = keyOwners.keys.filter { it.startsWith("<reused") }

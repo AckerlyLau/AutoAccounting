@@ -39,8 +39,8 @@ class OcrTileService : TileService() {
         val intent = OCRIntent().toIntent().apply { putExtra("manual", true) }
         runCatching {
             startActivityAndCollapse(
-                PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+                PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             )
-        }.onFailure { Logger.e("Tile OCR trigger failed: ${it.message}", it) }
+        }.onFailure { Logger.e("Tile OCR trigger failed") }
     }
 }

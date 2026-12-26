@@ -19,6 +19,8 @@ import android.content.Context
 import androidx.core.net.toUri
 import net.ankio.auto.R
 import net.ankio.auto.http.RequestsUtils
+import net.ankio.auto.storage.backup.BackupKey
+import net.ankio.auto.storage.backup.validWebDAVUrl
 import net.ankio.auto.utils.PrefManager
 
 /** 数据管理设置 */
@@ -27,6 +29,7 @@ object DataManagementPrefs {
     const val MASK = "••••••••"
 
     interface Effects {
+        fun showRecoveryCode()
         fun backupLocal()
         fun restoreLocal()
         fun pickBackupFolder()
@@ -62,18 +65,19 @@ object DataManagementPrefs {
     fun parseKeepCount(text: String): Int? = text.trim().toIntOrNull()?.coerceIn(1, 100)
 
     fun isWebdavConfigured(store: PrefStore) =
-        listOf("setting_webdav_url", "setting_webdav_user", "setting_webdav_password").all { store.str(it).isNotBlank() }
+        validWebDAVUrl(store.str("setting_webdav_url")) &&
+            listOf("setting_webdav_user", "setting_webdav_password").all { store.str(it).isNotBlank() }
 
     /** WebDAV 列表失败时的提示文案（与旧实现一致） */
     fun webdavErrorMessage(ctx: Context, e: Throwable?): String = when {
         e is RequestsUtils.HttpException -> when (e.code) {
             401, 403 -> ctx.getString(R.string.webdav_error_auth, e.code)
             404 -> ctx.getString(R.string.webdav_error_path_not_found, e.code)
-            else -> ctx.getString(R.string.webdav_error_list_failed, e.code, e.message ?: "")
+            else -> ctx.getString(R.string.webdav_error_list_failed, e.code, "")
         }
         e?.message?.contains("connect", true) == true || e?.message?.contains("timeout", true) == true ->
             ctx.getString(R.string.webdav_error_connect_restore)
-        else -> ctx.getString(R.string.webdav_error_list_failed_simple, e?.message ?: ctx.getString(R.string.unknown_error))
+        else -> ctx.getString(R.string.webdav_error_list_failed_simple, ctx.getString(R.string.unknown_error))
     }
 
     fun controller(store: PrefStore, fx: Effects): PrefsController {
@@ -82,7 +86,11 @@ object DataManagementPrefs {
         fun text(key: String, icon: Int, title: Int, emptySummary: Int, placeholder: String, password: Boolean, enabled: () -> Boolean) =
             TextPref(key, icon, title,
                 summary = { ctx -> store.str(key).let { if (it.isEmpty()) ctx.getString(emptySummary) else if (password) MASK else it } },
-                get = { store.str(key) }, set = { store.setStr(key, it); true },
+                get = { store.str(key) }, set = { input ->
+                    val value = if (key == "setting_webdav_url") input.trim() else input
+                    if (key == "setting_webdav_url" && value.isNotEmpty() && !validWebDAVUrl(value)) false
+                    else { store.setStr(key, value); true }
+                },
                 enabled = enabled, password = password, placeholder = placeholder)
         fun click(key: String, icon: Int, title: Int, summary: Int, action: () -> Unit, enabled: () -> Boolean = { true }) =
             ClickPref(key, icon, title, { it.getString(summary) }, action, enabled)
@@ -99,6 +107,10 @@ object DataManagementPrefs {
                     fx::testExport, { exportOn() && !fx.exportTesting }),
             )),
             PrefSection(R.string.setting_category_auto_backup, listOf(
+                click("showBackupKey", R.drawable.ic_lock, R.string.backup_key_show, R.string.backup_key_info, fx::showRecoveryCode),
+                TextPref("importBackupKey", R.drawable.ic_lock, R.string.backup_key_import,
+                    summary = { it.getString(R.string.backup_key_import_info) },
+                    get = { "" }, set = BackupKey::useOnce, password = true),
                 SwitchPref("auto_backup", R.drawable.setting2_icon_backup, R.string.setting_auto_backup, R.string.setting_auto_backup_summary,
                     { store.bool("auto_backup") }, { store.setBool("auto_backup", it) }),
                 TextPref("setting_backup_keep_count", R.drawable.setting2_icon_backup, R.string.setting_backup_keep_count,

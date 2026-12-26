@@ -9,13 +9,19 @@ import java.util.concurrent.atomic.AtomicInteger
 object AppForegroundTracker : Application.ActivityLifecycleCallbacks {
     private val startedActivityCount = AtomicInteger()
 
+    private val errorActivities = AtomicInteger()
+
+    fun showingError() = errorActivities.get() > 0
+
     fun isForeground(): Boolean = startedActivityCount.get() > 0
 
     override fun onActivityStarted(activity: Activity) {
+        if (activity is net.ankio.auto.ui.activity.ErrorActivity) errorActivities.incrementAndGet()
         startedActivityCount.incrementAndGet()
     }
 
     override fun onActivityStopped(activity: Activity) {
+        if (activity is net.ankio.auto.ui.activity.ErrorActivity) errorActivities.updateAndGet { (it - 1).coerceAtLeast(0) }
         startedActivityCount.updateAndGet { (it - 1).coerceAtLeast(0) }
     }
 

@@ -89,7 +89,7 @@ class DataQueue {
         mean = f1
         val f2 = (mMeanSquare * (v + 1).toFloat() - f * f) / v.toFloat()
         mMeanSquare = f2
-        std = sqrt((f2 - f1 * f1).toDouble()).toFloat()
+        std = sqrt((f2 - f1 * f1).toDouble().coerceAtLeast(0.0)).toFloat()
     }
 
     private fun updateMeanAndStdForEnqueue(f: Float) {
@@ -98,7 +98,7 @@ class DataQueue {
         mean = f1
         val f2 = (mMeanSquare * (v - 1).toFloat() + f * f) / v.toFloat()
         mMeanSquare = f2
-        std = sqrt((f2 - f1 * f1).toDouble()).toFloat()
+        std = sqrt((f2 - f1 * f1).toDouble().coerceAtLeast(0.0)).toFloat()
     }
 
 }

@@ -47,7 +47,7 @@ class SettingPage : ComposePage() {
                 SettingViewModel(ActivationRepository.Default) { m ->
                     when (m) {
                         is SettingMessage.Info -> ToastUtils.info(m.res)
-                        is SettingMessage.Error -> ToastUtils.error(getString(m.res, *m.args.toTypedArray()))
+                        is SettingMessage.Error -> ToastUtils.error(net.ankio.auto.autoApp.getString(m.res, *m.args.toTypedArray()))
                     }
                 }
             }

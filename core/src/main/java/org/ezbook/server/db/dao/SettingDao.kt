@@ -30,6 +30,9 @@ interface SettingDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(list: List<SettingModel>)
 
+    @Query("DELETE FROM SettingModel WHERE `key` IN (:keys)")
+    suspend fun deleteKeys(keys: List<String>)
+
     @Update
     suspend fun update(setting: SettingModel)
 

@@ -43,21 +43,21 @@ class AiApiTest : CoreTestBase() {
             .setBody("""{"choices":[{"message":{"role":"assistant","content":"OK-42"}}]}"""))
         val result = AiAPI.request("S", "U", "ChatGPT", "", uri, "gpt-x")
         assertEquals("OK-42", result.getOrThrow())
-        assertEquals("", SettingAPI.get(Setting.API_KEY, "missing"))
-        assertEquals("gpt-x", SettingAPI.get(Setting.API_MODEL, ""))
-        assertEquals("ChatGPT", SettingAPI.get(Setting.API_PROVIDER, ""))
+        assertNull(db.settingDao().query(Setting.API_KEY))
+        assertNull(db.settingDao().query(Setting.API_MODEL))
+        assertNull(db.settingDao().query(Setting.API_PROVIDER))
         val body = mock.takeRequest().body.readUtf8()
         assertTrue(body, body.contains("gpt-x") && body.contains("\"S\"") && body.contains("\"U\""))
         mock.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":{"message":"boom"}}"""))
-        val error = AiAPI.request("S", "U", "ChatGPT").exceptionOrNull()
-        assertTrue(error.toString(), error?.message.orEmpty().contains("boom"))
+        val error = AiAPI.request("S", "U", "ChatGPT", "", uri).exceptionOrNull()
+        assertTrue(error.toString(), error?.message == "AI request failed")
     }
 
     @Test fun modelsList() = runBlocking<Unit> {
         mock.enqueue(MockResponse().setHeader("Content-Type", "application/json")
             .setBody("""{"data":[{"id":"m-a"},{"id":"m-b"}]}"""))
         assertEquals(listOf("m-a", "m-b"), AiAPI.getModels("ChatGPT", "k", uri))
-        assertEquals("k", SettingAPI.get(Setting.API_KEY, ""))
+        assertNull(db.settingDao().query(Setting.API_KEY))
     }
 
     private fun success() = MockResponse().setHeader("Content-Type", "text/event-stream")
@@ -73,7 +73,7 @@ class AiApiTest : CoreTestBase() {
         assertEquals(0, mock.requestCount)
         assertEquals(listOf("你", "好\n世界"), flow.toList())
         val error = runCatching { flow.toList() }.exceptionOrNull()
-        assertTrue(error.toString(), error?.message.orEmpty().contains("bad key"))
+        assertTrue(error.toString(), error?.message == "AI request failed")
     }
 
     @Test fun cancellationDoesNotWaitForSlowFirstChunk() = runBlocking<Unit> {
@@ -101,12 +101,36 @@ class AiApiTest : CoreTestBase() {
         received.clear()
         mock.enqueue(failure())
         collect()
-        assertTrue(received.single().contains("bad key"))
+        assertTrue(received.single() == "AI request failed")
         received.clear()
         mock.enqueue(success())
         assertTrue(runCatching { collect(true) }.exceptionOrNull() is CancellationException)
         assertTrue(received.isEmpty())
         mock.enqueue(success().throttleBody(48, 50, TimeUnit.MILLISECONDS))
         assertEquals(listOf("你"), stream().take(1).toList())
+    }
+
+    @Test fun temporaryProfilesLeaveLiveConfigurationUntouchedForAllRequestTypes() = runBlocking<Unit> {
+        val saved = mapOf(Setting.API_KEY to "saved", Setting.API_MODEL to "prod", Setting.API_URI to "https://saved.invalid",
+            Setting.API_PROVIDER to "DeepSeek")
+        assertTrue(SettingAPI.setBatch(saved))
+        mock.enqueue(MockResponse().setBody("""{"data":[{"id":"draft-model"}]}"""))
+        assertEquals(listOf("draft-model"), AiAPI.getModels("ChatGPT", "draft", uri))
+        mock.enqueue(failure())
+        assertTrue(AiAPI.request("s", "u", "ChatGPT", "draft", uri, "m").isFailure)
+        mock.enqueue(success())
+        assertEquals(2, stream().toList().size)
+        repeat(3) { assertFalse(mock.takeRequest().getHeader("Authorization").orEmpty().contains("saved")) }
+        assertEquals(saved, SettingAPI.list().associate { it.key to it.value })
+    }
+
+    @Test fun roomRejectsDeviceOnlyCredentialsEvenInsideAMixedBatch() = runBlocking<Unit> {
+        for (key in listOf(Setting.BILL_EXPORT_TOKEN, Setting.YIMU_MCP_TOKEN, Setting.WEBDAV_PASSWORD,
+            Setting.TOKEN, Setting.AGENT_API_KEY, "yimu_mcp_token")) {
+            SettingAPI.set(key, "private")
+            assertFalse(SettingAPI.setBatch(mapOf("public" to "yes", key to "private")))
+            assertNull(db.settingDao().query(key))
+            assertNull(db.settingDao().query("public"))
+        }
     }
 }

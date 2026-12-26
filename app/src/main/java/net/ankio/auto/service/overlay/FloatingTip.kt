@@ -95,6 +95,7 @@ class FloatingTip(
         state = tipState
 
         fun finish(event: Event) {
+            if (state !== tipState) return
             countDownTimer?.cancel()
             dismiss()
             onEvent(event)
@@ -142,6 +143,14 @@ class FloatingTip(
 
         try {
             windowManager.addView(view, params)
+            fun updatePosition(): Boolean {
+                if (host !== created) return false
+                if (view.isAttachedToWindow && runCatching { windowManager.updateViewLayout(view, params) }.isSuccess) {
+                    return true
+                }
+                finish(Event.Timeout)
+                return false
+            }
             view.post {
                 if (host !== created) return@post
                 // Compose 按内容自适应尺寸，只需从屏幕外滑入
@@ -152,7 +161,7 @@ class FloatingTip(
                     TipPosition.LEFT -> Triple(-view.width.coerceAtLeast(100).toFloat(), params.x.toFloat(), true)
                 }
                 if (isXAxis) params.x = startValue.toInt() else params.y = startValue.toInt()
-                windowManager.updateViewLayout(view, params)
+                if (!updatePosition()) return@post
 
                 currentAnimator?.cancel()
                 currentAnimator = ValueAnimator.ofFloat(startValue, endValue).apply {
@@ -162,7 +171,7 @@ class FloatingTip(
                         if (!view.isAttachedToWindow) return@addUpdateListener
                         val v = (a.animatedValue as Float).toInt()
                         if (isXAxis) params.x = v else params.y = v
-                        windowManager.updateViewLayout(view, params)
+                        updatePosition()
                     }
                     start()
                 }
@@ -189,11 +198,8 @@ class FloatingTip(
         host = null
         state = null
         runCatching {
-            if (created.view.isAttachedToWindow) {
-                windowManager.removeViewImmediate(created.view)
-                Logger.d("提示窗口移除成功")
-            }
-        }.onFailure { Logger.w("移除提示窗口失败: ${it.message}") }
+            windowManager.removeViewImmediate(created.view)
+        }.onFailure { Logger.w("提示窗口已移除") }
         created.destroy()
     }
 

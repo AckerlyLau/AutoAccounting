@@ -109,6 +109,9 @@ object Db {
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { copy ->
             check(copy.version > 0 && copy.isDatabaseIntegrityOk) { "Invalid database" }
             copy.execSQL("DELETE FROM LogModel")
+            // Only the detached snapshot is compacted. Never export or import device credentials.
+            val keys = org.ezbook.server.constant.Setting.credentialKeys.toTypedArray()
+            copy.delete("SettingModel", "`key` IN (${keys.joinToString { "?" }})", keys)
             copy.execSQL("VACUUM")
         }
     }

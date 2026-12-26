@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import net.ankio.auto.BuildConfig
-import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.activity.ErrorActivity
 import java.io.File
 import java.io.FileOutputStream
@@ -28,10 +27,11 @@ class ExceptionHandler private constructor(private val context: Context) :
         // 初始化，在Application的onCreate里调用即可
         fun init(context: Context) {
             ExceptionHandler(context)
+            runCatching { prune(context) }
         }
 
 
-        // 日志拼接，支持递归 cause
+        // 崩溃文件只保留异常类型和位置，不收录第三方异常正文。
         private fun buildExceptionLog(e: Throwable, label: String = "主线程异常"): String {
             val sb = StringBuilder()
             sb.append("【$label】\n")
@@ -53,12 +53,22 @@ class ExceptionHandler private constructor(private val context: Context) :
         }
 
         private fun collectStackTrace(e: Throwable, sb: StringBuilder) {
-            sb.append(e.javaClass.name).append("\n")
-            e.stackTrace.forEach { sb.append("\tat $it\n") }
-            e.cause?.let {
-                sb.append("Caused by: ")
-                collectStackTrace(it, sb)
+            val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+            var current: Throwable? = e
+            while (current != null && seen.add(current)) {
+                if (current !== e) sb.append("Caused by: ")
+                sb.appendLine(current.javaClass.name)
+                current.stackTrace.forEach { sb.appendLine("\tat $it") }
+                current = current.cause
             }
+        }
+
+        internal fun prune(context: Context) {
+            val oldest = System.currentTimeMillis() - 7 * 86_400_000L
+            File(context.cacheDir, "crash").listFiles()?.filter { it.isFile }
+                ?.sortedByDescending { it.lastModified() }?.forEachIndexed { index, file ->
+                    if (index >= 10 || file.lastModified() < oldest) file.delete()
+                }
         }
 
         private fun saveLogToLocal(ctx: Context, msg: String, tag: String = "crash") {
@@ -67,31 +77,38 @@ class ExceptionHandler private constructor(private val context: Context) :
                 if (!logDir.exists()) logDir.mkdirs()
                 val file = File(logDir, "${tag}_${System.currentTimeMillis()}.log")
                 FileOutputStream(file).use { it.write(msg.toByteArray()) }
-                Logger.d(msg)
+                prune(ctx)
             } catch (ex: Exception) {
                 // ignore
             }
         }
     }
 
+    private val handling = java.util.concurrent.atomic.AtomicBoolean()
+
     override fun uncaughtException(
         t: Thread,
         e: Throwable,
     ) {
         val msg = buildExceptionLog(e, "主线程未捕获异常")
-        Logger.e("Handler UncaughtException", e)
         saveLogToLocal(context, msg)
 
-        // 跳转错误界面
+        if (!AppForegroundTracker.isForeground() || AppForegroundTracker.showingError() ||
+            e.stackTrace.any { it.className == ErrorActivity::class.java.name } ||
+            !handling.compareAndSet(false, true)) {
+            mDefaultHandler?.uncaughtException(t, e)
+            return
+        }
         try {
             val intent = Intent(context, ErrorActivity::class.java)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK) // 清除其他Activity
-            intent.putExtra("msg", msg)
+            intent.putExtra("msg", msg.take(64 * 1024))
             intent.putExtra("isErrorActivity", true)
             context.startActivity(intent)
         } catch (ex: Exception) {
-            Logger.e("Failed to start ErrorActivity", ex)
+            mDefaultHandler?.uncaughtException(t, e)
+            return
         }
 
         exitProcess(0)

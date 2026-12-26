@@ -694,7 +694,7 @@
         <item quantity="other">前后 %d 秒内的相似账单会被去重</item>
     </plurals>
     <string name="setting_auto_transfer_recognition">自动识别转账账单</string>
-    <string name="setting_auto_transfer_recognition_summary">将短时间内发生的相同金额的收入和支出账单识别为转账账单</string>
+    <string name="setting_auto_transfer_recognition_summary">将短时间内发生的相同金额的收入和支出账单识别为转账账单。需要开启资产管理，关闭资产管理会同时关闭转账识别。</string>
     <string name="setting_auto_transfer_time_threshold">转账合并时间阈值</string>
     <plurals name="setting_auto_transfer_time_threshold_summary">
         <item quantity="other">前后 %d 秒内的相同金额收入和支出账单会被识别为转账</item>
@@ -1371,4 +1371,9 @@
     <string name="agent_rollback">撤销本批变更</string>
     <string name="agent_undo_note">将恢复本批规则和映射的原始状态。一木账单改动需在 MCP 写入记录中单独撤销。</string>
     <string name="agent_more">加载更多</string>
+    <string name="restore_archive_failed">无法恢复，请检查备份文件和恢复码。</string>
+    <string name="backup_key_show">查看本机备份恢复码</string>
+    <string name="backup_key_info">新备份已加密。卸载或换机前，请将恢复码单独保存在安全位置。令牌、密码及 API 密钥需在新设备重新配置。</string>
+    <string name="backup_key_import">输入原设备恢复码</string>
+    <string name="backup_key_import_info">仅用于下一次解密。恢复码为 32 位，留空使用本机恢复码。</string>
 </resources>

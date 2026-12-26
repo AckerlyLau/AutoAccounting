@@ -2,6 +2,9 @@ package net.ankio.auto.storage.backup
 
 import android.database.sqlite.SQLiteDatabase
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import net.ankio.auto.http.api.BillAPI
 import org.ezbook.server.db.model.BillInfoModel
 import net.ankio.auto.exceptions.RestoreBackupException
@@ -15,6 +18,8 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.ezbook.server.db.Db
 import org.ezbook.server.constant.Setting
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -161,5 +166,105 @@ class BackupRoundTripTest : AppServerTestBase() {
         PrefManager.localBackupPath = "content://x/tree/none"
         val r = drive { BackupManager(app).createLocalBackup() }
         assertTrue(r is BackupResult.Failure)
+    }
+
+    @Test fun deviceMigrationScrubsPreferencesRoomAndExportWithoutBreakingTheLiveProfile() {
+        val prefs = app.getSharedPreferences("it", 0)
+        prefs.edit().putString(Setting.BILL_EXPORT_TOKEN, "private-old-export").commit()
+        drive { db.settingDao().set(Setting.BILL_EXPORT_TOKEN, "private-old-export") }
+        assertEquals("private-old-export", PrefManager.billExportToken)
+        assertTrue(!prefs.contains(Setting.BILL_EXPORT_TOKEN))
+        PrefManager.billExportToken = "private-new-export"
+        PrefManager.yimuMcpToken = "private-mcp"
+        PrefManager.token = "private-license"
+        PrefManager.webdavPassword = "private-dav"
+        PrefManager.apiKey = "private-api"
+        PrefManager.agentApiKey = "private-agent"
+        drive { PrefManager.syncAllToBackend() }
+        val out = File(app.cacheDir, "secure.pk")
+        drive { BackupFileManager(app).packData(out.absolutePath) }
+        assertEquals("private-api", setting(Setting.API_KEY))
+        for (key in listOf(Setting.TOKEN, Setting.WEBDAV_PASSWORD, Setting.BILL_EXPORT_TOKEN,
+            Setting.YIMU_MCP_TOKEN, Setting.AGENT_API_KEY)) assertEquals(null, setting(key))
+        val target = app.cacheDir.resolve("opened")
+        ZipUtils.unzip(out.path, target.path)
+        for (file in target.walk().filter { it.isFile }) {
+            assertTrue(file.name, !file.readBytes().toString(Charsets.ISO_8859_1).contains("private-"))
+        }
+        assertEquals("private-new-export", PrefManager.billExportToken)
+    }
+
+    @Test fun backupNeedsTheSeparateRecoveryCodeAndFailurePreservesLiveData() {
+        val out = File(app.cacheDir, "portable.pk")
+        val manager = BackupFileManager(app)
+        val key = BackupKey.current()
+        drive {
+            db.settingDao().set("marker", "old")
+            manager.packData(out.path)
+            db.settingDao().set("marker", "live")
+        }
+        net.lingala.zip4j.ZipFile(out).use { zip ->
+            assertTrue(zip.fileHeaders.filterNot { it.isDirectory }.all { it.isEncrypted })
+        }
+        assertTrue(BackupKey.useOnce("a".repeat(32)))
+        assertTrue(runCatching { drive { manager.unpackData(out) } }.isFailure)
+        assertEquals("live", setting("marker"))
+        assertEquals(key, BackupKey.current())
+        assertTrue(BackupKey.useOnce(key))
+        drive { manager.unpackData(out) }
+        assertEquals("old", setting("marker"))
+    }
+
+    @Test fun backupGateSerializesOwnersAndRemovesEveryPrivateWorkspace() {
+        var concurrent = 0
+        val directories = mutableSetOf<File>()
+        drive {
+            kotlinx.coroutines.coroutineScope { (1..5).map {
+                async(kotlinx.coroutines.Dispatchers.IO) {
+                    BackupGate.run(app) { dir ->
+                        assertEquals(1, ++concurrent)
+                        assertTrue(directories.add(dir))
+                        dir.resolve("copy.pk").writeText("copy")
+                        delay(15)
+                        concurrent--
+                    }
+                }
+            }.awaitAll() }
+        }
+        assertEquals(5, directories.size)
+        assertTrue(directories.none(File::exists))
+    }
+
+    @Test fun localRestoreFailureAndBadArchivesLeaveNoTemporaryFiles() {
+        val bad = File(app.cacheDir, "damaged.pk").apply { writeText("broken") }
+        val target = File(app.cacheDir, "extract")
+        assertTrue(runCatching { ZipUtils.unzip(bad.path, target.path) }.isFailure)
+        assertTrue(runCatching { ZipUtils.zipAll(target.resolve("absent"), bad.path) }.isFailure)
+        val failure = drive { RestoreManager(app).restoreFromLocal(android.net.Uri.fromFile(bad)) }
+        assertTrue(failure.isFailure)
+        assertEquals("broken", bad.readText())
+        assertTrue(app.cacheDir.listFiles().orEmpty().none { it.name.startsWith("backup-") })
+    }
+
+    @Test fun legacyMcpAliasNeverTravelsInXmlOrRoomSnapshot() {
+        val key = "yimu_mcp_token"
+        val value = "old-device-credential"
+        val settings = app.getSharedPreferences("settings", 0)
+        settings.edit().putString(key, value).putString("keep", "yes").commit()
+        val prefs = app.getSharedPreferences("it", 0)
+        prefs.edit().putString(key, value).commit()
+        val archive = app.cacheDir.resolve("legacy-token.pk")
+        drive {
+            db.settingDao().set(key, value)
+            BackupFileManager(app).packData(archive.path)
+            assertNull(db.settingDao().query(key))
+        }
+        assertFalse(settings.contains(key) || prefs.contains(key))
+        assertEquals("yes", settings.getString("keep", ""))
+        val output = app.cacheDir.resolve("legacy-open")
+        ZipUtils.unzip(archive.path, output.path)
+        output.walk().filter { it.isFile }.forEach {
+            assertFalse(it.readBytes().toString(Charsets.ISO_8859_1).contains(value))
+        }
     }
 }

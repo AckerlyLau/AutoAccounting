@@ -48,6 +48,9 @@ class SamsungBackTapDetectionService(
         interval: Long,
         isHeuristic: Boolean,
     ) {
+        if (type != android.hardware.Sensor.TYPE_ACCELEROMETER) return
+        val f = sqrt(lastX * lastX + lastY * lastY + lastZ * lastZ)
+        if (!f.isFinite() || f <= 1e-6f) return
         if (lastZ <= 60.0f && lastZ >= -60.0f) {
             mSensorEventProcessor.updateData(
                 type,
@@ -57,16 +60,15 @@ class SamsungBackTapDetectionService(
                 lastT,
                 sSamplingIntervalInNano,
             )
-            val f = sqrt(lastX * lastX + lastY * lastY + lastZ * lastZ)
             mSensorEventProcessor.updateData(
                 4,
-                acos(lastX / f),
-                acos(lastY / f),
-                acos(lastZ / f),
+                acos((lastX / f).coerceIn(-1f, 1f)),
+                acos((lastY / f).coerceIn(-1f, 1f)),
+                acos((lastZ / f).coerceIn(-1f, 1f)),
                 lastT,
                 sSamplingIntervalInNano,
             )
-            val v = Math.toDegrees(acos((lastZ / f).toDouble())).toInt()
+            val v = Math.toDegrees(acos((lastZ / f).coerceIn(-1f, 1f).toDouble())).toInt()
             mIsFlat[mFlatIndex] = if (v < 10 || v > 170) 1 else 0
             val v1 = mFlatIndex + 1
             mFlatIndex = v1

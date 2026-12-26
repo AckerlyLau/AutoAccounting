@@ -74,6 +74,7 @@ class OverlayService : ICoreService(), BillOverlayHost {
     override fun onCreate(coreService: CoreService) {
         super.onCreate(coreService)
         active.set(this)
+        InProcessBillOverlayHost.destroy()
     }
 
     /**

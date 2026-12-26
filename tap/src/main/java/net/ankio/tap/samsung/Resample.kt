@@ -41,6 +41,11 @@ class Resample {
     }
 
     fun update(f: Float, f1: Float, f2: Float, v: Long): Boolean {
+        // Doze 后从首个真实样本重建时间基线，不补算整段休眠时间。
+        if (v - tResampledLast > 1_000_000_000L || v < tRawLast) {
+            init(f, f1, f2, v, interval)
+            return false
+        }
         val v1 = tRawLast
         if (v.compareTo(v1) != 0) {
             val v2 = (if (interval > 0L) interval else v - v1) + tResampledLast

@@ -62,9 +62,9 @@ class SettingViewModel(
         if (!repo.hasToken) { activation = ActivationState(false, R.string.pro_activate_click_to_enter); return }
         activation = ActivationState(false, R.string.loading)
         viewModelScope.launch {
-            val info = runCatching { repo.info() }.getOrDefault(emptyMap())
+            val info = org.ezbook.server.tools.runCatchingExceptCancel { repo.info() }.getOrDefault(emptyMap())
             activation = when {
-                info.isEmpty() -> return@launch
+                info.isEmpty() -> ActivationState(false, R.string.pro_activate_info_failed, listOf("—"))
                 info.containsKey("error") -> {
                     Logger.e("激活信息接口返回错误")
                     ActivationState(false, R.string.pro_activate_info_failed, listOf(info["error"] ?: ""))
@@ -83,11 +83,11 @@ class SettingViewModel(
         if (c.isEmpty()) { notify(SettingMessage.Error(R.string.pro_activate_code_format_error)); return }
         activating = true
         viewModelScope.launch {
-            val result = try { repo.activate(c) } catch (e: Exception) {
-                Logger.e("激活码验证异常", e)
-                e.message ?: "unknown"
+            val result = try {
+                org.ezbook.server.tools.runCatchingExceptCancel { repo.activate(c) }.getOrElse { "Activation failed" }
+            } finally {
+                activating = false
             }
-            activating = false
             if (result == null) {
                 showActivate = false
                 notify(SettingMessage.Info(R.string.pro_activate_success))

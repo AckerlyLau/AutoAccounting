@@ -230,4 +230,23 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
             assertTrue(logs.single { "tool=delete_bill" in it.message }.level == LogLevel.WARN)
         }
     }
+
+    @Test fun encodedReceiptFieldsRetainLiteralEscapesUntilCredentialChecks() {
+        val gson = com.google.gson.Gson()
+        for (secret in listOf("test%20=quoted", "test%2F\"x\\z", "test\\n &+=%23中", "test\\u0026=+")) {
+            val client = McpHttpClient(token = secret)
+            var variants = setOf(secret)
+            repeat(4) {
+                variants = variants.flatMap {
+                    listOf(gson.toJson(it), java.net.URLEncoder.encode(it, "UTF-8"))
+                }.toSet()
+                variants.forEach {
+                    assertEquals("***", client.redact(it))
+                    assertEquals("""{"detail":"***"}""", client.auditJson(args("detail" to it)))
+                }
+            }
+            val safe = "进度 80% + W-42"
+            assertEquals(safe, client.redact(safe))
+        }
+    }
 }

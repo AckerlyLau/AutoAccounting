@@ -8,6 +8,11 @@ import android.view.Display
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.withTimeoutOrNull
+import net.ankio.auto.R
+import net.ankio.auto.utils.AppForegroundTracker
+import net.ankio.auto.ui.utils.ToastUtils
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import net.ankio.auto.storage.Logger
@@ -38,37 +43,42 @@ object OcrTools {
     }
 
     /** 截取当前屏幕 */
-    suspend fun takeScreenshot(outFile: File): Boolean = withContext(Dispatchers.IO) {
-        val service = SelectToSpeakService.instance ?: return@withContext false
-
+    suspend fun takeScreenshot(outFile: File): Boolean = withTimeoutOrNull(10_000L) {
+        val service = SelectToSpeakService.instance ?: return@withTimeoutOrNull false
         suspendCancellableCoroutine { cont ->
-            service.takeScreenshot(
-                Display.DEFAULT_DISPLAY,
-                service.mainExecutor,
-                object : AccessibilityService.TakeScreenshotCallback {
-                    override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                        val bitmap =
-                            Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
-                        val success = bitmap?.let {
-                            val saved = saveBitmap(it, outFile)
-                            it.recycle()
-                            saved
-                        } ?: false
-                        result.hardwareBuffer.close()
-                        cont.resume(success)
+            val callback = object : AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                    val buffer = result.hardwareBuffer
+                    val ok = try {
+                        if (!cont.isActive) return
+                        val bitmap = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                        try {
+                            bitmap != null && saveBitmap(bitmap, outFile)
+                        } finally {
+                            bitmap?.recycle()
+                        }
+                    } catch (_: Exception) {
+                        false
+                    } finally {
+                        buffer.close()
                     }
+                    if (cont.isActive) cont.resume(ok) else outFile.delete()
+                }
 
-                    override fun onFailure(errorCode: Int) {
-                        Logger.e("Screenshot failed: $errorCode")
-                        cont.resume(false)
-                    }
-                })
+                override fun onFailure(errorCode: Int) {
+                    if (cont.isActive) cont.resume(false)
+                }
+            }
+            try {
+                service.takeScreenshot(Display.DEFAULT_DISPLAY, Dispatchers.IO.asExecutor(), callback)
+            } catch (_: RuntimeException) {
+                if (cont.isActive) cont.resume(false)
+            }
         }
-    }
+    } ?: false
 
     private fun saveBitmap(bitmap: Bitmap, file: File): Boolean = try {
         FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        true
     } catch (e: Exception) {
         false
     }
@@ -79,7 +89,11 @@ object OcrTools {
 
     suspend fun requestPermission(): Boolean {
         if (hasPermission()) return true
-        withContext(Dispatchers.Main) { openSettings() }
+        withContext(Dispatchers.Main) {
+            if (!AppForegroundTracker.isForeground() || runCatching { openSettings() }.isFailure) {
+                ToastUtils.warn(R.string.ocr_error_accessibility_not_ready)
+            }
+        }
         return false
     }
 

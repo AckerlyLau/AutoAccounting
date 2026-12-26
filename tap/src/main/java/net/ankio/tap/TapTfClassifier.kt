@@ -22,19 +22,15 @@ class TapTfClassifier(
     private val builtinModel: TapBuiltinModel,
 ) : TfClassifier() {
 
-    private val interpreter: Interpreter? = try {
-        assetManager.openFd(builtinModel.assetPath).let { afd ->
-            Triple(
-                FileInputStream(afd.fileDescriptor).channel,
-                afd.startOffset,
-                afd.declaredLength,
-            )
-        }.run {
-            Interpreter(
-                first.map(FileChannel.MapMode.READ_ONLY, second, third),
-                Interpreter.Options(),
-            )
-        }.also {
+    private var interpreter: Interpreter? = try {
+        val mapped = assetManager.openFd(builtinModel.assetPath).use { fd ->
+            FileInputStream(fd.fileDescriptor).use { stream ->
+                stream.channel.use { channel ->
+                    channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
+                }
+            }
+        }
+        Interpreter(mapped, Interpreter.Options()).also {
             TapLogger.d(
                 SUB,
                 "model ok: ${builtinModel.id} ${builtinModel.assetPath} v11=${builtinModel.usesColumbusPredict11()}",
@@ -45,6 +41,7 @@ class TapTfClassifier(
         null
     }
 
+    @Synchronized
     override fun predict(input: ArrayList<Float>, size: Int): ArrayList<ArrayList<Float>> {
         val interp = interpreter ?: return ArrayList()
         if (builtinModel.isSamsungRegi()) return ArrayList()
@@ -56,6 +53,7 @@ class TapTfClassifier(
     }
 
     /** 三星 RegiStar：`Interpreter.run` 多数组 I/O。 */
+    @Synchronized
     fun predictArray(input: Array<FloatArray>, output: Array<FloatArray>) {
         val interp = interpreter ?: return
         if (!builtinModel.isSamsungRegi()) return
@@ -64,8 +62,11 @@ class TapTfClassifier(
     }
 
     /** 释放 native 资源；与 [TapBackDetector.stop] 配对。 */
+    @Synchronized
     fun close() {
-        interpreter?.close()
+        val old = interpreter
+        interpreter = null
+        old?.close()
     }
 
     private companion object {

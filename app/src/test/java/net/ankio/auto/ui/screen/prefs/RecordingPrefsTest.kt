@@ -91,4 +91,18 @@ class RecordingPrefsTest {
         c.toggle(c.find("autoRecordBill") as SwitchPref, false)
         assertEquals(listOf("auto:true", "auto:false"), log)
     }
+
+    @Test fun transferRecognitionFollowsAssetManagement() {
+        val assets = c.find("featureAssetManage") as SwitchPref
+        val transfer = c.find("autoTransferRecognition") as SwitchPref
+        val threshold = c.find("autoTransferTimeThreshold")
+        assertFalse(transfer.enabled())
+        c.toggle(assets, true)
+        c.toggle(transfer, true)
+        assertTrue(threshold.enabled())
+        c.toggle(assets, false)
+        assertFalse(transfer.enabled())
+        assertFalse(threshold.enabled())
+        assertFalse(store.bool(transfer.key))
+    }
 }

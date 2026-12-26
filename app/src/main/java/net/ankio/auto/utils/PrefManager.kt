@@ -21,6 +21,9 @@ import android.content.pm.PackageManager
 import androidx.core.content.edit
 import android.content.SharedPreferences
 import com.tencent.mmkv.MMKV
+import net.ankio.auto.storage.LogPrivacy
+import net.ankio.auto.storage.backup.BackupGate
+import net.ankio.auto.storage.backup.validWebDAVUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.ankio.auto.App
@@ -94,26 +97,30 @@ object PrefManager {
     private var prefOverride: SharedPreferences? = null
 
     private val pref: SharedPreferences
-        get() = prefOverride ?: mmkv
+        get() {
+            check(!BackupGate.closed)
+            return prefOverride ?: mmkv
+        }
 
     @androidx.annotation.VisibleForTesting
     internal fun useForTest(preferences: SharedPreferences?) {
+        testSecrets.clear()
+        checkedLegacyRoom = false
         prefOverride = preferences
     }
 
     /** 备份前刷盘，确保 MMKV 内存修改全部落入 files/mmkv */
     fun flushForBackup() {
         if (prefOverride != null) return
-        runCatching { mmkv.sync() }
+        mmkv.sync()
     }
 
     /** 恢复并即将重启前同步并关闭 MMKV，避免文件替换期间产生写入竞态 */
     fun closeForRestore() {
         if (prefOverride != null) return
-        runCatching {
-            mmkv.sync()
-            MMKV.onExit()
-        }
+        mmkv.sync()
+        BackupGate.closed = true
+        MMKV.onExit()
     }
 
     private fun createMmkvPreferences(): MMKV {
@@ -140,6 +147,7 @@ object PrefManager {
      * 调用方需自行节流（如使用 [Throttle]）。
      */
     suspend fun syncAllToBackend() = withContext(Dispatchers.IO) {
+        SettingAPI.clearLocalSecrets()
         val settings = SyncablePref.entries.associate { entry ->
             entry.key to entry.getValue(this@PrefManager)
         }
@@ -148,6 +156,7 @@ object PrefManager {
 
     /** 可同步到后端的设置项，与 PrefManager 属性一一对应，通过 entries 遍历 */
     private enum class SyncablePref(val key: String, val getValue: PrefManager.() -> String) {
+        RULE_VERSION(Setting.RULE_VERSION, { ruleVersion }),
         AGENT_USE_CUSTOM_MODEL(Setting.AGENT_USE_CUSTOM_MODEL, { agentUseCustomModel.toString() }),
         AGENT_API_PROVIDER(Setting.AGENT_API_PROVIDER, { agentApiProvider }),
         AGENT_API_MODEL(Setting.AGENT_API_MODEL, { agentApiModel }),
@@ -422,8 +431,8 @@ object PrefManager {
         set(value) = pref.edit { putString(Setting.AGENT_API_URI, value) }
 
     var agentApiKey: String
-        get() = getString(Setting.AGENT_API_KEY, DefaultData.AGENT_API_KEY)
-        set(value) = pref.edit { putString(Setting.AGENT_API_KEY, value) }
+        get() = deviceSecret(Setting.AGENT_API_KEY)
+        set(value) = putDeviceSecret(Setting.AGENT_API_KEY, value)
 
     var agentApiModel: String
         get() = getString(Setting.AGENT_API_MODEL, DefaultData.AGENT_API_MODEL)
@@ -466,9 +475,55 @@ object PrefManager {
         MMKV.nameSpace(autoApp.noBackupFilesDir.absolutePath).mmkvWithID("yimu_mcp")
     }
 
+    // Device credentials never travel with files/mmkv or the preference snapshot.
+    private var checkedLegacyRoom = false
+    private val testSecrets = mutableMapOf<String, String>()
+    internal fun testSecretKeys() = testSecrets.keys.toSet()
+
+    @Synchronized
+    private fun putDeviceSecret(key: String, value: String) {
+        check(!BackupGate.closed)
+        LogPrivacy.protect(value)
+        if (prefOverride == null) {
+            check(mcpSecrets.encode(key, value))
+            mcpSecrets.sync()
+        } else {
+            testSecrets[key] = value
+        }
+        if (pref.contains(key)) {
+            pref.edit(commit = true) { remove(key) }
+            if (prefOverride == null) mmkv.trim()
+        }
+    }
+
+    @Synchronized
+    private fun deviceSecret(key: String): String {
+        check(!BackupGate.closed)
+        if (key == Setting.BILL_EXPORT_TOKEN && !checkedLegacyRoom && org.ezbook.server.db.Db.isAvailable()) {
+            checkedLegacyRoom = true
+            App.launchIO { SettingAPI.clearLocalSecrets() }
+        }
+        val current = if (prefOverride == null) mcpSecrets.getString(key, null) else testSecrets[key]
+        if (!pref.contains(key)) return current.orEmpty().also(LogPrivacy::protect)
+        val migrated = current ?: getString(key, "")
+        putDeviceSecret(key, migrated)
+        return migrated
+    }
+
+    internal fun migrateCredentials() {
+        val keys = Setting.credentialKeys
+        keys.forEach { deviceSecret(it) }
+        val old = autoApp.getSharedPreferences(SETTINGS_STORE_ID, MODE_PRIVATE)
+        if (keys.any(old::contains)) {
+            val edit = old.edit()
+            keys.forEach(edit::remove)
+            check(edit.commit())
+        }
+    }
+
     var yimuMcpToken: String
-        get() = (prefOverride ?: mcpSecrets).getString(Setting.YIMU_MCP_TOKEN, "").orEmpty()
-        set(value) { (prefOverride ?: mcpSecrets).edit { putString(Setting.YIMU_MCP_TOKEN, value) } }
+        get() = deviceSecret(Setting.YIMU_MCP_TOKEN)
+        set(value) = putDeviceSecret(Setting.YIMU_MCP_TOKEN, value)
 
     var yimuMcpLoopbackOnly: Boolean
         get() = getBoolean(Setting.YIMU_MCP_LOOPBACK_ONLY, true)
@@ -658,8 +713,11 @@ object PrefManager {
 
     /** 统一 API Key（与核心 SettingUtils.apiKey 对齐） */
     var apiKey: String
-        get() = getString(Setting.API_KEY, DefaultData.API_KEY)
-        set(value) = putString(Setting.API_KEY, value)
+        get() = deviceSecret(Setting.API_KEY)
+        set(value) {
+            putDeviceSecret(Setting.API_KEY, value)
+            App.launch { SettingAPI.set(Setting.API_KEY, value) }
+        }
 
     /** 直连 API 地址（与核心 SettingUtils.apiUri 对齐） */
     var apiUri: String
@@ -752,8 +810,8 @@ object PrefManager {
     var webdavUrl: String
         get() {
             // 先尝试读取新配置
-            val url = getString(Setting.WEBDAV_URL, "")
-            if (url.isNotEmpty()) return url
+            val url = getString(Setting.WEBDAV_URL, "").trim()
+            if (pref.contains(Setting.WEBDAV_URL)) return url.takeIf(::validWebDAVUrl).orEmpty()
 
             // 兼容性：如果新配置为空，尝试从旧配置迁移
             val oldHost = runCatching {
@@ -766,10 +824,11 @@ object PrefManager {
 
             if (!oldHost.isNullOrEmpty()) {
                 // 自动迁移：合并 host 和 path
-                val host = oldHost.trim('/')
+                val host = oldHost.trim().trim('/')
                 val path = oldPath?.trim('/') ?: ""
                 val migratedUrl = if (path.isNotEmpty()) "$host/$path" else host
 
+                if (!validWebDAVUrl(migratedUrl)) return ""
                 // 写入新配置
                 putString(Setting.WEBDAV_URL, migratedUrl)
 
@@ -784,7 +843,10 @@ object PrefManager {
 
             return DefaultData.WEBDAV_URL
         }
-        set(value) = putString(Setting.WEBDAV_URL, value)
+        set(value) {
+            val url = value.trim()
+            putString(Setting.WEBDAV_URL, url.takeIf(::validWebDAVUrl).orEmpty())
+        }
 
     /** WebDAV 用户名 */
     var webdavUser: String
@@ -793,8 +855,8 @@ object PrefManager {
 
     /** WebDAV 密码 */
     var webdavPassword: String
-        get() = getString(Setting.WEBDAV_PASSWORD, DefaultData.WEBDAV_PASSWORD)
-        set(value) = putString(Setting.WEBDAV_PASSWORD, value)
+        get() = deviceSecret(Setting.WEBDAV_PASSWORD)
+        set(value) = putDeviceSecret(Setting.WEBDAV_PASSWORD, value)
 
     // ===================================================================
     // 系统设置 (settings_system.xml)
@@ -1004,8 +1066,8 @@ object PrefManager {
 
     /** 访问令牌 - 用于服务端认证的 Token */
     var token: String
-        get() = getString(Setting.TOKEN, DefaultData.TOKEN)
-        set(value) = putString(Setting.TOKEN, value)
+        get() = deviceSecret(Setting.TOKEN)
+        set(value) = putDeviceSecret(Setting.TOKEN, value)
 
     // -------- 更新设置（其他） --------
     /** 最后检查更新时间 - Unix 时间戳 */
@@ -1066,8 +1128,8 @@ object PrefManager {
         set(value) = putString("bill_export_url", value.trim())
 
     var billExportToken: String
-        get() = getString("bill_export_token", "")
-        set(value) = putString("bill_export_token", value.trim())
+        get() = deviceSecret(Setting.BILL_EXPORT_TOKEN)
+        set(value) = putDeviceSecret(Setting.BILL_EXPORT_TOKEN, value.trim())
 
     /**
      * 是否已通过应用内入口打开过帮助文档（与「关于 → 官网」同一地址）。

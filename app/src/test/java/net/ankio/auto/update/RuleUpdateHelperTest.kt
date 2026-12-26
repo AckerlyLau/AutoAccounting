@@ -115,4 +115,23 @@ class RuleUpdateHelperTest : AppServerTestBase() {
         while (!job.isCompleted) { ShadowLooper.idleMainLooper(); Thread.sleep(20) }
         assertEquals("v1.0.0", PrefManager.ruleVersion)
     }
+
+    @Test fun corruptDownloadCannotReusePreviousFilesOrLeaveAStaleVersion() {
+        val cache = net.ankio.auto.storage.CacheManager
+        cache.putStringForever("rule_version", "stale")
+        val folder = app.cacheDir.resolve("rule")
+        folder.mkdirs()
+        folder.resolve("leftover").writeText("stale")
+        serve("v1.1.0", "broken".toByteArray())
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            assertFalse(drive { RuleUpdateHelper.updateRule(activity.get(), UpdateModel("log", "d", "v1.1.0")) })
+            assertNull(cache.getString("rule_version"))
+            assertFalse(folder.exists())
+            assertFalse(app.cacheDir.resolve("rule.zip").exists())
+            assertTrue(drive { db.ruleDao().loadAllSystem().isEmpty() })
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
 }

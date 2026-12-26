@@ -50,25 +50,33 @@ class CoreService : LifecycleService() {
      */
     override fun onCreate() {
         super.onCreate()
-        startForegroundNotification()
+        if (!startForegroundNotification()) return
         Logger.i("CoreService created")
         // 初始化所有子服务
         initializeChildServices()
+        initialized = true
         active.set(this)
     }
 
-    private fun startForegroundNotification() {
-        createNotificationChannel()
-        val notification = buildNotification()
+    private var initialized = false
+    private var foregroundRejected = false
+
+    private fun startForegroundNotification(): Boolean {
+        if (foregroundRejected) return false
         try {
-            startForeground(
-                notificationId,
-                notification,
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } catch (e: SecurityException) {
-            Logger.e("Foreground service (specialUse) start failed: ${e.message}", e)
+            createNotificationChannel()
+            startForeground(notificationId, buildNotification(),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            return true
+        } catch (_: SecurityException) {
+            Logger.w("Foreground service permission denied")
+        } catch (_: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException 也是 IllegalStateException。
+            Logger.w("Foreground service start not allowed")
         }
+        foregroundRejected = true
+        stopSelf()
+        return false
     }
 
     /**
@@ -84,7 +92,7 @@ class CoreService : LifecycleService() {
                 service.onCreate(this)
                 successCount++
             } catch (e: Exception) {
-                Logger.e("Service init failed: ${service.javaClass.simpleName}, ${e.message}", e)
+                Logger.e("Service init failed: ${service.javaClass.simpleName}, ${e.javaClass.simpleName}")
                 failureCount++
             }
         }
@@ -159,19 +167,16 @@ class CoreService : LifecycleService() {
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        if (!startForegroundNotification()) return START_NOT_STICKY
         if (intent?.action == ACTION_REFRESH_SETTINGS) {
             refreshSettings()
             return START_STICKY
         }
-        startForegroundNotification()
         services.forEach { service ->
             try {
                 service.onStartCommand(intent, flags, startId)
             } catch (e: Exception) {
-                Logger.e(
-                    "Service onStartCommand failed: ${service.javaClass.simpleName}, ${e.message}",
-                    e
-                )
+                Logger.e("Service command failed: ${service.javaClass.simpleName}, ${e.javaClass.simpleName}")
             }
         }
         return START_STICKY
@@ -193,13 +198,17 @@ class CoreService : LifecycleService() {
 
     override fun onDestroy() {
         active.compareAndSet(this, null)
+        if (foregroundRejected && !initialized) {
+            super.onDestroy()
+            return
+        }
         Logger.i("CoreService destroying, cleaning up child services")
 
         // 停止前台服务
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (e: Exception) {
-            Logger.e("Stop foreground failed: ${e.message}", e)
+            Logger.e("Stop foreground failed: ${e.javaClass.simpleName}")
         }
 
         // 销毁所有子服务
@@ -207,7 +216,7 @@ class CoreService : LifecycleService() {
             try {
                 service.onDestroy()
             } catch (e: Exception) {
-                Logger.e("Service destroy failed: $service", e)
+                Logger.e("Service destroy failed: ${service.javaClass.simpleName}, ${e.javaClass.simpleName}")
             }
         }
         super.onDestroy()
@@ -251,7 +260,7 @@ class CoreService : LifecycleService() {
                 Logger.i("CoreService stopped")
                 true
             } catch (e: Exception) {
-                Logger.e("Stop service failed: ${e.message}", e)
+                Logger.e("Stop service failed: ${e.javaClass.simpleName}")
                 false
             }
         }
@@ -281,7 +290,7 @@ class CoreService : LifecycleService() {
                 Logger.i("CoreService started from background: $reason")
                 true
             } catch (e: Exception) {
-                Logger.e("Start service from background failed ($reason): ${e.message}", e)
+                Logger.e("Start service from background failed ($reason): ${e.javaClass.simpleName}")
                 false
             }
         }
@@ -302,7 +311,7 @@ class CoreService : LifecycleService() {
                 true
 
             } catch (e: Exception) {
-                Logger.e("Start service failed: ${e.message}", e)
+                Logger.e("Start service failed: ${e.javaClass.simpleName}")
                 false
             }
         }

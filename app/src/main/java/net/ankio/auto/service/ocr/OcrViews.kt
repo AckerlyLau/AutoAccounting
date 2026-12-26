@@ -31,7 +31,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import net.ankio.auto.storage.Logger
+import android.provider.Settings
+import net.ankio.auto.utils.PrefManager
 
 /**
  * OCR状态提示横幅
@@ -71,10 +72,6 @@ class OcrViews {
      */
     fun show(context: Context, statusText: String) {
         // 若已显示，只更新文本（保持加载态）
-        if (host != null) {
-            updateStatus(statusText)
-            return
-        }
         ensureView(context, statusText)
     }
 
@@ -92,7 +89,10 @@ class OcrViews {
      * @param onDone 3秒后的回调
      */
     fun showSuccess(context: Context, text: String, onDone: () -> Unit) {
-        ensureView(context, text)
+        if (!ensureView(context, text)) {
+            onDone()
+            return
+        }
         switchToResult(OcrPhase.SUCCESS, text)
         resetTimeout(3_000) {
             dismiss()
@@ -106,7 +106,7 @@ class OcrViews {
      * @param text 错误提示文本
      */
     fun showError(context: Context, text: String) {
-        ensureView(context, text)
+        if (!ensureView(context, text)) return
         switchToResult(OcrPhase.ERROR, text)
         resetTimeout(3_000) { dismiss() }
     }
@@ -123,7 +123,7 @@ class OcrViews {
 
         timeoutJob?.cancel()
         timeoutJob = null
-        currentAnimator?.cancel()
+        cancelAnimation()
 
         val params = layoutParams ?: run { removeViewSafely(); return }
         val startY = params.y
@@ -135,7 +135,7 @@ class OcrViews {
             addUpdateListener { anim ->
                 if (host == null) return@addUpdateListener
                 params.y = anim.animatedValue as Int
-                runCatching { windowManager?.updateViewLayout(root, params) }
+                root?.let { update(it, params) }
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
@@ -151,15 +151,40 @@ class OcrViews {
     /**
      * 确保横幅视图已创建。已存在则仅更新文本，不存在则创建并播放入场动画。
      */
-    private fun ensureView(context: Context, text: String) {
-        if (host != null) {
-            state.text = text
-            return
+    private fun cancelAnimation() {
+        currentAnimator?.apply {
+            removeAllUpdateListeners()
+            removeAllListeners()
+            cancel()
         }
+        currentAnimator = null
+    }
 
+    private fun update(view: View, params: WindowManager.LayoutParams): Boolean {
+        if (view !== root || !view.isAttachedToWindow) return false
+        return runCatching { windowManager?.updateViewLayout(view, params) }
+            .onFailure { destroy() }.isSuccess
+    }
+
+    private fun ensureView(context: Context, text: String): Boolean {
+        if (!PrefManager.ocrShowAnimation || !runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)) {
+            destroy()
+            return false
+        }
+        timeoutJob?.cancel()
+        timeoutJob = null
+        cancelAnimation()
         dismissing = false
+        state.phase = OcrPhase.LOADING
+        state.text = text
+        root?.let { view ->
+            layoutParams?.let {
+                it.y = 0
+                if (view.isAttachedToWindow && !update(view, it)) return false
+            }
+            return true
+        }
         windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -179,30 +204,33 @@ class OcrViews {
         host = created
         val view = created.view.apply { visibility = View.INVISIBLE }
 
-        windowManager?.addView(view, params)
+        if (runCatching { windowManager?.addView(view, params) }.isFailure) {
+            destroy()
+            return false
+        }
 
         // 入场动画
         view.post {
-            if (host !== created) return@post
+            if (host !== created || dismissing) return@post
             viewHeight = view.height.coerceAtLeast(80)
             params.y = -viewHeight
-            windowManager?.updateViewLayout(view, params)
+            if (!update(view, params)) return@post
 
-            currentAnimator?.cancel()
+            cancelAnimation()
             currentAnimator = ValueAnimator.ofInt(-viewHeight, 0).apply {
                 duration = 400
                 interpolator = DecelerateInterpolator(2f)
                 addUpdateListener { anim ->
                     if (host == null) return@addUpdateListener
                     params.y = anim.animatedValue as Int
-                    runCatching { windowManager?.updateViewLayout(view, params) }
+                    update(view, params)
                 }
                 start()
             }
             view.visibility = View.VISIBLE
         }
 
-        // 加载态不设超时——由业务方通过 showSuccess/showError/dismiss 控制生命周期
+        return true
     }
 
     /**
@@ -228,21 +256,15 @@ class OcrViews {
     /**
      * 移除视图并释放资源（无动画，兜底方法）
      */
+    fun destroy() = removeViewSafely()
+
     private fun removeViewSafely() {
-        currentAnimator?.cancel()
-        currentAnimator = null
+        cancelAnimation()
         timeoutJob?.cancel()
         timeoutJob = null
-        root?.let { view ->
-            try {
-                if (view.isAttachedToWindow) {
-                    windowManager?.removeViewImmediate(view)
-                }
-            } catch (e: Exception) {
-                Logger.w("移除OCR状态横幅失败: ${e.message}")
-            }
-        }
-        host?.destroy()
+        // addView 到首次布局之间 isAttachedToWindow 仍为 false。
+        root?.let { view -> runCatching { windowManager?.removeViewImmediate(view) } }
+        runCatching { host?.destroy() }
         host = null
         windowManager = null
         layoutParams = null

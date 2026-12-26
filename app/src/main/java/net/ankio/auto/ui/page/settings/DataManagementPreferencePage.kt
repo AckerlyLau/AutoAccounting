@@ -15,9 +15,25 @@
 
 package net.ankio.auto.ui.page.settings
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import kotlinx.coroutines.CancellationException
+import net.ankio.auto.storage.backup.BackupGate
+import net.ankio.auto.storage.backup.BackupKey
+import net.ankio.theme.AnkioTheme
+import net.ankio.theme.compat.ThemeCard
+import net.ankio.theme.compat.ThemePrimaryButton
+import net.ankio.theme.compat.ThemeText
 import android.content.Intent
 import android.net.Uri
-import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
@@ -28,7 +44,6 @@ import net.ankio.auto.autoApp
 import net.ankio.auto.export.BillExportFailure
 import net.ankio.auto.export.BillExportScheduler
 import net.ankio.auto.export.BillExporter
-import net.ankio.auto.storage.Logger
 import net.ankio.auto.storage.backup.BackupManager
 import net.ankio.auto.storage.backup.BackupResult
 import net.ankio.auto.storage.backup.RestoreManager
@@ -54,8 +69,9 @@ class DataManagementPreferencePage : PrefsPage() {
     private fun launchUi(block: suspend CoroutineScope.() -> Unit) = viewLifecycleOwner.lifecycleScope.launch(block = block)
 
     private fun toast(result: BackupResult<*>, okRes: Int) {
+        if (BackupGate.closed) return
         when (result) {
-            is BackupResult.Success<*> -> ToastUtils.info(getString(okRes))
+            is BackupResult.Success<*> -> ToastUtils.info(autoApp.getString(okRes))
             is BackupResult.Failure -> ToastUtils.error(result.message)
         }
         // 备份完成后立即刷新头部「上次备份」状态
@@ -76,8 +92,11 @@ class DataManagementPreferencePage : PrefsPage() {
         }
     }
 
+    private val showCode = mutableStateOf(false)
+
     private val effects = object : DataManagementPrefs.Effects {
         override val exportTesting get() = this@DataManagementPreferencePage.exportTesting
+        override fun showRecoveryCode() { showCode.value = true }
         override fun backupLocal() {
             if (PrefManager.localBackupPath.isEmpty() || !hasAccessPermission()) {
                 isBackupTriggered = true
@@ -88,29 +107,31 @@ class DataManagementPreferencePage : PrefsPage() {
         override fun pickBackupFolder() = backupFolderLauncher.launch(null)
         override fun backupWebdav() {
             if (!DataManagementPrefs.isWebdavConfigured(DataManagementPrefs.store())) {
-                ToastUtils.error(getString(R.string.setting_webdav_config_incomplete)); return
+                ToastUtils.error(autoApp.getString(R.string.setting_webdav_config_incomplete)); return
             }
             launchUi { toast(backupManager.createWebDAVBackup(), R.string.backup_success) }
         }
         override fun restoreWebdav() {
             if (!DataManagementPrefs.isWebdavConfigured(DataManagementPrefs.store())) {
-                ToastUtils.error(getString(R.string.setting_webdav_config_incomplete)); return
+                ToastUtils.error(autoApp.getString(R.string.setting_webdav_config_incomplete)); return
             }
+            val host = activity as? HomeActivity ?: return
+            val manager = restoreManager
             launchUi {
                 try {
                     val list = WebDAVManager().listLatest()
                     val latest = list.getOrNull()
                     when {
                         list.isFailure -> {
-                            ToastUtils.error(DataManagementPrefs.webdavErrorMessage(requireContext(), list.exceptionOrNull()))
-                            Logger.e("获取WebDAV备份列表失败", list.exceptionOrNull())
+                            ToastUtils.error(DataManagementPrefs.webdavErrorMessage(autoApp, list.exceptionOrNull()))
                         }
-                        latest != null -> toast(restoreManager.restoreFromWebDAV(requireActivity() as HomeActivity, latest), R.string.restore_success)
-                        else -> ToastUtils.error(getString(R.string.backup_not_found))
+                        latest != null -> toast(manager.restoreFromWebDAV(host, latest), R.string.restore_success)
+                        else -> ToastUtils.error(autoApp.getString(R.string.backup_not_found))
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    ToastUtils.error(DataManagementPrefs.webdavErrorMessage(requireContext(), e))
-                    Logger.e("WebDAV恢复失败", e)
+                    ToastUtils.error(DataManagementPrefs.webdavErrorMessage(autoApp, e))
                 }
             }
         }
@@ -120,10 +141,10 @@ class DataManagementPreferencePage : PrefsPage() {
             launchUi {
                 try {
                     BillExporter.exportDay(LocalDate.now(ZoneId.of("Asia/Shanghai"))).fold(
-                        onSuccess = { ToastUtils.info(getString(R.string.setting_bill_export_test_success, it.pulled, it.posted)) },
+                        onSuccess = { ToastUtils.info(autoApp.getString(R.string.setting_bill_export_test_success, it.pulled, it.posted)) },
                         onFailure = {
-                            val kind = (it as? BillExportFailure)?.kind ?: getString(R.string.unknown_error)
-                            ToastUtils.error(getString(R.string.setting_bill_export_test_failed, kind))
+                            val kind = (it as? BillExportFailure)?.kind ?: autoApp.getString(R.string.unknown_error)
+                            ToastUtils.error(autoApp.getString(R.string.setting_bill_export_test_failed, kind))
                         },
                     )
                 } finally {
@@ -133,11 +154,27 @@ class DataManagementPreferencePage : PrefsPage() {
             }
         }
         override fun exportToggled() = BillExportScheduler.configure(autoApp)
-        override fun keepCountUpdated(count: Int) = ToastUtils.info(getString(R.string.setting_backup_keep_count_updated, count))
+        override fun keepCountUpdated(count: Int) = ToastUtils.info(autoApp.getString(R.string.setting_backup_keep_count_updated, count))
     }
 
     @androidx.compose.runtime.Composable
     override fun Header() {
+        if (showCode.value) {
+            Dialog(
+                onDismissRequest = { showCode.value = false },
+                properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)
+            ) {
+                ThemeCard {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val design = AnkioTheme.design
+                        ThemeText(stringResource(R.string.backup_key_info), design.type.rowSub, design.colors.muted)
+                        val key = androidx.compose.runtime.remember { BackupKey.current() }
+                        ThemeText(key, design.type.body, design.colors.text)
+                        ThemePrimaryButton(onClick = { showCode.value = false }, text = stringResource(R.string.sure_msg))
+                    }
+                }
+            }
+        }
         controller.version // 备份后刷新
         net.ankio.auto.ui.screen.prefs.BackupStatusCard(
             PrefManager.lastBackupTime, PrefManager.useWebdav,

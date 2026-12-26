@@ -27,7 +27,6 @@ import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.DatabaseAPI
 import net.ankio.auto.service.CoreService
 import org.ezbook.server.runtime.CoreRuntime
-import net.ankio.auto.service.overlay.InProcessBillOverlayHost
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.api.PrefsPage
 import net.ankio.auto.ui.screen.common.ConfirmSheet
@@ -35,6 +34,7 @@ import net.ankio.auto.ui.screen.prefs.SystemPrefs
 import net.ankio.auto.ui.utils.LoadingUtils
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.RecentsUtils
+import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils
 
 /** 系统设置 */
@@ -45,12 +45,7 @@ class SystemPreferencePage : PrefsPage() {
 
     private val effects = object : SystemPrefs.Effects {
         override fun applyLocale(tag: String) {
-            val locale = autoApp.getLocale(tag)
-            val config = resources.configuration
-            config.setLocale(locale)
-            java.util.Locale.setDefault(locale)
-            requireContext().createConfigurationContext(config)
-            requireActivity().recreate()
+            autoApp.applyLocale(tag)
         }
         override fun clearDatabase() { confirmClear = true }
         override fun applyHideFromRecents(enabled: Boolean) {
@@ -64,7 +59,6 @@ class SystemPreferencePage : PrefsPage() {
                 CoreRuntime.init(autoApp)
                 CoreService.stop(requireContext())
             } else {
-                InProcessBillOverlayHost.destroy()
                 CoreService.start(requireActivity())
             }
         }
@@ -84,17 +78,27 @@ class SystemPreferencePage : PrefsPage() {
         }
     }
 
+    internal suspend fun resetLocalDatabase() = kotlinx.coroutines.withContext(
+        kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO
+    ) {
+        DatabaseAPI.clear()
+        PrefManager.ruleVersion = ""
+        PrefManager.ruleUpdate = ""
+        net.ankio.auto.storage.CacheManager.clear()
+        PrefManager.flushForBackup()
+    }
+
     private fun performClear() {
         viewLifecycleOwner.lifecycleScope.launch {
             val loading = LoadingUtils(requireContext())
             loading.show(R.string.clearing)
             try {
-                DatabaseAPI.clear()
+                resetLocalDatabase()
                 ToastUtils.info(R.string.clear_success)
                 SystemUtils.restart()
             } catch (e: Exception) {
-                Logger.e("清除数据库失败", e)
-                ToastUtils.error(getString(R.string.clear_database_failed, e.message))
+                Logger.e("清除数据库失败")
+                ToastUtils.error(autoApp.getString(R.string.clear_database_failed, "—"))
             } finally {
                 loading.close()
             }

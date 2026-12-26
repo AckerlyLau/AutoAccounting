@@ -90,7 +90,7 @@ class LicenseNetwork {
             client.addHeader("X-Timestamp", timestamp)
             client.form(uri, postData).getOrThrow()
         }.getOrElse {
-            Logger.e("License POST failed", it)
+            Logger.e("License POST failed")
             ""
         }
     }
@@ -109,7 +109,7 @@ class LicenseNetwork {
             client.addHeader("X-Timestamp", timestamp)
             client.get(uri, queryData).getOrThrow()
         }.getOrElse {
-            Logger.e("License GET failed", it)
+            Logger.e("License GET failed")
             ""
         }
     }
@@ -131,7 +131,7 @@ class LicenseNetwork {
             client.download(uri, file).getOrThrow()
             true
         }.getOrElse {
-            Logger.e("License download failed", it)
+            Logger.e("License download failed")
             false
         }
     }

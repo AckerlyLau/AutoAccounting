@@ -763,7 +763,7 @@
         <item quantity="other">Similar bills within %d seconds will be deduplicated</item>
     </plurals>
     <string name="setting_auto_transfer_recognition">Auto Transfer Recognition</string>
-    <string name="setting_auto_transfer_recognition_summary">Identify income and expense bills with the same amount within a short time as transfer bills</string>
+    <string name="setting_auto_transfer_recognition_summary">Identify income and expense bills with the same amount within a short time as transfer bills Requires asset management.</string>
     <string name="setting_auto_transfer_time_threshold">Transfer Merge Time Threshold</string>
     <plurals name="setting_auto_transfer_time_threshold_summary">
         <item quantity="one">Income and expense bills with the same amount within %d second will be identified as transfer</item>
@@ -1407,4 +1407,9 @@
     <string name="agent_rollback">Undo batch</string>
     <string name="agent_undo_note">Restore the rules and mappings from before this batch. Undo YiMu edits separately in MCP history.</string>
     <string name="agent_more">Load more</string>
+    <string name="restore_archive_failed">Unable to restore. Check the archive and recovery code.</string>
+    <string name="backup_key_show">View recovery code for this device</string>
+    <string name="backup_key_info">New backups are encrypted. Keep the code separately in a safe place before uninstalling or changing phones. Set up passwords, tokens and API keys again on the new device.</string>
+    <string name="backup_key_import">Enter recovery code from another device</string>
+    <string name="backup_key_import_info">Used for the next decryption only. Enter 32 characters or leave blank to use the local code.</string>
 </resources>

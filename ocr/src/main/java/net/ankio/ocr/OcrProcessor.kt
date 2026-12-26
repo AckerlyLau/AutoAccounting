@@ -23,7 +23,9 @@ import com.equationl.ncnnandroidppocr.bean.Device
 import com.equationl.ncnnandroidppocr.bean.DrawModel
 import com.equationl.ncnnandroidppocr.bean.ImageSize
 import com.equationl.ncnnandroidppocr.bean.ModelType
-import kotlinx.coroutines.CompletableDeferred
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.Closeable
@@ -39,12 +41,7 @@ import java.io.FileOutputStream
  */
 open class OcrProcessor : Closeable {
 
-    /** 模型初始化成功并在 [attach] 完成后非空。 */
-    private var ocr: OCR? = null
-
-    /** attach 的加载完成信号；[startProcess] 会先等它就绪再取引擎。 */
-    private var readySignal: CompletableDeferred<Unit>? = null
-
+    private val engine = NativeEngine<OCR> { it.release() }
     private lateinit var appCtx: Context
 
     @androidx.annotation.VisibleForTesting
@@ -66,19 +63,15 @@ open class OcrProcessor : Closeable {
      * @param context 任意 [Context]；内部使用 [Context.getApplicationContext]。
      */
     suspend fun attach(context: Context) = apply {
-        appCtx = context.applicationContext
-        if (ocr != null) return@apply
-
-        val signal = readySignal ?: CompletableDeferred<Unit>().also { readySignal = it }
-        try {
-            withContext(Dispatchers.IO) { loadEngine() }
-        } finally {
-            signal.complete(Unit)
+        withContext(Dispatchers.IO) {
+            appCtx = context.applicationContext
+            loadEngine()
         }
     }
 
-    /** GPU 优先加载，失败（含异常）回退 CPU；两者都失败时保持 [ocr] 为空。 */
-    private fun loadEngine() {
+    private fun loadEngine() = engine.load { createEngine() }
+
+    private fun createEngine(): OCR? {
         val gpuEngine = OCR()
         val gpuOk = runCatching {
             gpuEngine.initModelFromAssert(
@@ -88,13 +81,12 @@ open class OcrProcessor : Closeable {
                 Device.GPU
             )
         }.getOrElse {
-            emit("OCR GPU init threw: ${it.message}", Log.WARN)
+            emit("OCR GPU init failed", Log.WARN)
             false
         }
         if (gpuOk) {
-            ocr = gpuEngine
             emit("OCR engine ready on GPU", Log.DEBUG)
-            return
+            return gpuEngine
         }
         runCatching { gpuEngine.release() }
         emit("OCR GPU init failed; retrying on CPU", Log.WARN)
@@ -108,21 +100,21 @@ open class OcrProcessor : Closeable {
             )
         }.getOrElse { false }
         if (cpuOk) {
-            ocr = engine
             emit("OCR engine ready on CPU", Log.DEBUG)
+            return engine
         } else {
             engine.release()
             emit(
                 "OCR model init failed; verify det/rec .param and .ncnn.bin in assets",
                 Log.ERROR
             )
+            return null
         }
     }
 
     /** 释放 native OCR 资源并清空引擎引用；可重复调用，无副作用。 */
     fun release() {
-        ocr?.release()
-        ocr = null
+        engine.release()
     }
 
     /**
@@ -179,16 +171,12 @@ open class OcrProcessor : Closeable {
      * @return 合并后的纯文本；native 无结果时返回空字符串。
      */
     suspend fun startProcess(bitmap: Bitmap): String {
-        readySignal?.await()
-        val engine =
-            ocr ?: throw IllegalStateException("OCR not initialized; call attach() first")
-
         emit("OCR start, input size: ${bitmap.width}x${bitmap.height}", Log.DEBUG)
 
         val drawMode = if (debugEnabled) DrawModel.Box else DrawModel.None
         return try {
             val result = withContext(Dispatchers.Default) {
-                engine.detectBitmap(bitmap, drawMode)
+                engine.use { it.detectBitmap(bitmap, drawMode) }
             } ?: run {
                 emit("OCR detectBitmap returned null", Log.ERROR)
                 return ""
@@ -209,14 +197,51 @@ open class OcrProcessor : Closeable {
             }
 
             result.text
-        } catch (e: Exception) {
-            emit("OCR error: ${e.message}", Log.ERROR)
+        } catch (e: CancellationException) {
             throw e
+        } catch (_: Exception) {
+            emit("OCR inference failed", Log.ERROR)
+            throw IllegalStateException("OCR inference failed")
         }
     }
 
     /** 便于 `use { }`，行为与 [release] 一致。 */
     override fun close() {
         release()
+    }
+}
+
+/** 加载和推理互斥。主线程销毁时若引擎被占用，最后一个使用者负责释放。 */
+internal class NativeEngine<T : Any>(private val dispose: (T) -> Unit) {
+    private val lock = ReentrantLock()
+    private var handle: T? = null
+    @Volatile private var released = false
+
+    fun load(create: () -> T?) = locked {
+        if (!released && handle == null) handle = create()
+    }
+
+    fun <R> use(block: (T) -> R): R = locked {
+        check(!released) { "OCR closed" }
+        block(checkNotNull(handle) { "OCR not initialized" })
+    }
+
+    private fun <R> locked(block: () -> R): R = try {
+        lock.withLock(block)
+    } finally {
+        // 解锁后复查，覆盖 release 与解锁同时发生的情况。
+        if (released) release()
+    }
+
+    fun release() {
+        released = true
+        if (lock.isHeldByCurrentThread || !lock.tryLock()) return
+        try {
+            val previous = handle
+            handle = null
+            if (previous != null) dispose(previous)
+        } finally {
+            lock.unlock()
+        }
     }
 }

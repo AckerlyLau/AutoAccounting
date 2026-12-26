@@ -23,6 +23,11 @@ class Resample3C : Resample1C() {
      * 若当前物理时间跨过下一个重采样刻度则返回 true，并写入 [results]。
      */
     fun update(x: Float, y: Float, z: Float, t: Long): Boolean {
+        // Doze 后从首个真实样本重建时间基线，不补算整段休眠时间。
+        if (t - tResampledLast > 1_000_000_000L || t < tRawLast) {
+            init(x, y, z, t, tInterval)
+            return false
+        }
         val tLast = tRawLast
         if (t.compareTo(tLast) != 0) {
             val interval = (if (this.tInterval > 0L) this.tInterval else t - tLast) + tResampledLast

@@ -73,4 +73,10 @@ class SettingViewModelTest {
         assertEquals(SettingMessage.Error(R.string.pro_activate_failed, listOf("invalid")), msgs.last())
         assertTrue(vm.showActivate)
     }
+
+    @Test fun emptyActivationInfoFinishesLoading() {
+        val vm = SettingViewModel(FakeActivation().apply { info = emptyMap() })
+        vm.loadInfo()
+        assertEquals(ActivationState(false, R.string.pro_activate_info_failed, listOf("—")), vm.activation)
+    }
 }

@@ -115,6 +115,13 @@ class AppLogicTest {
             val out = File(app.cacheDir, "dl.pk")
             assertTrue(dav.download("2026-10-04.pk", out).isSuccess)
             assertEquals("content-of-2026-10-04.pk", out.readText())
+
+            files.clear()
+            files += listOf("backup_4.0.9-custom_99.pk", "backup_4.0.8-custom_9.pk")
+            val latest = "backup_4.0.10-custom_100.pk"
+            assertTrue(dav.upload(local, latest).isSuccess)
+            assertEquals(setOf(latest, "backup_4.0.9-custom_99.pk"), files.toSet())
+            assertEquals(latest, dav.listLatest().getOrThrow())
         } finally {
             server.shutdown()
         }

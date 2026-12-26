@@ -11,18 +11,32 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import org.ezbook.server.platform.CoreProcess
 import org.ezbook.server.ai.AiManager
+import net.ankio.ai.AiConfigSource
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 object AiAPI {
     private val manager get() = AiManager.getInstance()
 
-    private suspend fun configure(provider: String?, key: String?, uri: String?, model: String?) {
-        if (!provider.isNullOrEmpty()) SettingUtils.setApiProvider(provider)
-        if (key != null) SettingUtils.setApiKey(key)
-        if (!uri.isNullOrEmpty()) SettingUtils.setApiUri(uri)
-        if (!model.isNullOrEmpty()) SettingUtils.setApiModel(model)
+    /** 每次预览独立解析表单，尤其不能把旧厂商的密钥带到另一地址。 */
+    private suspend fun preview(provider: String?, key: String?, uri: String?, model: String?): AiManager {
+        if (provider == null && key == null && uri == null && model == null) return manager
+        val name = provider?.takeIf { it.isNotBlank() } ?: SettingUtils.apiProvider()
+        val sameProvider = name == SettingUtils.apiProvider()
+        val address = uri ?: if (sameProvider) SettingUtils.apiUri("") else ""
+        val token = key ?: if (sameProvider && (uri == null || uri == SettingUtils.apiUri("")))
+            SettingUtils.apiKey("") else ""
+        val selection = model ?: if (sameProvider) SettingUtils.apiModel("") else ""
+        return AiManager(object : AiConfigSource {
+            override suspend fun providerName() = name
+            override suspend fun apiKey() = token
+            override suspend fun apiUri(fallback: String) = address.ifBlank { fallback }
+            override suspend fun apiModel(fallback: String) = selection.ifBlank { fallback }
+            override suspend fun thinkingOff() = true
+        })
     }
+
+    private fun safeFailure() = IllegalStateException("AI request failed")
 
     suspend fun getProviders(): List<String> = coreCall(emptyList()) { manager.getProviderNames() }
 
@@ -32,8 +46,7 @@ object AiAPI {
 
     suspend fun getModels(provider: String, apiKey: String, apiUri: String? = null): List<String> =
         coreCall(emptyList()) {
-            configure(provider, apiKey, apiUri, null)
-            manager.getAvailableModels(provider)
+            preview(provider, apiKey, apiUri, null).getAvailableModels(provider)
         }
 
     suspend fun request(
@@ -46,12 +59,9 @@ object AiAPI {
         image: String? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatchingExceptCancel {
-            configure(provider, apiKey, apiUri, model)
-            manager.request(
-                systemPrompt, userPrompt,
-                provider?.takeIf(String::isNotEmpty)?.let(manager::getProvider), image.orEmpty()
-            ).getOrThrow()
-        }
+            preview(provider, apiKey, apiUri, model)
+                .request(systemPrompt, userPrompt, image = image.orEmpty()).getOrThrow()
+        }.fold({ Result.success(it) }, { Result.failure(safeFailure()) })
     }
 
     fun requestStreamFlow(
@@ -62,18 +72,18 @@ object AiAPI {
         apiUri: String? = null,
         model: String? = null,
     ): Flow<String> = callbackFlow {
-        configure(provider, apiKey, apiUri, model)
+        val preview = preview(provider, apiKey, apiUri, model)
         // SDK 的同步读可能长时间没有回调。单独持有请求任务，使收集者能立即取消，
         // 同时把取消传给提供商协程，在下一次回调或挂起点停止处理。
         val request = CoreProcess.scope.async {
-            manager.requestStream(
-                systemPrompt, userPrompt, provider?.takeIf(String::isNotEmpty)?.let(manager::getProvider)
-            ) { chunk ->
+            preview.requestStream(systemPrompt, userPrompt) { chunk ->
                 ensureActive()
                 trySendBlocking(chunk).getOrThrow()
             }
         }
-        request.invokeOnCompletion { close(it) }
+        request.invokeOnCompletion { error ->
+            close(if (error == null || error is kotlinx.coroutines.CancellationException) error else safeFailure())
+        }
         awaitClose { request.cancel() }
     }.flowOn(Dispatchers.IO)
 

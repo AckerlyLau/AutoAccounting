@@ -112,8 +112,8 @@ object RecordingPrefs {
                 number("autoGroupTimeThreshold", R.drawable.setting_icon_repeat, R.string.setting_auto_group_time_threshold, 1, { on("autoGroup") }) { ctx, v ->
                     ctx.resources.getQuantityString(R.plurals.setting_auto_group_time_threshold_summary, v, v)
                 },
-                sw("autoTransferRecognition", R.drawable.ic_swap_horiz, R.string.setting_auto_transfer_recognition, R.string.setting_auto_transfer_recognition_summary),
-                number("autoTransferTimeThreshold", R.drawable.ic_swap_horiz, R.string.setting_auto_transfer_time_threshold, 1, { on("autoTransferRecognition") }) { ctx, v ->
+                sw("autoTransferRecognition", R.drawable.ic_swap_horiz, R.string.setting_auto_transfer_recognition, R.string.setting_auto_transfer_recognition_summary, assetOn),
+                number("autoTransferTimeThreshold", R.drawable.ic_swap_horiz, R.string.setting_auto_transfer_time_threshold, 1, { assetOn() && on("autoTransferRecognition") }) { ctx, v ->
                     ctx.resources.getQuantityString(R.plurals.setting_auto_transfer_time_threshold_summary, v, v)
                 },
                 sw("ruleMatchIncludeDisabled", R.drawable.ic_ai, R.string.setting_rule_match_include_disabled, R.string.setting_rule_match_include_disabled_summary),
@@ -135,7 +135,10 @@ object RecordingPrefs {
             PrefSection(R.string.setting_category_asset_management, listOf(
                 // 关闭资产管理时一并关闭自动资产映射
                 sw("featureAssetManage", R.drawable.ic_account_balance_wallet, R.string.setting_asset_manager, R.string.setting_asset_manager_summary) {
-                    if (!it) store.setBool("autoAssetMapping", false)
+                    if (!it) {
+                        store.setBool("autoAssetMapping", false)
+                        store.setBool("autoTransferRecognition", false)
+                    }
                 },
                 sw("featureMultiCurrency", R.drawable.float_money, R.string.setting_currency_manager, R.string.setting_currency_manager_summary, assetOn),
                 ClickPref("baseCurrency", R.drawable.float_money, R.string.setting_base_currency, { ctx ->

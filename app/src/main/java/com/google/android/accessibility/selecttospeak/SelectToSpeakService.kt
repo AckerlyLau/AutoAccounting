@@ -18,19 +18,17 @@
 package com.google.android.accessibility.selecttospeak
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService.Companion.instance
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import net.ankio.auto.service.AnalysisUtils
-import net.ankio.auto.service.CoreService
+import net.ankio.auto.service.OcrService
 import net.ankio.auto.service.ocr.PageSignatureManager
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.Debounce
-import org.ezbook.server.intent.IntentType
 
 /**
  * OCR 无障碍服务
@@ -121,27 +119,17 @@ class SelectToSpeakService : AccessibilityService() {
         return true
     }
 
-    suspend fun getTopPackage(): String? = withTimeout(10_000L) {
-        if (topPackage.isNullOrEmpty()) {
-            Logger.d("Top package is null or empty")
-
-            while (instance == null || instance?.rootInActiveWindow == null) {
-                Logger.d("Waiting for accessibility service to be ready...")
-                delay(500)
+    suspend fun getTopPackage(): String? = withTimeoutOrNull(10_000L) {
+        topPackage?.takeIf { it.isNotBlank() }?.let { return@withTimeoutOrNull it }
+        while (instance === this@SelectToSpeakService) {
+            val node = runCatching { rootInActiveWindow }.getOrNull()
+            if (node != null) {
+                val pkg = try { node.packageName?.toString() } finally { node.recycle() }
+                return@withTimeoutOrNull pkg?.takeIf(::filterPkg)?.also { topPackage = it }
             }
-            val rootNode = rootInActiveWindow
-            if (rootNode != null) {
-                val packageName = rootNode.packageName?.toString()
-                if (filterPkg(packageName)) {
-                    Logger.i("Top package from active window: $packageName")
-                    topPackage = packageName
-                    return@withTimeout packageName
-                }
-                rootNode.recycle()
-            }
-            return@withTimeout null
+            delay(500)
         }
-        return@withTimeout topPackage
+        null
     }
 
     override fun onServiceConnected() {
@@ -184,7 +172,7 @@ class SelectToSpeakService : AccessibilityService() {
         val currentStructFp = collectStructureFingerprint()
         structFp = currentStructFp
         if (!PageSignatureManager.matches(pkg, activity, currentStructFp)) {
-            Logger.d("Page not matched: pkg=$pkg, activity=$activity, structFp=$currentStructFp")
+            Logger.d("Page not matched: pkg=$pkg, activity=$activity")
             return
         }
 
@@ -193,6 +181,7 @@ class SelectToSpeakService : AccessibilityService() {
             Logger.d("Page text empty, skip: pkg=$pkg")
             return
         }
+        if (!AnalysisUtils.inWhitelist(rawText) || AnalysisUtils.inBlackList(rawText)) return
         val contentFp = generateFingerprint(rawText)
         if (contentFp == lastContentFingerprint) {
             Logger.d("Content unchanged, skip: pkg=$pkg")
@@ -200,14 +189,7 @@ class SelectToSpeakService : AccessibilityService() {
         }
         lastContentFingerprint = contentFp
 
-        if (AnalysisUtils.inWhitelist(contentFp)) {
-            Logger.i("OCR auto-trigger: pkg=$pkg, activity=$activity")
-            val intent = Intent(this, CoreService::class.java).apply {
-                putExtra("intentType", IntentType.OCR.name)
-                putExtra("manual", true)
-            }
-            startService(intent)
-        }
+        OcrService.request(this, manual = false)
     }
 
     /**
@@ -405,7 +387,11 @@ class SelectToSpeakService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         Logger.d("Accessibility service destroyed")
+        contentChangeDebounce.cancel()
+        if (instance !== this) return
         instance = null
+        lastContentFingerprint = null
+        structFp = null
         topPackage = null
         topActivity = null
     }

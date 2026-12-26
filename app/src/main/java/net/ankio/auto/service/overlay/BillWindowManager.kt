@@ -20,6 +20,7 @@ import android.view.WindowManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import net.ankio.auto.R
+import net.ankio.auto.App
 import net.ankio.auto.autoApp
 import net.ankio.auto.constant.FloatEvent
 import net.ankio.auto.http.api.BillAPI
@@ -74,6 +75,8 @@ class BillWindowManager(
 
     /** 当前显示的账单编辑对话框，确保同时只有一个对话框 */
     private var currentDialog: BillEditorDialog? = null
+    private var deleteDialog: BottomSheetDialogBuilder? = null
+    private var repeatToast: RepeatToast? = null
 
     private val parentBills = hashMapOf<Long, BillInfoModel>()
 
@@ -93,13 +96,16 @@ class BillWindowManager(
         }
         if (PrefManager.showDuplicatedPopup) {
             val context = host.hostContext
-            RepeatToast(context).show(
+            repeatToast?.destroy()
+            RepeatToast(context).also { repeatToast = it }.show(
                 context.getString(R.string.repeat_bill),
                 context.getString(R.string.repeat_toast_action_dont_merge)
             ) {
-                bill.groupId = -1
-                launch { BillAPI.put(bill) }
-                addBill(bill)
+                App.launch {
+                    bill.groupId = -1
+                    BillAPI.put(bill)
+                    autoApp.dispatchBillIntent(BillInfoIntent(bill, "UndoMerge"))
+                }
             }
         }
         updateCurrentBill(parent)
@@ -108,6 +114,11 @@ class BillWindowManager(
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        processing = false
+        repeatToast?.destroy()
+        repeatToast = null
+        deleteDialog?.dismissImmediately()
+        deleteDialog = null
         // 正在保存的账单已交给 App 作用域。只移交尚未开始保存或展示的账单，保留合并结果。
         val remaining = waiting.map { (id, bill) -> parentBills[id] ?: bill }
         waiting.clear()
@@ -120,7 +131,7 @@ class BillWindowManager(
         }
         floatingTip.destroy()
         currentBill = null
-        currentDialog?.dismiss()
+        currentDialog?.dismissImmediately()
         currentDialog = null
     }
 
@@ -155,6 +166,7 @@ class BillWindowManager(
         if (destroyed) return
         currentBill = null
         currentDialog = null
+        deleteDialog = null
         processing = waiting.isNotEmpty()
         if (!processing) return
         launch {
@@ -286,18 +298,29 @@ class BillWindowManager(
             return
         }
 
-        currentDialog = BaseSheetDialog.create<BillEditorDialog>(host.hostContext)
-        currentDialog?.setBillInfo(bill)
-            ?.setOnCancel { deleteBill() }
-            ?.setOnConfirm { processNextBill() }
-            ?.show(false)
+        showOrContinue {
+            val dialog = BaseSheetDialog.create<BillEditorDialog>(host.hostContext)
+            currentDialog = dialog
+            dialog.setBillInfo(bill)
+                .setOnCancel { if (!destroyed && currentDialog === dialog) deleteBill() }
+                .setOnConfirm { if (currentDialog === dialog) processNextBill() }
+            dialog
+        }
     }
 
-    /**
-     * 删除账单
-     *
-     * @param bill 要删除的账单
-     */
+    private inline fun showOrContinue(create: () -> BaseSheetDialog) {
+        if (destroyed) return
+        val shown = runCatching {
+            val dialog = create()
+            dialog.show(false)
+            dialog.isShowing
+        }.getOrDefault(false)
+        if (!shown) {
+            Logger.w("账单窗口未显示，保留待编辑状态")
+            processNextBill()
+        }
+    }
+
     private fun deleteBill() {
         val billId = currentBill?.id ?: 0
         if (billId == 0L) {
@@ -312,15 +335,22 @@ class BillWindowManager(
             return
         }
 
-        BaseSheetDialog.create<BottomSheetDialogBuilder>(host.hostContext)
-            .setTitleInt(R.string.delete_title)
-            .setMessage(R.string.delete_bill_message)
-            .setPositiveButton(R.string.sure_msg) { _, _ ->
-                launch { BillAPI.remove(billId) }
-                processNextBill()
-            }
-            .setNegativeButton(R.string.cancel_msg) { _, _ -> processNextBill() }
-            .show(false)
+        showOrContinue {
+            val dialog = BaseSheetDialog.create<BottomSheetDialogBuilder>(host.hostContext)
+            deleteDialog = dialog
+            dialog.setTitleInt(R.string.delete_title)
+            dialog.setMessage(R.string.delete_bill_message)
+                .setPositiveButton(R.string.sure_msg) { _, _ ->
+                    if (!destroyed && deleteDialog === dialog) {
+                        launch { BillAPI.remove(billId) }
+                        processNextBill()
+                    }
+                }
+                .setNegativeButton(R.string.cancel_msg) { _, _ ->
+                    if (deleteDialog === dialog) processNextBill()
+                }
+            dialog
+        }
     }
 
 

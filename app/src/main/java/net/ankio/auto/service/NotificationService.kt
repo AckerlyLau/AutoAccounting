@@ -49,14 +49,14 @@ class NotificationService : NotificationListenerService() {
                 notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
             }.getOrElse { "" }
             val text = runCatching {
-                notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()  // 首先尝试获取大文本
+                notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.takeIf { it.isNotBlank() }
                     ?: notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()  // 如果没有大文本，则获取普通文本
                     ?: ""  // 如果都没有，返回空字符串
             }.getOrElse { "" }
 
             checkNotification(app!!, title, text, sbn.key, notification.`when`)
         }.onFailure {
-            Logger.e("NotificationService error", it)
+            Logger.e("Notification processing failed")
         }
     }
 
@@ -71,12 +71,9 @@ class NotificationService : NotificationListenerService() {
      */
     override fun onListenerDisconnected() {
         // 通知侦听器断开连接 - 请求重新绑定本服务实现类
-        requestRebind(
-            ComponentName(
-                this,
-                NotificationService::class.java
-            )
-        )
+        super.onListenerDisconnected()
+        runCatching { requestRebind(ComponentName(this, NotificationService::class.java)) }
+            .onFailure { Logger.w("Notification listener rebind unavailable") }
     }
 
     private fun checkNotification(
@@ -98,13 +95,6 @@ class NotificationService : NotificationListenerService() {
         }
 
         // 短信应用的通知与短信广播共享同一身份（按正文），避免同一条短信被识别两次
-        val first = if (pkg == "com.android.mms") IntakeDedup.shared.firstSms(text)
-        else IntakeDedup.shared.firstNotice(pkg, sbnKey, whenMs, title, text)
-        if (!first) {
-            Logger.d("Notification skipped: pkg=$pkg, duplicate event")
-            return
-        }
-
         if (!apps.contains(pkg)) {
             Logger.d("Notification skipped: pkg=$pkg not in app whitelist")
             return
@@ -119,8 +109,15 @@ class NotificationService : NotificationListenerService() {
             return
         }
 
+        // 只有确定接收的通知才占用与 SmsReceiver 共用的正文指纹。
+        val sms = pkg in smsPackages
+        if (sms && text.isBlank()) return
+        val first = if (sms) IntakeDedup.shared.firstSms(text)
+        else IntakeDedup.shared.firstNotice(pkg, sbnKey, whenMs, title, text)
+        if (!first) return
+
         YiMuSentinelCoordinator.shared.onPaymentNotification(pkg, content)
-        if (pkg == "com.android.mms") {
+        if (sms) {
             val json = JsonObject().apply {
                 addProperty("sender", "")
                 addProperty("body", text)
@@ -144,6 +141,10 @@ class NotificationService : NotificationListenerService() {
     }
 
     companion object : IService {
+        private val smsPackages = setOf(
+            "com.android.mms", "com.google.android.apps.messaging", "com.samsung.android.messaging"
+        )
+
         /**
          * 是否启用通知监听服务
          * @return

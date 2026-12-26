@@ -4,7 +4,12 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.actor
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicLong
 import net.ankio.auto.BuildConfig
 import org.ezbook.server.runtime.CoreRuntime
 import net.ankio.auto.http.api.LogAPI
@@ -60,16 +65,30 @@ object Logger : BaseLogger() {
 
     private val scope = CoroutineScope(SupervisorJob())
 
-    @OptIn(ObsoleteCoroutinesApi::class)
-    private val actor = scope.actor<LogModel>(Dispatchers.IO) {
-        for (log in channel) {
-            try {
-                LogAPI.add(log)
-            } catch (e: Exception) {
-                Log.e("Logger", "Failed to store log", e)
+    private val submitted = AtomicLong()
+    private val processed = MutableStateFlow(0L)
+    private val queue = Channel<LogModel>(256, BufferOverflow.DROP_OLDEST) {
+        processed.update { it + 1 }
+    }
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            for (log in queue) {
+                try {
+                    LogAPI.add(log)
+                } catch (e: CancellationException) {
+                    if (!isActive) throw e
+                } catch (_: Exception) {
+                    Log.e("Logger", "Failed to store log")
+                } finally {
+                    processed.update { it + 1 }
+                }
             }
         }
     }
+
+    private fun diagnostic(msg: String, tr: Throwable?): String =
+        (LogPrivacy.clean(msg) + (tr?.let { "\n" + LogPrivacy.trace(it) } ?: "")).trimEnd()
 
     /**
      * 格式化日志模型为字符串
@@ -86,7 +105,7 @@ object Logger : BaseLogger() {
             LogLevel.ERROR -> "E"
             else -> "D"
         }
-        return "[$timestamp] $level/${logModel.app}/${logModel.location}: ${logModel.message}"
+        return "[$timestamp] $level/${logModel.app}/${logModel.location}: ${LogPrivacy.clean(logModel.message)}"
     }
 
     override fun logcatFormater(
@@ -95,7 +114,7 @@ object Logger : BaseLogger() {
         var prefix = "[ 自动记账A ]"
         if (line != -1) prefix = "$prefix($file:$line) "
 
-        return prefix + "$msg\n${tr?.stackTrace?.joinToString("\n") ?: ""}".trimEnd()
+        return prefix + diagnostic(msg, tr)
     }
 
     override fun logModelFormater(
@@ -105,11 +124,12 @@ object Logger : BaseLogger() {
         app = BuildConfig.APPLICATION_ID,
         // location 统一为 "类名(File.kt:行号)"
         location = className + if (line != -1) "($file:$line)" else "",
-        message = "$msg\n${tr?.stackTrace?.joinToString("\n") ?: ""}".trimEnd()
+        message = diagnostic(msg, tr)
     )
 
     override fun onLogModel(model: LogModel) {
-        scope.launch { actor.send(model) }
+        submitted.incrementAndGet()
+        if (!queue.trySend(model).isSuccess) processed.update { it + 1 }
     }
 
 
@@ -154,6 +174,9 @@ object Logger : BaseLogger() {
      * @return 打包后的日志文件
      */
     suspend fun packageLogs(context: Context): File = withContext(Dispatchers.IO) {
+        // Drain entries already submitted without waiting for an idle application.
+        val through = submitted.get()
+        processed.first { it >= through }
         LogAPI.flush()
         LogAPI.withExportSnapshot { maxId -> writeLogFile(context, maxId) }
     }
@@ -166,7 +189,7 @@ object Logger : BaseLogger() {
         val file = File(dir, "AutoAccounting_$date.log")
 
         BufferedWriter(FileWriter(file, false)).use { writer ->
-            writer.append(generateSystemInfo(context))
+            writer.append(LogPrivacy.clean(generateSystemInfo(context)))
             var index = 1
             do {
                 val logs = LogAPI.list(index, 1000, maxId = maxId)
@@ -179,5 +202,5 @@ object Logger : BaseLogger() {
     }
 
     // 日志绝不能拖垮调用方：配置存储未就绪（MMKV 未初始化，如进程早期/JVM 测试）时按非调试处理
-    override fun isDebugMode(): Boolean = runCatching { PrefManager.debugMode }.getOrDefault(false)
+    override fun isDebugMode(): Boolean = !net.ankio.auto.storage.backup.BackupGate.closed && runCatching { PrefManager.debugMode }.getOrDefault(false)
 }

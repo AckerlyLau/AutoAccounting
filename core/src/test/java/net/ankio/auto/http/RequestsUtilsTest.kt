@@ -75,7 +75,7 @@ class RequestsUtilsTest {
     @Test fun httpErrorsCarryStatusAndBody() = runBlocking {
         val e = client().get("$base/fail").exceptionOrNull() as RequestsUtils.HttpException
         assertEquals(500, e.code)
-        assertEquals("HTTP 500: boom", e.message)
+        assertEquals("HTTP 500", e.message)
         val e2 = client().delete("$base/empty-fail").exceptionOrNull() as RequestsUtils.HttpException
         assertEquals(404, e2.code)
         assertTrue(e2.message!!.startsWith("HTTP 404"))

@@ -35,7 +35,7 @@ class MainActivity : BaseComposeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!PrefManager.noForegroundService) {
-            CoreService.start(this, intent)
+            CoreService.start(this)
         }
     }
 

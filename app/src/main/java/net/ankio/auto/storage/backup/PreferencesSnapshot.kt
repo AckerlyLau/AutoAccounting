@@ -42,7 +42,9 @@ object PreferencesSnapshot {
         var copied = false
         val prefsDir = File(dataDir, "shared_prefs")
         if (prefsDir.exists()) {
-            prefsDir.copyRecursively(File(backupDir, SNAPSHOT_PREFS_PATH), overwrite = true)
+            val snapshot = File(backupDir, SNAPSHOT_PREFS_PATH)
+            prefsDir.copyRecursively(snapshot, overwrite = true)
+            deleteBackupXmlFiles(snapshot)
             copied = true
         }
         val mmkvDir = File(dataDir, "files/mmkv")
@@ -103,14 +105,14 @@ object PreferencesSnapshot {
     private fun deleteBackupXmlFiles(prefsDir: File) {
         prefsDir.listFiles()?.forEach { file ->
             if (file.isFile && file.name.endsWith(".xml.bak")) {
-                file.delete()
+                check(file.delete())
             }
         }
     }
 
     private fun clearDir(dir: File) {
         if (dir.exists()) {
-            dir.deleteRecursively()
+            check(dir.deleteRecursively())
         }
     }
 }
