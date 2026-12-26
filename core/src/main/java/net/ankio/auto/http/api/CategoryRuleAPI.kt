@@ -37,7 +37,7 @@ object CategoryRuleAPI {
                 js = model.js
                 sort = model.sort
             }
-            if (rule.creator == "system") {
+            if (rule.id == 0L && rule.creator == "system") {
                 val (item, name) = extractShopKeys(rule.element)
                 if (item.isEmpty() && name.isEmpty()) return@withTransaction 0L
                 dao.loadByCreator(rule.creator).firstOrNull { sameShopKeys(it.element, item, name) }
@@ -78,7 +78,5 @@ private fun extractShopKeys(elementJson: String): Pair<String, String> {
  */
 private fun sameShopKeys(elementJson: String, shopItem: String, shopName: String): Boolean {
     val (item, name) = extractShopKeys(elementJson)
-    val itemOk = if (shopItem.isEmpty()) true else (item == shopItem)
-    val nameOk = if (shopName.isEmpty()) true else (name == shopName)
-    return itemOk && nameOk
+    return item == shopItem && name == shopName
 }

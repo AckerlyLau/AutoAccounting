@@ -75,7 +75,7 @@ class RefundCandidateFinderTest : CoreTestBase() {
         rows.forEach { db.externalBillDao().insert(it) }
         FakeYiMuMcpServer().use { fake ->
             val finder = RefundCandidateFinder(YiMuMcpClient(fake.config().copy(token = "wrong")))
-            assertEquals(listOf("secret-origin", "file"), finder.find(refund).map { it.remoteId })
+            assertEquals(listOf("secret-origin"), finder.find(refund).map { it.remoteId })
         }
     }
 
@@ -103,5 +103,14 @@ class RefundCandidateFinderTest : CoreTestBase() {
         val offline = RefundMatchTool { _, _ -> error("offline") }.match(refund, rows, config)
         assertEquals(RefundTier.LOW, offline.tier)
         assertEquals(rows, offline.candidates)
+    }
+
+    @Test fun importedFileCannotResurrectFullyRefundedExpenseInEitherWindow() = runBlocking<Unit> {
+        val dao = db.externalBillDao()
+        dao.insert(original.copy(refundedAmount = original.money))
+        dao.insert(original.copy(source = "yimu_file"))
+        dao.insert(original.copy(source = "yimu_file", remoteId = "virtual",
+            time = time - 45 * 86_400_000L))
+        assertTrue(RefundCandidateFinder().find(refund).isEmpty())
     }
 }

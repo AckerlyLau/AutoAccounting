@@ -69,6 +69,9 @@ interface McpWriteAuditDao {
     @Query("UPDATE mcp_write_audit SET undone=1 WHERE localBillId=:id AND :id>0 AND undone=0")
     suspend fun dismissForBill(id: Long): Int
 
+    @Query("UPDATE mcp_write_audit SET undone=1 WHERE remoteBillId=:remoteId AND :remoteId!='' AND undone=0")
+    suspend fun dismissForRemote(remoteId: String): Int
+
     @Query("UPDATE mcp_write_audit SET undone=1 WHERE writeLogId=:writeLogId AND writeLogId!=''")
     suspend fun markUndone(writeLogId: String): Int
 

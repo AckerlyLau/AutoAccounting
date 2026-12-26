@@ -38,18 +38,18 @@ object StatisticsService {
         period: String
     ): Map<String, Any?> {
         val dao = Db.get().billInfoDao()
-        val periodDays = ((endTime - startTime) / (24L * 3600_000L)).coerceAtLeast(1)
+        val window = SummaryPeriod(startTime, endTime)
+        val periodDays = window.days
 
         // 查询本期数据
-        val totalIncome = dao.getMonthlyIncome(startTime, endTime)
-        val totalExpense = dao.getMonthlyExpense(startTime, endTime)
+        val totalIncome = dao.sumIncomeWithFee(startTime, endTime)
+        val totalExpense = dao.sumExpenseWithFee(startTime, endTime)
         val netIncome = totalIncome - totalExpense
 
         // 查询上期数据（用于同比）
-        val duration = endTime - startTime
-        val prevStart = startTime - duration
-        val prevIncome = dao.getMonthlyIncome(prevStart, startTime)
-        val prevExpense = dao.getMonthlyExpense(prevStart, startTime)
+        val prevStart = window.previousStart
+        val prevIncome = dao.sumIncomeWithFee(prevStart, window.previousEnd)
+        val prevExpense = dao.sumExpenseWithFee(prevStart, window.previousEnd)
 
         // 查询分类统计（查询后删掉父类，仅保留子类；无子类则保留原分类）
         val expenseCategoryRows = dao.getExpenseCategoryStats(startTime, endTime)

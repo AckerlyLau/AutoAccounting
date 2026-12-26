@@ -509,4 +509,30 @@ class PendingSyncTest : AppServerTestBase() {
         assertTrue(notifications.activeNotifications.isEmpty())
         home.pause().stop().destroy()
     }
+
+    @Test fun sensitiveReceiptsCannotConfirmOrResubmitTheSameBill() = drive {
+        enqueueHandshake()
+        val text = "餐厅结账 不应进入审计"
+        val clean = "SomeSyntheticAccount732"
+        for ((index, field) in listOf("bill_id", "write_log_id").withIndex()) {
+            val bill = save().copy(remark = if (index == 0) text else clean)
+            BillAPI.put(bill)
+            val receipt = com.google.gson.JsonObject().apply {
+                addProperty("bill_id", "r$index")
+                addProperty("write_log_id", "w$index")
+                addProperty(field, bill.remark)
+            }
+            license.enqueue(MockResponse().setBody(
+                """{"jsonrpc":"2.0","id":${index + 2},"result":{"structuredContent":$receipt}}"""))
+            val result = BillTool.syncBill(bill)
+            assertFalse(result.success)
+            assertTrue(result.needsReview)
+            assertEquals(BillState.Edited, BillAPI.get(bill.id)!!.state)
+            val record = db.mcpWriteAuditDao().byLocalBill(bill.id).single()
+            assertFalse(bill.remark in record.toString() + result)
+            assertTrue(db.mcpWriteAuditDao().hasUnconfirmedAdd(bill.id))
+            assertFalse(BillTool.syncBill(bill).success)
+            assertEquals(index + 3, license.requestCount)
+        }
+    }
 }

@@ -147,7 +147,8 @@ class YiMuLedgerReader private constructor(private val connection: () -> YiMuMcp
             "repayment" -> BillType.ExpendRepayment
             else -> BillType.Transfer
         },
-        state = BillState.Synced, money = money, time = time, fee = fee, bookName = bookName,
+        state = BillState.Synced, money = money, time = time, bookName = bookName,
+        fee = if ((type == "transfer" || type == "repayment") && fee > 0) -fee else fee,
         cateName = listOf(category, subCategory).filter(String::isNotBlank).joinToString(" - "),
         accountNameFrom = account, accountNameTo = toAccount, remark = remark,
         flag = if (isExcluded) BillInfoModel.FLAG_NOT_COUNT else BillInfoModel.FLAG_NONE,

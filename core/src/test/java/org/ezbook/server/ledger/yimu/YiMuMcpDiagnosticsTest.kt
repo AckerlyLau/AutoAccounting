@@ -130,7 +130,8 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
             assertTrue(adapter.syncBill(bill, LedgerSyncOptions(), UriLauncher { false }).success)
             fake.nextToolResponse = args("write_log_id" to "https://example.invalid/hidden-path?remark=$remark",
                 "bill_id" to "Authorization-$merchant", "summary" to payload).toString()
-            assertTrue(adapter.syncBill(bill.copy(id = 43), LedgerSyncOptions(), UriLauncher { false }).success)
+            val unsafe = adapter.syncBill(bill.copy(id = 43), LedgerSyncOptions(), UriLauncher { false })
+            assertTrue(!unsafe.success && unsafe.needsReview)
             val logs = logsUntil { rows ->
                 rows.any { "localBillId=43" in it.message } && rows.count { "method=" in it.message } >= 11 &&
                     rows.count { "YiMu " in it.message } >= 5
@@ -191,13 +192,21 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
             val adapter = YiMuAdapter { fake.config() }
             val source = bill.copy(shopName = "  $merchant ", remark = " \t$remark  ", accountNameTo = "  $account  ")
             fake.nextToolResponse = args("bill_id" to merchant.uppercase(), "write_log_id" to remark.uppercase()).toString()
-            assertTrue(adapter.syncBill(source, LedgerSyncOptions(), UriLauncher { false }).success)
+            val first = adapter.syncBill(source, LedgerSyncOptions(), UriLauncher { false })
+            assertTrue(!first.success && first.needsReview)
             fake.nextToolResponse = args("bill_id" to "Remote_193", "write_log_id" to "id-$account").toString()
-            assertTrue(adapter.syncBill(source.copy(id = 43), LedgerSyncOptions(), UriLauncher { false }).success)
-            val text = logsUntil { rows -> rows.count { "YiMu syncBill MCP ok" in it.message } == 2 }
+            val second = adapter.syncBill(source.copy(id = 43), LedgerSyncOptions(), UriLauncher { false })
+            assertTrue(!second.success && second.needsReview)
+            val text = logsUntil { rows -> rows.count { "YiMu syncBill MCP review" in it.message } == 2 }
                 .joinToString("\n") { it.message }
             assertTrue("localBillId=42 remoteId=*** writeLogId=***" in text)
             assertTrue("localBillId=43 remoteId=Remote_193 writeLogId=***" in text)
+            val audits = db.mcpWriteAuditDao().list()
+            assertEquals(2, audits.size)
+            assertTrue(audits.all { it.remoteBillId.isBlank() })
+            for (field in listOf(merchant, remark, account)) {
+                assertFalse(audits.toString().contains(field, ignoreCase = true))
+            }
         }
     }
 

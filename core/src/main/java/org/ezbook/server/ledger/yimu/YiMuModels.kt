@@ -59,6 +59,7 @@ data class BillInput(
     val book: String = "",
     val remark: String = "",
     val tags: List<String> = emptyList(),
+    val excluded: Boolean = false,
 ) {
     init { require(type == "income" || type == "expense") }
 
@@ -90,6 +91,8 @@ data class BillPatch(
 data class WriteResult(
     val writeLogId: String, val remoteId: String, val summary: String, val beforeJson: String,
     val afterJson: String, val remoteIds: List<String>,
+    // 一木已返回写入回执，但编号含敏感信息，不能作为可用的关联凭证。
+    val needsReview: Boolean = false,
 )
 data class WriteLog(val id: String, val action: String, val summary: String, val undone: Boolean, val time: Long)
 data class AccountFlow(val id: String, val time: Long, val amount: Double, val balance: Double, val remark: String)

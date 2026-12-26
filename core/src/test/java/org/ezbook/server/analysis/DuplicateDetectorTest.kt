@@ -27,7 +27,7 @@ class DuplicateDetectorTest {
 
     @Test
     fun sameTime_differentChannel_isDuplicate_sameChannelNeedsSignals() {
-        val a = BillInfoModel(time = 1000, channel = "微信", ruleName = "AI生成")
+        val a = BillInfoModel(time = 1000, channel = "微信", ruleName = "AI 生成")
         assertTrue(DuplicateDetector.isDuplicate(a, a.copy(channel = "招行")))
         assertFalse(DuplicateDetector.isDuplicate(a, a.copy()))
         assertTrue(DuplicateDetector.isDuplicate(a.copy(shopName = "星巴克"), a.copy(shopName = "星巴克")))
@@ -35,8 +35,8 @@ class DuplicateDetectorTest {
 
     @Test
     fun bothGeneratedByAi_isNotDuplicate() {
-        val a = BillInfoModel(time = 1000, channel = "微信", ruleName = "AI生成")
-        val b = BillInfoModel(time = 2000, channel = "招行", ruleName = "AI生成")
+        val a = BillInfoModel(time = 1000, channel = "微信", ruleName = "AI 生成")
+        val b = BillInfoModel(time = 2000, channel = "招行", ruleName = "AI 生成")
         assertFalse(DuplicateDetector.isDuplicate(a, b))
     }
 

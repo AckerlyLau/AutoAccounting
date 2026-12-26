@@ -69,6 +69,16 @@ class BillEditorLogicTest {
         assertEquals(listOf("1", "2"), BillEditorLogic.chosenBills(BillInfoModel().apply { extendData = "1, 2, " }))
     }
 
+    @Test fun rememberCategoryUsesTheSameNumericMerchantAsTheRuleEngine() {
+        val name = "便利店7-11 ¥8.00"
+        val keyword = org.ezbook.server.analysis.sanitizeCategoryMetaForRule(name)
+        assertEquals("便利店7 11", keyword)
+        val rule = BillEditorLogic.autoCategoryRule(bill().apply { shopName = name })!!
+        assertTrue(rule.js.contains(keyword))
+        assertTrue(rule.element.contains(keyword))
+        assertTrue(BillEditorLogic.autoCategoryRule(bill().apply { shopName = "12306" })!!.js.contains("12306"))
+    }
+
     @Test fun autoRule() {
         assertEquals("星巴克 咖啡", BillEditorLogic.sanitizeForRule("星巴克-咖啡 ¥35.00"))
         assertNull(BillEditorLogic.autoCategoryRule(bill().apply { shopName = "123" }))

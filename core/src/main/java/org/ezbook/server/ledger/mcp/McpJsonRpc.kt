@@ -19,6 +19,9 @@ class McpException(
     val httpCode: Int? = null,
     val ioFailure: IoFailure? = null,
     val toolFailure: ToolFailure = ToolFailure.OTHER,
+    // 只有明确没有开始业务写入时，才可换通道重试。
+    val safeToFallback: Boolean = kind == Kind.AUTH && httpCode == null ||
+        (kind == Kind.CONNECTION && ioFailure in setOf(IoFailure.CONNECT_TIMEOUT, IoFailure.CONNECTION_REFUSED)),
 ) : Exception(message) {
     enum class Kind { CONNECTION, AUTH, PROTOCOL, TOOL, AUDIT }
     enum class ToolFailure { NOT_FOUND, MODIFIED, TARGET_MISMATCH, OTHER }
@@ -34,6 +37,7 @@ class McpException(
         (code?.let { " code=$it" } ?: "") + (httpCode?.let { " httpCode=$it" } ?: "")
 
     val unavailable get() = kind == Kind.CONNECTION || kind == Kind.AUTH
+    internal val uncertainWrite get() = kind == Kind.CONNECTION && !safeToFallback
 }
 
 internal fun invalidResponse(): Nothing =

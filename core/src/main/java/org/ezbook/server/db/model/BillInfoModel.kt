@@ -195,7 +195,7 @@ data class BillInfoModel(
     }
 
     fun generateByAi(): Boolean {
-        return ruleName.contains("生成")
+        return ruleName.endsWith(" 生成")
     }
 
     override fun toString(): String {

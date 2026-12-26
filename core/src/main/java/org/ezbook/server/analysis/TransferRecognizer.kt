@@ -70,49 +70,29 @@ object TransferRecognizer {
 
         ServerLog.d("转账识别：查询 id=${billInfoModel.id}, 类型=${billInfoModel.type}, 时间窗口=${timeThresholdSeconds}秒")
 
-        /**
-         *      * 1. Income + Expend → Transfer（账户间转账）
-         *      * 2. Expend + Transfer → Transfer（信用卡还款等）
-         *      * 3. Transfer + Transfer → Transfer（多个转账通知合并）
-         */
-        val candidates = mutableListOf<BillInfoModel>()
+        val dao = Db.get().billInfoDao()
+        val candidates = when (billInfoModel.type) {
+            BillType.Transfer -> dao.queryNoType(billInfoModel.money, startTime, endTime)
+            else -> {
+                val opposite = if (billInfoModel.type == BillType.Income) BillType.Expend else BillType.Income
+                dao.query(billInfoModel.money, startTime, endTime, opposite) +
+                    dao.query(billInfoModel.money, startTime, endTime, BillType.Transfer)
+            }
+        }
+        return candidates.find { it.id != billInfoModel.id && canPair(billInfoModel, it) }
+    }
 
-        if (billInfoModel.type == BillType.Income) {
-            candidates.addAll(
-                Db.get().billInfoDao().query(
-                    billInfoModel.money, startTime, endTime, BillType.Expend
-                )
-            )
-            candidates.addAll(
-                Db.get().billInfoDao().query(
-                    billInfoModel.money, startTime, endTime, BillType.Transfer
-                )
-            )
-        }
-        if (billInfoModel.type == BillType.Expend) {
-            candidates.addAll(
-                Db.get().billInfoDao().query(
-                    billInfoModel.money, startTime, endTime, BillType.Income
-                )
-            )
-            candidates.addAll(
-                Db.get().billInfoDao().query(
-                    billInfoModel.money, startTime, endTime, BillType.Transfer
-                )
-            )
-        }
-        if (billInfoModel.type == BillType.Transfer) {
-            candidates.addAll(
-                Db.get().billInfoDao().queryNoType(
-                    billInfoModel.money, startTime, endTime
-                )
-            )
-        }
-
-        // 找到匹配的转账账单（金额相同、类型匹配、未被去重）
-        // 已同步到记账软件的账单不再被改为转账，否则本地与记账软件数据不一致
-        return candidates.find { candidate ->
-            candidate.id != billInfoModel.id && candidate.state != org.ezbook.server.constant.BillState.Synced
+    private fun canPair(current: BillInfoModel, candidate: BillInfoModel): Boolean {
+        if (BillMerger.isUserLocked(candidate)) return false
+        return when (candidate.type) {
+            BillType.Transfer -> when (current.type) {
+                BillType.Transfer -> DuplicateDetector.isDuplicate(current, candidate)
+                BillType.Income, BillType.Expend -> true
+                else -> false
+            }
+            BillType.Income -> current.type == BillType.Transfer || current.type == BillType.Expend
+            BillType.Expend -> current.type == BillType.Transfer || current.type == BillType.Income
+            else -> false
         }
     }
 
@@ -137,6 +117,7 @@ object TransferRecognizer {
         // 合并前先规范化账户位置：
         // Income 的 accountNameFrom 实际是转入账户，需要移到 accountNameTo
         // Expend 的 accountNameFrom 实际是转出账户，保持不变
+        if (!canPair(currentBill, transferBill)) return
         normalizeAccountPosition(currentBill)
         normalizeAccountPosition(transferBill)
 
@@ -151,6 +132,7 @@ object TransferRecognizer {
 
         // 合并手续费/优惠（与去重合并保持一致，避免转账合并丢掉 fee）
         BillMerger.mergeFeeInfo(currentBill, transferBill)
+        BillMerger.mergeChannelInfo(currentBill, transferBill)
 
         // 设置去重关系并清空分类
         currentBill.groupId = transferBill.id

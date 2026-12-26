@@ -175,7 +175,6 @@ android {
 dependencies {
     // Compose BOM 与依赖（版本由 BOM 统一管理）
     implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.compose.material3)
     implementation("androidx.compose.material:material-icons-extended")
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)

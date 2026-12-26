@@ -40,6 +40,9 @@ internal class McpAttempt : EventListener() {
             is ConnectException -> IoFailure.CONNECTION_REFUSED
             else -> IoFailure.IO_ERROR
         }
-        return McpException(McpException.Kind.CONNECTION, "一木本地 MCP 连接失败或超时", ioFailure = failure)
+        val beforeWrite = phase == Phase.START || phase == Phase.CONNECT
+        return McpException(McpException.Kind.CONNECTION, "一木本地 MCP 连接失败或超时",
+            ioFailure = failure, safeToFallback = beforeWrite &&
+                (failure == IoFailure.CONNECT_TIMEOUT || failure == IoFailure.CONNECTION_REFUSED))
     }
 }

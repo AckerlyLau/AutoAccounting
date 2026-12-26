@@ -370,7 +370,7 @@ object BillMerger {
             val applicationInfo = packageManager.getApplicationInfo(packageName, 0)
             packageManager.getApplicationLabel(applicationInfo).toString()
         }.onFailure {
-            ServerLog.e("获取应用名称失败：${it.message}", it)
+            ServerLog.e("获取应用名称失败")
         }.getOrDefault(packageName)
     }
 
@@ -402,7 +402,7 @@ object BillMerger {
             val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
             sdf.format(date)
         } catch (e: Exception) {
-            ServerLog.e("格式化时间失败：${e.message}", e)
+            ServerLog.e("格式化时间失败")
             ""
         }
     }

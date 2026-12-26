@@ -105,7 +105,9 @@ class AgentChatPageTest : AppServerTestBase() {
             tool(name)
             license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"本地缓存"}}]}"""))
             compose.onNodeWithTag("agent:send").performClick()
-            waitUntil { exists("agent:send") }
+            waitUntil {
+                compose.onAllNodesWithText("本地缓存").fetchSemanticsNodes().isNotEmpty() && exists("agent:send")
+            }
             compose.onNodeWithText("本地缓存").assertExists()
             assertTrue(license.takeRequest().body.readUtf8().contains(app.getString(resource)))
             assertTrue(license.takeRequest().body.readUtf8().contains("local_cache"))
@@ -123,11 +125,15 @@ class AgentChatPageTest : AppServerTestBase() {
             tool(name)
             license.enqueue(MockResponse().setBody("""{"id":1,"jsonrpc":"2.0","result":{}}"""))
             license.enqueue(MockResponse().setResponseCode(202))
-            license.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            // 持续发送未完成的正文，避免把 MCP 读超时错认成主动取消。
+            license.enqueue(MockResponse().setBody(" ".repeat(256 * 1024)).throttleBody(8192, 500, TimeUnit.MILLISECONDS))
             val before = license.requestCount
             compose.field("agent:input").performTextInput("巡检")
             compose.onNodeWithTag("agent:send").performClick()
-            waitUntil { license.requestCount == before + 4 }
+            waitUntil {
+                license.requestCount == before + 4 &&
+                    compose.onAllNodesWithText(app.getString(status)).fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithText(app.getString(status)).assertExists()
             compose.onNodeWithTag("agent:stop").performClick()
             waitUntil { exists("agent:send") }
@@ -143,7 +149,8 @@ class AgentChatPageTest : AppServerTestBase() {
         tool("query_yimu_stats")
         val frame = """data: {"choices":[{"delta":{"content":"对比结果"}}]}""" + "\n\n"
         license.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
-            .setBody(frame + ":".repeat(16384) + "\n\ndata: [DONE]\n\n").throttleBody(8192, 3, TimeUnit.SECONDS))
+            // 只发首帧并保持连接，剩余字节永远不会到达。
+            .setBody(frame + ":".repeat(8192)).setHeader("Content-Length", 1_048_576))
         compose.onNodeWithTag("agent:send").performClick()
         waitUntil { compose.onAllNodesWithText("对比结果").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("agent:stop").performClick()

@@ -15,6 +15,23 @@ internal fun RefundMatchModel.auditIds() = JsonParser.parseString(writeLogIdsJso
 
 class McpAuditService(private val client: YiMuMcpClient) {
     companion object {
+        private const val LOCAL_REVIEW = "local-review:"
+        fun requiresManualReview(writeLogId: String) = writeLogId.startsWith(LOCAL_REVIEW)
+
+        /** 仅保留可信的撤销凭证。没有可用凭证时创建本地核对入口，禁止调远端撤销。 */
+        internal suspend fun requireReview(localId: Long, action: String, trustedLogId: String? = null): String {
+            val reviewId = trustedLogId ?: (LOCAL_REVIEW + java.util.UUID.randomUUID())
+            try {
+                Db.get().mcpWriteAuditDao().insert(McpWriteAuditModel(
+                    writeLogId = reviewId, localBillId = localId, action = action,
+                    createdAt = System.currentTimeMillis(),
+                ))
+            } catch (_: Exception) {
+                throw McpException(McpException.Kind.AUDIT, "无法保存待核对凭证，请先核对一木账单")
+            }
+            return reviewId
+        }
+
         suspend fun activeWrite(localBillId: Long) = Db.get().mcpWriteAuditDao().activeForBill(localBillId)
             .firstOrNull { it.remoteBillId.isNotBlank() && it.writeLogId.isNotBlank() && it.action != "delete_bill" }
 
@@ -73,6 +90,7 @@ class McpAuditService(private val client: YiMuMcpClient) {
             val db = Db.get()
             db.withTransaction {
                 db.mcpWriteAuditDao().dismissForBill(localBillId)
+                db.mcpWriteAuditDao().dismissForRemote(remoteId)
                 db.externalBillDao().delete("yimu_mcp", remoteId)
             }
             YiMuSyncBatch.invalidate(localBillId)

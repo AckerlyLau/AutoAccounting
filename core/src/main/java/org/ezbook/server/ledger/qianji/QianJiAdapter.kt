@@ -121,24 +121,23 @@ class QianJiAdapter : ExternalLedger {
         // 转账或者信用卡还款的手续费，传入金额，必须>0，且 <money 。需要额外注意的是，如果想传入手续费，则 money 参数提供的金额，必须是包含 fee 参数的金额的，比如 money=2.0&fee=1.0 则代表 money 中，有 1.0 元的手续费。最终生成的账单金额为 2.0 元，且有 1.0 元的手续费，转入账户入账金额为 (money-fee)=1.0 元，转出账户扣除金额为 2.0 元
 
         // 9) 手续费（基于配置项）
+        var amount = billInfoModel.money.toBigDecimal()
         if (o.featureFee && billInfoModel.fee != 0.0) {
 
             if (billInfoModel.fee < 0) {
                 uriBuilder.append("&fee=").append(-billInfoModel.fee)
-                billInfoModel.money -= billInfoModel.fee
+                amount -= billInfoModel.fee.toBigDecimal()
             } else {
-                //billInfoModel.money += billInfoModel.fee
                 uriBuilder.append("&discount=").append(billInfoModel.fee)
-                //uriBuilder.append("&coupon=").append(billInfoModel.fee)
             }
 
         }
 
-        uriBuilder.append("&money=").append(billInfoModel.money)
+        uriBuilder.append("&money=").append(amount.toPlainString())
 
         // 10) 货币（基于配置项）
         if (o.featureMultiCurrency && billInfoModel.currency.isNotEmpty()) {
-            uriBuilder.append("&currency=").append(billInfoModel.currency)
+            uriBuilder.append("&currency=").append(Uri.encode(billInfoModel.currencyCode()))
         } else {
             uriBuilder.append("&currency=CNY")
         }

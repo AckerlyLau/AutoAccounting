@@ -21,6 +21,7 @@ object BillCacheCleaner {
         return db.withTransaction {
             val synced = db.billInfoDao().deleteOldSynced(cutoff(days))
             val external = if (yimuMcpEnabled) db.externalBillDao().deleteExpired(cutoff(90)) else 0
+            db.refundMatchDao().deleteOrphanSuggestions(cutoff(days))
             Pruned(synced, external, days)
         }
     }

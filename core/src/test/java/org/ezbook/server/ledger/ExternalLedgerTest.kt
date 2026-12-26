@@ -176,4 +176,37 @@ class ExternalLedgerTest {
         assertEquals(false, a.capabilities.supportsCatalogSync)
         assertEquals(3000L, a.sleepMs)
     }
+
+    @Test fun separateCounterpartyFromIncomeAndUseLoanDirection() {
+        val labels = mapOf(BillType.ExpendLending to "借出", BillType.IncomeLending to "借入",
+            BillType.ExpendRepayment to "还款", BillType.IncomeRepayment to "收款")
+        for ((type, child) in labels) {
+            val row = bill(type).apply { accountNameFrom = "对方"; accountNameTo = "银行" }
+            assertEquals(child, sync(XiaoXinAdapter(), row)!!.getQueryParameter("child"))
+            if (type == BillType.IncomeLending || type == BillType.IncomeRepayment) {
+                assertEquals("银行", sync(YiYuAdapter(), row)!!.getQueryParameter("asset1"))
+                row.accountNameTo = ""
+                assertEquals("对方", sync(YiYuAdapter(), row)!!.getQueryParameter("asset1"))
+            }
+        }
+        val primary = sync(XiaoXinAdapter(), bill().apply { cateName = "餐饮" })!!
+        assertEquals("餐饮", primary.getQueryParameter("parent"))
+        assertNull(primary.getQueryParameter("child"))
+        val empty = sync(XiaoXinAdapter(), bill().apply { cateName = "" })!!
+        assertEquals("其他支出", empty.getQueryParameter("child"))
+    }
+
+    @Test fun qianJiSerializesOnlyCodeAndDoesNotChargeFeeTwice() {
+        val row = bill(BillType.Transfer).apply {
+            money = 0.1
+            fee = -0.2
+            currency = org.ezbook.server.db.model.CurrencyModel("USD", "CNY", 7.2).toJson()
+        }
+        repeat(2) {
+            val uri = qj(row, LedgerSyncOptions(featureFee = true, featureMultiCurrency = true), 2)
+            assertEquals("USD", uri.getQueryParameter("currency"))
+            assertEquals("0.3", uri.getQueryParameter("money"))
+            assertEquals(0.1, row.money, 0.0)
+        }
+    }
 }

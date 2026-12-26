@@ -26,6 +26,7 @@ import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.ezbook.server.platform.CoreProcess
+import androidx.room.withTransaction
 import org.ezbook.server.ai.tools.BillTool
 import org.ezbook.server.ai.tools.CategoryTool
 import org.ezbook.server.constant.BillState
@@ -247,11 +248,12 @@ class BillService(
                 val parentBill = if (analysisParams.fromAppData) {
                     null
                 } else {
-                    // 直接调用去重逻辑，不需要任务队列
-                    BillManager.groupBillInfo(billInfo)
+                    // 在同一事务中选取并更新父单，避免并发编辑插入锁定检查和合并之间。
+                    db.withTransaction { BillManager.groupBillInfo(billInfo) }
                 }
 
-                // 确定最终要分类和保存的账单
+                // 分类可能触发网络请求。最后落库时再核对一次，避免覆盖期间的编辑、同步或删除。
+                val merged = parentBill?.copy()
                 val finalBill = if (parentBill != null) {
                     parentBill.ruleName = formatParentBillRuleName()
                     ServerLog.d("Dedup: merged to parent id=${parentBill.id}")
@@ -272,18 +274,22 @@ class BillService(
                 // 保存最终账单（包含分类、备注等完整信息，保存前统一金额 2 位小数）
                 finalBill.money = finalBill.money.roundAmount()
                 finalBill.fee = finalBill.fee.roundAmount()
-                db.billInfoDao().update(finalBill)
-
-                // 如果有父账单，需要额外更新子账单状态
-                if (parentBill != null) {
-                    // 确保子账单的groupId正确指向父账单（防御性编程，避免被覆盖）
-                    billInfo.groupId = parentBill.id
-                    billInfo.state = BillState.Edited
-                    billInfo.money = billInfo.money.roundAmount()
-                    billInfo.fee = billInfo.fee.roundAmount()
-                    db.billInfoDao().update(billInfo)
+                if (merged != null) {
+                    val saved = db.withTransaction {
+                        val dao = db.billInfoDao()
+                        if (dao.queryId(merged.id) != merged) return@withTransaction false
+                        dao.update(finalBill)
+                        billInfo.groupId = merged.id
+                        billInfo.state = if (merged.state == BillState.Synced) BillState.Synced else BillState.Edited
+                        billInfo.money = billInfo.money.roundAmount()
+                        billInfo.fee = billInfo.fee.roundAmount()
+                        dao.update(billInfo)
+                        true
+                    }
+                    if (!saved) return@withLock db.billInfoDao().queryId(merged.id)
                 } else {
                     billInfo.state = BillState.Wait2Edit
+                    db.billInfoDao().update(finalBill)
                 }
                 // 拉起悬浮窗（仅外部数据）
                 if (!analysisParams.fromAppData) startAutoPanel(billInfo, parentBill)
@@ -439,9 +445,9 @@ class BillService(
                     } to null
                 }
             },
-            onFailure = { e ->
-                ServerLog.e("AI analysis failed", e)
-                null to (e.message ?: "Unknown error")
+            onFailure = {
+                ServerLog.e("AI analysis failed")
+                null to "AI bill recognition failed"
             }
         )
     }
@@ -482,7 +488,7 @@ class BillService(
                     runCatchingExceptCancel {
                         time = DateUtils.toEpochMillis(timeText)
                     }.onFailure {
-                        ServerLog.e("Time parse failed, use now", it)
+                        ServerLog.e("Time parse failed, use now")
                         time = System.currentTimeMillis()
                     }
                 }
@@ -717,7 +723,7 @@ internal fun pickRuleCategory(ruleCategory: String, existing: String): String {
  * 2) 保留业务数字特征（如 12306、iPhone15），避免过度清洗导致误伤
  * 3) 与客户端自动记住分类的清洗逻辑保持一致
  */
-internal fun sanitizeCategoryMetaForRule(inputRaw: String): String {
+fun sanitizeCategoryMetaForRule(inputRaw: String): String {
     if (inputRaw.isEmpty()) return inputRaw
     return inputRaw
         // 清理金额格式：¥100.00 / $5.5

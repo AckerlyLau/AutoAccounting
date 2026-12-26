@@ -15,8 +15,11 @@
 
 package org.ezbook.server.ai.tools
 
-import com.google.gson.Gson
 import com.google.gson.JsonParser
+import org.ezbook.server.currency.CurrencyService
+import org.ezbook.server.db.model.CurrencyModel
+import org.ezbook.server.tools.extractJsonObject
+import org.ezbook.server.tools.roundAmount
 import org.ezbook.server.ai.AiManager
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
@@ -26,7 +29,6 @@ import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.tools.DateUtils
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.settings.SettingUtils
-import org.ezbook.server.tools.removeMarkdown
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 class BillTool {
@@ -44,7 +46,7 @@ class BillTool {
 
     /**
      * 执行 AI 账单识别
-     * @return Result.success(bill) 成功，Result.success(null) 未解析到有效账单，Result.failure 时保留 AI 错误信息供上层展示
+     * @return Result.success(bill) 成功，Result.success(null) 未解析到有效账单，Result.failure 仅返回固定提示
      */
     suspend fun execute(
         data: String,
@@ -86,28 +88,42 @@ $rawDataBlock
     ```      
         """.trimIndent()
 
-        return runCatchingExceptCancel {
-            val resp = AiManager.getInstance().request(prompt, user, image = image)
-            val data = resp.getOrThrow()
-
-            val bill = data.removeMarkdown()
-            // 提取 timeText 并转换为时间戳（毫秒）。为空或解析失败则为 0。
-            val json = JsonParser.parseString(bill).asJsonObject
-            val timeText = if (json.has("timeText")) json.get("timeText").asString else ""
-            val parsed =
-                if (timeText.isNotBlank()) kotlin.runCatching { DateUtils.toEpochMillis(timeText) }
-                    .getOrNull() else null
-            val ts = resolveAiBillTime(timeText, parsed, referenceTime)
-
-            val billInfoModel = Gson().fromJson(bill, BillInfoModel::class.java)
-            if (ts > 0) billInfoModel.time = ts
-            if (billInfoModel.money < 0) billInfoModel.money = -billInfoModel.money
-            if (billInfoModel.money == 0.0) return@runCatchingExceptCancel null
-            billInfoModel
-        }.onFailure {
-            ServerLog.e("AI分析结果解析失败", it)
+        val result = runCatchingExceptCancel {
+            val raw = AiManager.getInstance().request(prompt, user, image = image).getOrThrow()
+            parseAiBill(raw, referenceTime)
         }
+        if (result.isSuccess) return result
+        ServerLog.e("AI bill recognition failed")
+        return Result.failure(IllegalStateException("AI bill recognition failed"))
     }
+}
+
+/** 只读取识账字段。模型不能通过 JSON 指定本地 ID、分组、同步状态或自动保存。 */
+internal suspend fun parseAiBill(
+    raw: String,
+    referenceTime: Long,
+    rate: suspend (String, String) -> CurrencyModel = CurrencyService::buildCurrencyModel,
+): BillInfoModel? {
+    val json = JsonParser.parseString(extractJsonObject(raw) ?: return null).asJsonObject
+    fun field(key: String) = json[key]?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+    fun text(key: String) = field(key)?.takeIf { it.isString }?.asString.orEmpty()
+    fun amount(key: String) = field(key)?.asString?.toDoubleOrNull()?.takeIf { it.isFinite() }?.roundAmount()
+    val value = amount("money")?.takeUnless { it == 0.0 } ?: return null
+    val timeText = text("timeText")
+    val parsed = timeText.takeIf { it.isNotBlank() }?.let { runCatching { DateUtils.toEpochMillis(it) }.getOrNull() }
+    val code = text("currency").trim().uppercase().takeIf { it.matches(Regex("[A-Z]{3}")) } ?: "CNY"
+    val base = SettingUtils.baseCurrency().trim().uppercase()
+    val currency = if (SettingUtils.featureMultiCurrency()) rate(code, base)
+        else CurrencyModel(code, base, 1.0, System.currentTimeMillis())
+    return BillInfoModel(
+        type = BillType.entries.find { it.name == text("type") } ?: BillType.Expend,
+        money = kotlin.math.abs(value), fee = amount("fee") ?: 0.0,
+        time = resolveAiBillTime(timeText, parsed, referenceTime), currency = currency.toJson(),
+        shopName = text("shopName"), shopItem = text("shopItem"), cateName = text("cateName"),
+        accountNameFrom = text("accountNameFrom"), accountNameTo = text("accountNameTo"),
+        channel = text("channel"), remark = text("remark"),
+        bookName = text("bookName").ifBlank { "默认账本" },
+    )
 }
 
 private fun formatReferenceTime(t: Long): String =

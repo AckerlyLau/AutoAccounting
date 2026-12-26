@@ -58,10 +58,10 @@ interface ExternalBillDao {
     @Query("""
         DELETE FROM external_bill WHERE time < :cutoffTime
           AND reviewState NOT IN ('pending','duplicate_suspected')
-          AND remoteId NOT IN (SELECT targetRemoteId FROM refund_match WHERE status!='undone')
+          AND remoteId NOT IN (SELECT targetRemoteId FROM refund_match WHERE (status IN ('confirmed','applied') OR (status='failed' AND writeLogIdsJson!='[]')))
           AND remoteId NOT IN (
               SELECT remoteBillId FROM mcp_write_audit WHERE undone=0 AND localBillId>0
-              AND localBillId IN (SELECT localBillId FROM refund_match WHERE status!='undone')
+              AND localBillId IN (SELECT localBillId FROM refund_match WHERE (status IN ('confirmed','applied') OR (status='failed' AND writeLogIdsJson!='[]')))
           )
     """)
     suspend fun deleteExpired(cutoffTime: Long): Int

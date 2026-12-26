@@ -19,10 +19,21 @@ interface RefundMatchDao {
 
     @Query("""
         SELECT EXISTS(SELECT 1 FROM refund_match WHERE
-            ((:localId>0 AND localBillId=:localId) OR (:remoteId!='' AND targetRemoteId=:remoteId))
+            ((:localId>0 AND localBillId=:localId) OR (:remoteId!='' AND
+               (targetRemoteId=:remoteId OR localBillId IN (
+                   SELECT a.localBillId FROM mcp_write_audit a
+                   WHERE a.undone=0 AND a.localBillId>0 AND a.remoteBillId=:remoteId
+               ))))
             AND (status IN ('confirmed','applied') OR (status='failed' AND writeLogIdsJson!='[]')))
     """)
     suspend fun hasActiveLink(localId: Long, remoteId: String): Boolean
+
+    @Query("""
+        DELETE FROM refund_match WHERE status='suggested' AND writeLogIdsJson='[]'
+          AND MAX(updatedAt, createdAt) < :cutoff
+          AND NOT EXISTS (SELECT 1 FROM BillInfoModel b WHERE b.id=refund_match.localBillId)
+    """)
+    suspend fun deleteOrphanSuggestions(cutoff: Long): Int
 
     @Query("SELECT * FROM refund_match WHERE status=:status ORDER BY id DESC")
     suspend fun byStatus(status: String): List<RefundMatchModel>

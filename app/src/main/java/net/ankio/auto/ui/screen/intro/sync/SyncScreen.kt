@@ -70,7 +70,7 @@ fun SyncScreen(
     onNext: () -> Unit,
     syncVm: SyncViewModel = viewModel()
 ) {
-    DisposableEffect(Unit) {
+    DisposableEffect(syncVm.syncSupported.value) {
         syncVm.startPolling()
         onDispose { syncVm.stopPolling() }
     }
@@ -78,7 +78,7 @@ fun SyncScreen(
     val syncState by syncVm.syncState
 
     SyncScreenContent(
-        syncSupported = syncVm.syncSupported,
+        syncSupported = syncVm.syncSupported.value,
         syncState = syncState,
         appName = syncVm.appName,
         onBack = onBack,

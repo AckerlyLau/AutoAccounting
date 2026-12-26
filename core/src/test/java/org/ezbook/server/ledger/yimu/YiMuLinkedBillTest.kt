@@ -446,4 +446,33 @@ class YiMuLinkedBillTest : CoreTestBase() {
         val error = runCatching { McpJsonRpc.toolData(failure) }.exceptionOrNull() as McpException
         assertEquals(ToolFailure.OTHER, error.toolFailure)
     }
+
+    @Test fun exclusionCanBeSetClearedAndUndone() = scenario {
+        assertTrue(sync().success)
+        for (value in listOf(true, false)) {
+            val row = bill.copy(flag = if (value) BillInfoModel.FLAG_NOT_COUNT else 0)
+            assertTrue(sync(row).success)
+            assertEquals(value, last("update_bill")["is_excluded"].asBoolean)
+            assertEquals(value, mirror()!!.isExcluded)
+        }
+        YiMuMcpAPI.undo(config(), receipt()!!.writeLogId)
+        assertTrue(mirror()!!.isExcluded)
+    }
+
+    @Test fun auditRetainsUndoWithoutFreeTextOrSensitiveAccountData() = scenario {
+        respond = { name, _ -> if (name == "update_bill")
+            """{"write_log_id":"L2","summary":"receipt-body","before":{"remark":"old-private"},"after":{"remark":"new-private"}}""" else null }
+        assertTrue(sync().success)
+        assertTrue(sync(edited.copy(tags = bill.tags)).success)
+        val row = db.mcpWriteAuditDao().find("L2")!!
+        val text = row.summary + row.beforeJson + row.afterJson
+        for (piece in listOf("receipt-body", "old-private", "new-private", "原账户", "新账户", "原备注", "新备注")) {
+            assertFalse(text.contains(piece))
+        }
+        assertNull(AuditSnapshot.open(row.beforeJson, "other", row.remoteBillId, true))
+        assertEquals("old-private", AuditSnapshot.open(row.beforeJson, "L2", row.remoteBillId, true)!!.str("remark"))
+        assertEquals("legacy", AuditSnapshot.open("""{"remark":"legacy"}""", "old", "old", true)!!.str("remark"))
+        YiMuMcpAPI.undo(config(), "L2")
+        assertEquals("old-private", mirror()!!.remark)
+    }
 }

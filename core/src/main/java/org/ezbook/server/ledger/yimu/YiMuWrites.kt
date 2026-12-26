@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.ledger.ReceiptIdFilter
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.McpHttpClient
 import org.ezbook.server.ledger.mcp.McpJsonRpc
@@ -20,9 +21,13 @@ import org.ezbook.server.ledger.mcp.invalidResponse
 abstract class YiMuWrites internal constructor(
     private val transport: McpHttpClient,
     private val isCurrent: (suspend () -> Boolean)?,
+    private val filter: ReceiptIdFilter?,
 ) {
     internal companion object {
         private val lock = Mutex()
+        private val receiptFormat = Regex("[A-Za-z0-9_.-]{1,128}")
+        private val textFields = listOf("remark", "account", "from_account", "to_account",
+            "book", "category", "sub_category")
 
         // MCP 和 URI 共用这把锁。切换至 URI 或重新保存时，必须先核对上一次未完成的回执。
         suspend fun <T> guardedWrite(localBillId: Long, block: suspend () -> T): T = lock.withLock {
@@ -91,7 +96,7 @@ abstract class YiMuWrites internal constructor(
     private fun receiptIds(data: JsonElement, params: JsonObject): List<String> {
         fun id(value: JsonElement?): String {
             if (value == null || !value.isJsonPrimitive || value.asJsonPrimitive.isBoolean) return ""
-            return value.asString.trim().takeIf { transport.redact(it) == it }.orEmpty()
+            return value.asString.trim()
         }
 
         val arrays = listOf("bill_ids", "remoteIds", "ids", "bills", "results", "data")
@@ -120,19 +125,16 @@ abstract class YiMuWrites internal constructor(
     private fun result(data: JsonElement, params: JsonObject): WriteResult {
         val logId = data.field("write_log_id", "writeLogId")?.takeIf {
             it.isJsonPrimitive && !it.asJsonPrimitive.isBoolean
-        }?.asString?.trim() ?: invalidResponse()
-        if (logId.isBlank() || transport.redact(logId) != logId) invalidResponse()
+        }?.asString?.trim().orEmpty()
+        // 没有有效日志编号时，仍须经过 write 的核对分支，不能在写入核对记录前抛出。
         // 单笔编辑、删除与标签操作的目标由请求确定，响应中的通用 id 可能是日志 ID。
         val ids = when {
             params.has("ids") -> params.items("ids").map { it.asString }
             params.has("id") -> listOf(params.str("id"))
             else -> receiptIds(data, params)
         }
-        val summary = data.str("summary", "message").ifBlank {
-            listOf(params.str("amount"), params.str("category"), params.str("remark")).filter(String::isNotBlank).joinToString(" ")
-        }
         return WriteResult(
-            logId, ids.firstOrNull().orEmpty(), transport.redact(summary),
+            logId, ids.firstOrNull().orEmpty(), "",
             transport.auditJson(data.field("before", "before_summary")),
             transport.auditJson(data.field("after", "after_summary") ?: params), ids,
         )
@@ -145,11 +147,28 @@ abstract class YiMuWrites internal constructor(
         val snapshot = if (action == "set_bill_tags") args("tags" to row.tagNames()) else args(
             "type" to row.type, "category" to row.category, "sub_category" to row.subCategory,
             "amount" to row.money, "time" to row.time, "account" to row.account,
-            "book" to row.bookName, "remark" to row.remark,
+            "book" to row.bookName, "remark" to row.remark, "is_excluded" to row.isExcluded,
         )
         val fields = runCatching { JsonParser.parseString(remote).asJsonObject }.getOrNull()
         fields?.entrySet()?.forEach { (key, value) -> if (!value.isJsonNull) snapshot.add(key, value) }
         return transport.auditJson(snapshot)
+    }
+
+    /** 回执编号也可能被服务端填入整段备注。不能靠隐藏界面或仅在日志里遮盖来保护审计。 */
+    private fun trustedId(value: String, inputs: List<JsonElement>): Boolean {
+        if (!receiptFormat.matches(value) || value.none(Char::isLetterOrDigit) ||
+            value.lowercase() in setOf("null", "undefined", "true", "false", "nan", "infinity") ||
+            value.contains("authorization", true) ||
+            value.contains("bearer", true) || transport.redact(value) != value || filter?.echoesText(value) == true) {
+            return false
+        }
+        return inputs.none { bill ->
+            textFields.any { ReceiptIdFilter.echoes(value, bill.str(it)) } ||
+                listOf("tags", "add", "remove").any { key ->
+                    bill.field(key)?.takeIf { it.isJsonArray }?.asJsonArray
+                        ?.any { it.isJsonPrimitive && ReceiptIdFilter.echoes(value, it.asString) } == true
+                }
+        }
     }
 
     private suspend fun write(
@@ -174,6 +193,18 @@ abstract class YiMuWrites internal constructor(
             val ids = result.remoteIds
             val complete = ids.isNotEmpty() && ids.none(String::isBlank) &&
                 ids.distinct().size == ids.size && (inputs.isEmpty() || ids.size == inputs.size)
+            val fields = inputs.ifEmpty { listOf(params) }
+            val logTrusted = trustedId(result.writeLogId, fields)
+            val billsTrusted = ids.all { it.isBlank() || trustedId(it, fields) }
+            if (!logTrusted || !billsTrusted) {
+                // 保留可撤销的真实凭证或本地核对入口，不存可疑编号，不把回显作为镜像主键。
+                val log = McpAuditService.requireReview(localBillId, action, result.writeLogId.takeIf { logTrusted })
+                if (complete && (action == "add_bill" || action == "add_transfer")) {
+                    return@withContext WriteResult(log, if (billsTrusted) result.remoteId else "",
+                        "", "", "", emptyList(), needsReview = true)
+                }
+                throw McpException(McpException.Kind.AUDIT, "一木写入凭证异常，请先核对写入记录")
+            }
             try {
                 db.withTransaction {
                     // 已收到写入日志却缺少账单 ID 时，仅保留可撤销凭证，不猜测账单映射。
@@ -184,12 +215,15 @@ abstract class YiMuWrites internal constructor(
                     repeat(count) { index ->
                         val id = if (complete) ids[index] else ""
                         val input = inputs.getOrNull(index)
+                        val before = if (action == "update_bill" || action == "set_bill_tags")
+                            editSnapshot(action, previous, result.beforeJson) else "***"
+                        val after = if (complete && action == "add_bills" && input != null && data.field("after") == null)
+                            transport.auditJson(input) else editSnapshot(action, mirror, result.afterJson)
                         db.mcpWriteAuditDao().insert(McpWriteAuditModel(
                             writeLogId = result.writeLogId, remoteBillId = id, localBillId = localBillId,
-                            action = action, summary = result.summary,
-                            beforeJson = editSnapshot(action, previous, result.beforeJson),
-                            afterJson = if (complete && action == "add_bills" && input != null && data.field("after") == null)
-                                transport.auditJson(input) else editSnapshot(action, mirror, result.afterJson), createdAt = now,
+                            action = action, createdAt = now,
+                            beforeJson = AuditSnapshot.seal(before, result.writeLogId, id, before = true),
+                            afterJson = AuditSnapshot.seal(after, result.writeLogId, id, before = false),
                         ))
                         if (input != null && id.isNotBlank()) {
                             val row = input.bill()
@@ -208,7 +242,7 @@ abstract class YiMuWrites internal constructor(
             if (!complete) {
                 throw McpException(McpException.Kind.AUDIT, "一木未完整确认本次写入，请查看撤销记录并核对账单")
             }
-            result
+            result.copy(beforeJson = "", afterJson = "")
         }
     }
 
@@ -219,7 +253,12 @@ abstract class YiMuWrites internal constructor(
         if (db.refundMatchDao().hasActiveLink(row.localBillId, row.remoteBillId)) return
         val dao = db.externalBillDao()
         val current = dao.find("yimu_mcp", row.remoteBillId) ?: return
-        val before = runCatching { JsonParser.parseString(row.beforeJson).asJsonObject }.getOrNull() ?: return
+        val before = AuditSnapshot.open(row.beforeJson, row.writeLogId, row.remoteBillId, before = true)
+        if (before == null) {
+            // 丢失密钥时不能把已撤销的修改继续当作真值。
+            if (row.beforeJson.startsWith("***")) dao.delete("yimu_mcp", row.remoteBillId)
+            return
+        }
         val original = before.bill()
         if (row.action == "set_bill_tags") {
             if (before.field("tags") != null) dao.update(current.copy(tagsJson = original.tagsJson))
@@ -234,6 +273,7 @@ abstract class YiMuWrites internal constructor(
             category = field("category", current.category), subCategory = field("sub_category", current.subCategory),
             bookName = field("book", current.bookName), account = field("account", current.account),
             remark = field("remark", current.remark),
+            isExcluded = if (before.field("is_excluded") != null) original.isExcluded else current.isExcluded,
         ).withFingerprint())
     }
 
@@ -241,6 +281,9 @@ abstract class YiMuWrites internal constructor(
 
     internal suspend fun undoWrites(ids: List<String>) = lock.withLock {
         require(ids.isNotEmpty() && ids.none(String::isBlank))
+        if (ids.any(McpAuditService::requiresManualReview)) {
+            throw McpException(McpException.Kind.AUDIT, "未收到写入回执，请在一木核对后手动解除关联")
+        }
         val db = Db.get()
         val audits = db.mcpWriteAuditDao()
         for (id in ids.asReversed().distinct()) {

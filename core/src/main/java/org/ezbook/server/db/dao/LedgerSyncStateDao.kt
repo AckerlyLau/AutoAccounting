@@ -11,6 +11,9 @@ interface LedgerSyncStateDao {
     @Query("SELECT * FROM ledger_sync_state WHERE ledgerKey=:key")
     suspend fun get(key: String = "yimu_mcp"): LedgerSyncStateModel?
 
+    @Query("SELECT capabilitiesJson FROM ledger_sync_state WHERE ledgerKey='yimu_mcp'")
+    fun cachedCapabilities(): String?
+
     @Transaction
     suspend fun saveCapabilities(json: String, now: Long) {
         upsert((get() ?: LedgerSyncStateModel()).copy(capabilitiesJson = json, lastError = "", updatedAt = now))

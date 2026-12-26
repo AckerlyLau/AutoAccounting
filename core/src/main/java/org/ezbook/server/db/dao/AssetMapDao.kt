@@ -74,13 +74,21 @@ interface AssetMapDao {
     suspend fun maxSort(): Int?
 
     @Transaction
-    suspend fun put(data: AssetsMapModel) {
+    suspend fun put(data: AssetsMapModel): Long {
         // 新增时设置默认排序值为最大值+1，确保新规则排在最后
         if (data.id == 0L && data.sort == 0) {
             data.sort = (maxSort() ?: -1) + 1
         }
         // 依赖 name 唯一索引触发 REPLACE，简化逻辑
-        insert(data)
+        return insert(data)
+    }
+
+    @Transaction
+    suspend fun ensurePlaceholder(rawName: String) {
+        if (query(rawName) == null) put(AssetsMapModel().apply {
+            name = rawName
+            mapName = ""
+        })
     }
 
 }

@@ -58,8 +58,9 @@ class BillApiIntegrationTest : CoreTestBase() {
         assertEquals("报销", TagAPI.getById(tag.id)!!.name)
         assertEquals(listOf("工作"), TagAPI.getGroups())
         TagAPI.batchInsert(listOf(TagModel().apply { name = "x" }, TagModel().apply { name = "y" }))
-        assertEquals(2, TagAPI.list(1, 10).size)
+        assertEquals(3, TagAPI.list(1, 10).size)
+        assertEquals(tag.id, TagAPI.all().single { it.name == "报销" }.id)
         TagAPI.remove(TagAPI.all().first().id)
-        assertEquals(1, TagAPI.count())
+        assertEquals(2, TagAPI.count())
     }
 }

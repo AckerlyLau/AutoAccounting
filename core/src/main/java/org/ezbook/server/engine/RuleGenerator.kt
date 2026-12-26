@@ -91,7 +91,7 @@ object RuleGenerator {
         //注入common.js
         val commonJs = SettingUtils.jsCommon()
 
-        js.append(commonJs)
+        js.appendLine(commonJs)
         // 注入规则
         val jsonArray = JsonArray()
 
@@ -99,7 +99,7 @@ object RuleGenerator {
             val jsonObject = JsonObject()
             jsonObject.addProperty("name", rule.name)
             jsonObject.addProperty("obj", rule.systemRuleName)
-            js.append(rule.js)
+            js.appendLine(rule.js)
             jsonArray.add(jsonObject)
         }
 
@@ -145,7 +145,7 @@ object RuleGenerator {
 
     suspend fun category(): String {
         val categoryCustom = Db.get().categoryRuleDao().loadEnabled().joinToString("\n") {
-            it.js
+            "try {\n${it.js}\n} catch (e) {}"
         }
         val category = SettingUtils.jsCategory()
         //注入common.js
@@ -163,11 +163,12 @@ object RuleGenerator {
                 window.time,
                 window.ruleName
             );
-            if(categoryInfo !== null) { 
-                print(JSON.stringify(categoryInfo));  
-            } else {
+            if (categoryInfo == null) {
                 $category
-                print(JSON.stringify(category.get(window.money, window.type, window.shopName, window.shopItem, window.time,window.ruleName)));
+                categoryInfo = category.get(window.money, window.type, window.shopName, window.shopItem, window.time, window.ruleName);
+            }
+            if (categoryInfo !== undefined) {
+                print(JSON.stringify(categoryInfo));
             }
         """.trimIndent()
     }

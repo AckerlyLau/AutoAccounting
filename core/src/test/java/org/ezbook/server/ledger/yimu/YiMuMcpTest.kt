@@ -156,7 +156,7 @@ class YiMuMcpTest : CoreTestBase() {
         val transfer = last("add_transfer")
         assertEquals(setOf("from_account", "to_account", "amount", "fee", "time", "remark"), transfer.keySet())
         assertEquals("2026-03-04 05:06", transfer.str("time"))
-        assertEquals(0.5, transfer.number("fee"), 0.0)
+        assertEquals(0.0, transfer.number("fee"), 0.0)
         assertTrue(write(BillType.IncomeRefund).success)
         val refund = last("add_bill")
         assertEquals("income", refund.str("type"))
@@ -347,5 +347,92 @@ class YiMuMcpTest : CoreTestBase() {
         assertEquals(200.0, c.getBudget(YearMonth.of(2026, 1)).total, 0.0)
         assertEquals(5.0, c.comparePeriods(p, p).current.expense, 0.0)
         assertEquals("A", c.getUpcoming().single().name)
+    }
+
+    @Test fun negativeFeeIsSentAsPositiveAndDiscountIsNotAFee() = scenario {
+        val adapter = YiMuAdapter { config() }
+        for ((index, fee) in listOf(-1.75, 2.50, 0.0).withIndex()) {
+            assertTrue(adapter.syncBill(local.copy(id = 50L + index, fee = fee, type = BillType.Transfer), options) { false }.success)
+            val payload = last("add_transfer")
+            assertEquals(if (fee < 0) -fee else 0.0, payload.number("fee"), 0.0)
+            assertFalse(payload.has("book"))
+        }
+    }
+
+    @Test fun connectionReusesSessionAndColdCapabilitiesRespectTheLiveFlags() = scenario {
+        val base = config()
+        val readOnly = base.copy(refundCategory = "changed", reviewMode = "off", silentWrite = false, fallbackUri = false)
+        YiMuMcpAPI.probe(base)
+        val client = YiMuConnection.client(base)
+        assertSame(client, YiMuConnection.client(readOnly))
+        YiMuConnection.client(readOnly).ping()
+        assertEquals(1, methods.count { it == "initialize" })
+        assertNotSame(client, YiMuConnection.client(base.copy(token = "other")))
+        assertFalse(YiMuConnection.capabilities(base.copy(token = "other")).supportsCatalogSync)
+        val fresh = YiMuConnection.client(readOnly, reconnect = true)
+        assertNull(fresh.capabilities)
+        val restored = YiMuConnection.capabilities(readOnly)
+        assertTrue(restored.supportsCatalogSync && restored.supportsBillQuery)
+        assertFalse(restored.supportsSilentWrite)
+        assertTrue(YiMuConnection.capabilities(base).supportsSilentWrite)
+        assertFalse(YiMuConnection.capabilities(base.copy(enabled = false)).supportsCatalogSync)
+        assertFalse(db.ledgerSyncStateDao().get()!!.capabilitiesJson.contains(base.token))
+        db.ledgerSyncStateDao().saveCapabilities("""{"supportsCatalogSync":true}""", 1)
+        assertTrue(YiMuConnection.capabilities(base).supportsCatalogSync)
+        db.ledgerSyncStateDao().saveCapabilities("invalid", 2)
+        assertFalse(YiMuConnection.capabilities(base).supportsCatalogSync)
+    }
+
+    @Test fun taintedBatchAndTransferIdsKeepOnlySafeReviewHandles() = scenario {
+        val c = YiMuMcpClient(config())
+        val note = "PrivateMemoQ90"
+        val account = "AccountQ80"
+        val batch = listOf(bill, bill.copy(remark = note))
+        nextToolResponse = """{"write_log_id":"ok-1","bill_ids":["b1","$note"]}"""
+        val failure = runCatching { c.addBills(batch, 20) }.exceptionOrNull()
+        assertTrue(failure is McpException && failure.kind == McpException.Kind.AUDIT)
+        assertTrue(db.mcpWriteAuditDao().hasUnconfirmedAdd(20))
+        assertFalse(note in McpAuditService.list().toString())
+        assertEquals(0, db.externalBillDao().count())
+        c.undoWrite("ok-1")
+        assertFalse(db.mcpWriteAuditDao().hasUnconfirmedAdd(20))
+
+        nextToolResponse = """{"write_log_id":"prefix_$account","bill_id":"F2"}"""
+        val result = YiMuAdapter { config() }.syncBill(
+            local.copy(id = 21, type = BillType.Transfer, accountNameTo = account), options,
+        ) { error("unexpected fallback") }
+        assertTrue(!result.success && result.needsReview)
+        val review = db.mcpWriteAuditDao().byLocalBill(21).single()
+        assertFalse(account in review.toString() + result)
+        assertTrue(McpAuditService.requiresManualReview(review.writeLogId))
+        assertTrue(db.mcpWriteAuditDao().hasUnconfirmedAdd(21))
+        assertTrue(runCatching { c.undoWrite(review.writeLogId) }.isFailure)
+        McpAuditService.dismiss(review.writeLogId)
+        assertFalse(db.mcpWriteAuditDao().hasUnconfirmedAdd(21))
+        assertEquals(3, calls.size)
+    }
+
+    @Test fun acceptedAddsWithUnusableLogIdsCannotReplayAcrossChannels() = scenario {
+        var cfg = config()
+        val adapter = YiMuAdapter { cfg }
+        val malformed = listOf(null, " ", true, listOf("X"), mapOf("id" to "ignored"), "null")
+        for ((i, field) in malformed.withIndex()) {
+            val model = local.copy(id = 400L + i, type = if (i % 2 == 0) BillType.Expend else BillType.Transfer)
+            cfg = config()
+            nextToolResponse = args("success" to true, "bill_id" to "approved-$i", "write_log_id" to field).toString()
+            suspend fun save() = adapter.syncBill(model, options) { error("unsafe URI retry") }
+            val original = save()
+            assertTrue(!original.success && original.needsReview)
+            val row = db.mcpWriteAuditDao().byLocalBill(model.id).single()
+            assertTrue(McpAuditService.requiresManualReview(row.writeLogId))
+            assertTrue(db.mcpWriteAuditDao().hasUnconfirmedAdd(model.id))
+            assertFalse(save().success)
+            cfg = cfg.copy(enabled = false)
+            assertFalse(save().success)
+            assertEquals(i + 1, calls.size)
+            McpAuditService.dismiss(row.writeLogId)
+            assertFalse(db.mcpWriteAuditDao().hasUnconfirmedAdd(model.id))
+        }
+        assertEquals(0, db.externalBillDao().count())
     }
 }

@@ -146,7 +146,9 @@ internal object YiMuSpreadsheet {
                     "si" -> if (shared) yield(listOf(text.toString()))
                     "c" -> {
                         while (row.size <= column) row.add("")
-                        row[column] = if (type == "s") strings[text.toString().trim().toInt()] else text.toString()
+                        row[column] = if (type == "s") {
+                            text.toString().trim().toIntOrNull()?.let(strings::getOrNull).orEmpty()
+                        } else text.toString()
                     }
                     "row" -> if (!shared) yield(row)
                 }

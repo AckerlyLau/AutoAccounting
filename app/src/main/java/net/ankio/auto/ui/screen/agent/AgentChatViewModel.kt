@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.flowOn
@@ -67,9 +68,8 @@ internal class AgentChatViewModel : ViewModel() {
     }
 
     fun stop() {
+        // 上游流关闭并完成取消后，才允许新一轮发送。
         generation?.cancel()
-        generation = null
-        running = false
     }
 
     fun clear() {
@@ -89,7 +89,7 @@ internal class AgentChatViewModel : ViewModel() {
         if (turns.size >= 40) turns.removeAt(0)
         turns += turn
         running = true
-        generation = viewModelScope.launch {
+        generation = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val loop = AgentLoop(AgentSettings.client(), AgentToolRegistry(yimuConfig = PrefManager::yimuConfig))
                 loop.run(turn.question, previous).flowOn(Dispatchers.IO).collect { event ->
@@ -115,9 +115,11 @@ internal class AgentChatViewModel : ViewModel() {
                 turn.error = R.string.agent_connection_error
             } finally {
                 turn.tool = ""
-                if (turns.lastOrNull() === turn) running = false
+                generation = null
+                running = false
             }
         }
+        generation?.start()
     }
 
     private fun transaction(block: suspend () -> Unit) {

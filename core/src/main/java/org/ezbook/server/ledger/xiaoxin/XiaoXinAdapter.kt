@@ -96,7 +96,8 @@ class XiaoXinAdapter : ExternalLedger {
         when (type) {
             "支出" -> {
                 if (parent.isNotEmpty()) params["parent"] = parent
-                params["child"] = child.ifEmpty { "其他支出" }
+                if (child.isNotEmpty()) params["child"] = child
+                else if (parent.isEmpty()) params["child"] = "其他支出"
             }
 
             "收入" -> {
@@ -116,7 +117,13 @@ class XiaoXinAdapter : ExternalLedger {
             }
 
             "借贷" -> {
-                params["child"] = child.ifEmpty { "借入" }
+                params["child"] = when (billInfoModel.type) {
+                    BillType.ExpendLending -> "借出"
+                    BillType.IncomeLending -> "借入"
+                    BillType.ExpendRepayment -> "还款"
+                    BillType.IncomeRepayment -> "收款"
+                    else -> error("借贷类型无效")
+                }
                 if (billInfoModel.accountNameTo.isNotEmpty()) {
                     params["account2"] = billInfoModel.accountNameTo
                 }

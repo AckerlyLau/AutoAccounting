@@ -15,6 +15,7 @@
 
 package org.ezbook.server.analysis
 
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.*
 
@@ -53,7 +54,9 @@ object DuplicateDetector {
         // 查找并处理重复账单
         return potentialDuplicates
             .find { bill ->
-                bill.id != billInfoModel.id && isDuplicate(billInfoModel, bill)
+                bill.id != billInfoModel.id &&
+                    (bill.type != BillType.Transfer || !BillMerger.isUserLocked(bill)) &&
+                    isDuplicate(billInfoModel, bill)
             }
             ?.also { parentBill ->
                 ServerLog.d("去重：命中父账单 parentId=${parentBill.id}, currentId=${billInfoModel.id}")
@@ -92,7 +95,14 @@ object DuplicateDetector {
     internal fun isDuplicate(bill1: BillInfoModel, bill2: BillInfoModel): Boolean {
         ServerLog.d("重复判断开始：id1=${bill1.id}, id2=${bill2.id}")
 
-        // 规则1：时间完全相同 → 一定是重复
+        // 两笔转账即使同一分钟、同额、同商户，也必须有不同渠道的佐证。
+        if (bill1.type == BillType.Transfer && bill2.type == BillType.Transfer) {
+            if (bill1.channel.isBlank() || bill2.channel.isBlank() || sharesChannel(bill1.channel, bill2.channel) ||
+                !compatibleAccount(bill1.accountNameFrom, bill2.accountNameFrom) ||
+                !compatibleAccount(bill1.accountNameTo, bill2.accountNameTo)) return false
+        }
+
+        // 同一时间按渠道和附加信号判断
         if (bill1.time == bill2.time && sharesChannel(bill1.channel, bill2.channel)) {
             // 同渠道同时间：短信/通知时间常仅精确到分钟，入口已按事件身份去掉真实重复投递，
             // 这里仅在商户与账户等附加信号都一致时才合并；信号不足视为「不确定」，不合并。
@@ -145,7 +155,7 @@ object DuplicateDetector {
     /** 账户兼容：任一为空视为兼容；卡尾号（括号内数字）不同则不兼容 */
     internal fun compatibleAccount(a: String, b: String): Boolean {
         if (a.isBlank() || b.isBlank()) return true
-        val tail = Regex("(\\d{3,4})\\)?\\s*$")
+        val tail = Regex("(\\d{3,4})[)）]?\\s*$")
         val ta = tail.find(a)?.groupValues?.get(1)
         val tb = tail.find(b)?.groupValues?.get(1)
         return ta == null || tb == null || ta == tb

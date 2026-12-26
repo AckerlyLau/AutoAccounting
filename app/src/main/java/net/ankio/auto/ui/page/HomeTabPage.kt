@@ -27,7 +27,9 @@ import net.ankio.auto.ui.screen.home.home.cards.recent.recentBills
 import net.ankio.auto.ui.screen.home.home.cards.recent.RecentBillsCard
 import org.ezbook.server.ledger.yimu.LedgerBillView
 import org.ezbook.server.tools.runCatchingExceptCancel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -121,6 +123,9 @@ class HomeTabPage : ComposePage() {
                     .getOrDefault(LedgerBillView(emptyList()))
             }
             val adapter = remember(tick) { AppAdapterManager.adapter() }
+            val canSync by produceState(false, adapter, tick) {
+                value = withContext(Dispatchers.IO) { adapter.supportSyncAssets() }
+            }
             val icon = remember(tick, adapter.pkg) { AppUtils.get(adapter.pkg)?.icon?.toBitmap()?.asImageBitmap() }
             val actions = remember(tick) { homeActions(PrefManager.featureMultiBook, PrefManager.featureAssetManage, PrefManager.featureTag) }
             HomeSection(stringResource(R.string.home_section_shortcuts),
@@ -163,7 +168,7 @@ class HomeTabPage : ComposePage() {
             }
             HomeSection(stringResource(R.string.home_section_book_app)) {
                 BookAppCard(
-                    adapter.name, adapter.pkg, icon, adapter.supportSyncAssets(),
+                    adapter.name, adapter.pkg, icon, canSync,
                     onAppClick = { BaseSheetDialog.create<AppDialog>(requireContext()).setOnClose { resumeTick++ }.show() },
                     onSync = { if (!syncing) confirmSync = true },
                 )

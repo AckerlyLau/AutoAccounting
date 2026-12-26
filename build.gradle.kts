@@ -40,7 +40,16 @@ val enableCoverage = providers.gradleProperty("coverage").isPresent ||
 val coverageModules = listOf(":app", ":core", ":ocr", ":tap", ":theme")
 subprojects {
     tasks.withType<Test>().configureEach {
-        maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+        maxParallelForks = providers.gradleProperty("testMaxParallelForks")
+            .map { it.toInt().coerceAtLeast(1) }
+            .getOrElse((Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4))
+        forkEvery = 30L
+        testLogging {
+            events("failed")
+            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            showStackTraces = true
+            showExceptions = true
+        }
         jvmArgs(
             "-Xmx2g",
             "-XX:+UseParallelGC",

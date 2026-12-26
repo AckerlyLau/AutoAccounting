@@ -29,6 +29,7 @@ import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.ledger.yimu.McpAuditService
 import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.refund.writeIds
 import java.time.Instant
@@ -95,11 +96,7 @@ class McpAuditPage : ComposePage() {
                         })
                         ThemeText("${title(row)} · $state", text.title2, colors.onSurface)
                         ThemeText(format.format(Instant.ofEpochMilli(row.createdAt)), text.body1, colors.onSurface)
-                        if (row.summary.isNotBlank()) ThemeText(row.summary, text.body1, colors.onSurface)
-                        listOf(R.string.yimu_before to row.beforeJson, R.string.yimu_after to row.afterJson)
-                            .filter { it.second.isNotBlank() }.forEach { (label, detail) ->
-                                ThemeText("${getString(label)}\n$detail", text.body1, colors.onSurface)
-                            }
+                        // 兼容旧记录，列表只展示操作、状态和时间，不展示自由文本或回滚快照。
                         val refund = snapshot.refunds[row.writeLogId]
                         if (refund != null) {
                             ThemeText(getString(R.string.yimu_refund_steps, refund.refundAmount, refund.writeIds().size),
@@ -109,7 +106,9 @@ class McpAuditPage : ComposePage() {
                         }
                         val needsFinalization = refund != null && refund.status != "undone"
                         if ((!row.undone || needsFinalization) && row.writeLogId.isNotEmpty()) {
-                            ThemeSecondaryButton({ unlink = false; target = row },
+                            val manual = (refund?.writeIds() ?: listOf(row.writeLogId))
+                                .any(McpAuditService::requiresManualReview)
+                            if (!manual) ThemeSecondaryButton({ unlink = false; target = row },
                                 getString(if (refund != null) R.string.yimu_undo_refund else R.string.yimu_undo), enabled = !busy)
                             ThemeSecondaryButton({ unlink = true; target = row },
                                 getString(R.string.yimu_dismiss), enabled = !busy)

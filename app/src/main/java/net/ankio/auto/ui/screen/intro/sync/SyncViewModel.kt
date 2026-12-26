@@ -18,6 +18,8 @@ package net.ankio.auto.ui.screen.intro.sync
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -32,7 +34,13 @@ enum class SyncState { NOT_SYNCED, SYNCED }
 class SyncViewModel : ViewModel() {
 
     /** 当前记账应用是否支持资产同步 */
-    val syncSupported: Boolean = AppAdapterManager.adapter().supportSyncAssets()
+    val syncSupported = mutableStateOf(false)
+
+    init {
+        viewModelScope.launch {
+            syncSupported.value = withContext(Dispatchers.IO) { AppAdapterManager.adapter().supportSyncAssets() }
+        }
+    }
 
     /** 当前记账应用名称（不支持同步时用于提示） */
     val appName: String = AppAdapterManager.adapter().name
@@ -44,7 +52,7 @@ class SyncViewModel : ViewModel() {
 
     /** 开始轮询同步状态（支持同步时调用），超时后自动停止 */
     fun startPolling() {
-        if (!syncSupported) return
+        if (!syncSupported.value) return
         pollJob?.cancel()
         pollJob = viewModelScope.launch {
             val startTime = System.currentTimeMillis()
@@ -66,7 +74,7 @@ class SyncViewModel : ViewModel() {
 
     /** 触发同步（调用 adapter.syncAssets） */
     fun triggerSync() {
-        if (!syncSupported) return
+        if (!syncSupported.value) return
         viewModelScope.launch {
             stopPolling()
             syncState.value = if (AppAdapterManager.adapter().syncAssets().success) SyncState.SYNCED else SyncState.NOT_SYNCED

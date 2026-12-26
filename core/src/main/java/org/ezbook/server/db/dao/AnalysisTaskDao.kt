@@ -100,7 +100,7 @@ interface AnalysisTaskDao {
     /**
      * 检查是否存在相同时间范围的任务
      */
-    @Query("SELECT COUNT(*) FROM AnalysisTaskModel WHERE startTime = :startTime AND endTime = :endTime")
+    @Query("SELECT COUNT(*) FROM AnalysisTaskModel WHERE startTime = :startTime AND endTime = :endTime AND status IN ('PENDING','PROCESSING')")
     suspend fun countByTimeRange(startTime: Long, endTime: Long): Int
 
     /**

@@ -97,7 +97,22 @@ jobs:
           echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
-        run: ./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest :test:test --no-daemon
+        run: |
+          ./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest :test:test \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:+UseParallelGC -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+            -Pkotlin.daemon.jvmargs="-Xmx2g -XX:+UseParallelGC -XX:MaxMetaspaceSize=768m" \
+            -PtestMaxParallelForks=1 --max-workers=2 --no-daemon
+
+      - name: Upload unit test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-diagnostics-${{ github.run_attempt }}
+          path: |
+            **/build/test-results/
+            **/build/reports/tests/
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Prepare release signing keystore
         id: sign

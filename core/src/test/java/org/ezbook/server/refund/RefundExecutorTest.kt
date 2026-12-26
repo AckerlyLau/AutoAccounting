@@ -10,6 +10,7 @@ import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
+import org.ezbook.server.ledger.yimu.McpAuditService
 import org.ezbook.server.ledger.yimu.mergeRemote
 import org.ezbook.server.ledger.yimu.str
 import org.ezbook.server.testing.CoreTestBase
@@ -205,6 +206,68 @@ class RefundExecutorTest : CoreTestBase() {
             assertEquals(2, launched)
             assertTrue(YiMuMcpAPI.executeRefund(refund.copy(extendData = ""), config).success)
             assertEquals("income", fake.last("add_bill").str("type"))
+        }
+    }
+
+    @Test fun strategyBIncomeWithoutLocalContextCannotEscapeTheActiveRefundGroup() = runBlocking<Unit> {
+        db.externalBillDao().insert(origin)
+        FakeYiMuMcpServer().use { fake ->
+            val cfg = fake.config()
+            assertTrue(YiMuMcpAPI.executeRefund(refund, cfg).success)
+            val row = db.mcpWriteAuditDao().byLocalBill(refund.id).single { it.action == "add_bill" }
+            assertNotEquals(origin.remoteId, row.remoteBillId)
+            val edit = refund.copy(id = -1L, type = BillType.Income)
+            assertTrue(runCatching { YiMuMcpAPI.updateRemoteOnlyBill(cfg, row.remoteBillId, edit, emptyList()) }.isFailure)
+            assertTrue(runCatching { YiMuMcpAPI.deleteRemoteOnlyBill(cfg, row.remoteBillId) }.isFailure)
+            assertEquals(2, fake.calls.size)
+            assertEquals(refund.money, balance(), 0.0)
+            YiMuMcpAPI.dismiss(row.writeLogId)
+            YiMuMcpAPI.deleteRemoteOnlyBill(cfg, row.remoteBillId)
+            assertEquals("delete_bill", fake.calls.last().first)
+        }
+    }
+
+    @Test fun missingIncomeLogFreezesBothStepsUntilManualReview() = runBlocking<Unit> {
+        db.externalBillDao().insert(origin)
+        FakeYiMuMcpServer().use { fake ->
+            val cfg = fake.config()
+            fake.respond = { name, _ ->
+                if (name == "add_bill") """{"success":true,"bill_id":"R2"}""" else null
+            }
+            val answer = YiMuMcpAPI.executeRefund(refund, cfg)
+            assertTrue(!answer.success && answer.needsReview)
+            val failed = YiMuMcpAPI.refundMatches().single()
+            val review = failed.writeIds().single { McpAuditService.requiresManualReview(it) }
+            assertEquals("failed", failed.status)
+            assertEquals(2, failed.writeIds().size)
+            assertTrue(runCatching { YiMuMcpAPI.undoRefundMatch(cfg, failed.id) }.isFailure)
+            assertFalse(YiMuMcpAPI.executeRefund(refund, cfg).success)
+            assertEquals(listOf("set_bill_tags", "add_bill"), fake.calls.map { it.first })
+            McpAuditService.dismiss(review)
+            assertEquals("undone", YiMuMcpAPI.refundMatches().single().status)
+            assertEquals(0.0, balance(), 0.0)
+        }
+    }
+
+    @Test fun refundReceiptCannotEchoOriginalDetailsIntoAnyStep() = runBlocking<Unit> {
+        val note = "OriginalVendorQ72"
+        db.externalBillDao().insert(origin.copy(remark = note))
+        FakeYiMuMcpServer().use { fake ->
+            val cfg = fake.config()
+            for ((i, key) in listOf("write_log_id", "bill_id", "write_log_id").withIndex()) {
+                val step = if (i == 2) "set_bill_tags" else "add_bill"
+                fake.respond = { name, _ ->
+                    if (name != step) null else org.ezbook.server.ledger.yimu.args(
+                        "success" to true, "bill_id" to if (i == 2) origin.remoteId else "R2", "write_log_id" to "new-$i"
+                    ).apply { addProperty(key, note) }.toString()
+                }
+                val answer = YiMuMcpAPI.executeRefund(refund.copy(id = 200L + i), cfg)
+                assertFalse(answer.success)
+                val failed = db.refundMatchDao().byLocalBill(200L + i).single()
+                assertEquals("failed", failed.status)
+                assertFalse(note in failed.writeLogIdsJson + answer + YiMuMcpAPI.audits())
+                McpAuditService.dismiss(failed.writeIds().last())
+            }
         }
     }
 }

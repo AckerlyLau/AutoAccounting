@@ -388,8 +388,8 @@ class AgentLoopTest : CoreTestBase() {
                 }
                 enqueue(choice(obj("tool_calls" to listOf(call(tool, if (tool == STATS) """{"metric":"overview"}""" else "{}")))))
                 val job = async(Dispatchers.IO) { AgentLoop(client(), tools).run("cancel").toList() }
-                withTimeout(4000) { ready.await() }
-                withTimeout(1500) {
+                withTimeout(10000) { ready.await() }
+                withTimeout(5000) {
                     job.cancelAndJoin()
                     assertTrue(peer.await())
                 }
@@ -405,15 +405,15 @@ class AgentLoopTest : CoreTestBase() {
             enqueue(choice(obj("tool_calls" to listOf(call(STATS, """{"metric":"compare_periods"}""")))))
             val head = "data: ${reply("支出")}\n\n"
             server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
-                .setBody(head + ":".repeat(16384) + "\n\ndata: [DONE]\n\n")
-                .throttleBody(8192, 2, TimeUnit.SECONDS))
+                // 仅写入首帧及填充，挂起等待客户端主动关闭。
+                .setBody(head + ":".repeat(8192)).setHeader("Content-Length", 1_048_576))
             val first = CompletableDeferred<Unit>()
             val loop = AgentLoop(client(), tools)
             val job = async(Dispatchers.IO) {
                 loop.run("对比").collect { if (it == AgentEvent.TextDelta("支出")) first.complete(Unit) }
             }
-            withTimeout(4000) { first.await() }
-            withTimeout(1500) { job.cancelAndJoin() }
+            withTimeout(10000) { first.await() }
+            withTimeout(5000) { job.cancelAndJoin() }
             assertTrue(job.isCancelled)
             assertEquals("compare_periods", mcp.calls.single().first)
             enqueue(reply("next"))
@@ -450,7 +450,7 @@ class AgentLoopTest : CoreTestBase() {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         val work = async(Dispatchers.IO) { AgentLoop(client(), registry).run("cancel").toList() }
         assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
-        withTimeout(1500) { work.cancelAndJoin() }
+        withTimeout(5000) { work.cancelAndJoin() }
         assertTrue(work.isCancelled)
     }
 

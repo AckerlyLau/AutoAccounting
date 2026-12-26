@@ -86,6 +86,7 @@ class AnalysisTaskServiceTest : CoreTestBase() {
                 Setting.API_KEY to "test",
                 Setting.API_URI to mock.url("/").toString().trimEnd('/'),
             )))
+            db.billInfoDao().insert(org.ezbook.server.db.model.BillInfoModel(money = 3.0, time = 1L))
             val id = dao.insert(AnalysisTaskModel().apply {
                 title = "本周"
                 startTime = 1
@@ -99,6 +100,33 @@ class AnalysisTaskServiceTest : CoreTestBase() {
             assertEquals(100, task.progress)
             assertEquals(valid, task.resultHtml)
             assertEquals(2, mock.requestCount)
+        }
+    }
+
+    @Test fun restartResolvesInterruptedTasksAndOnlyLiveStatesBlockResubmission() = runBlocking<Unit> {
+        val id = dao.insert(AnalysisTaskModel().apply { startTime = 10; endTime = 20; status = AnalysisTaskStatus.PROCESSING })
+        assertEquals(1, dao.countByTimeRange(10, 20))
+        AnalysisTaskService.resumePendingTasks()
+        assertEquals(AnalysisTaskStatus.FAILED, dao.getById(id)!!.status)
+        assertEquals(0, dao.countByTimeRange(10, 20))
+        dao.updateStatus(id, AnalysisTaskStatus.COMPLETED)
+        assertEquals(0, dao.countByTimeRange(10, 20))
+        dao.updateStatus(id, AnalysisTaskStatus.FAILED)
+        assertNotNull(AnalysisTaskAPI.createTask("again", 10, 20))
+    }
+
+    @Test fun noAiRequestWhenBothTotalsAreEmpty() = runBlocking<Unit> {
+        MockWebServer().use { mock ->
+            mock.start()
+            mock.enqueue(MockResponse().setResponseCode(500))
+            SettingAPI.setBatch(mapOf(Setting.FEATURE_AI_AVAILABLE to "true", Setting.AI_MONTHLY_SUMMARY to "true",
+                Setting.API_PROVIDER to "ChatGPT", Setting.API_MODEL to "test", Setting.API_KEY to "test",
+                Setting.API_URI to mock.url("/").toString().trimEnd('/')))
+            val id = dao.insert(AnalysisTaskModel().apply { startTime = 10; endTime = 20 })
+            AnalysisTaskService.resumePendingTasks()
+            assertEquals(AnalysisTaskStatus.FAILED, dao.getById(id)!!.status)
+            assertEquals("收支数据为空", dao.getById(id)!!.errorMessage)
+            assertEquals(0, mock.requestCount)
         }
     }
 }

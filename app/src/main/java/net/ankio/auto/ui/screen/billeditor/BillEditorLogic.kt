@@ -96,19 +96,16 @@ object BillEditorLogic {
         AccountLayout.PERSON_TO_ACCOUNT -> listOf(b.rawAccountNameTo to b.accountNameTo)
     }.filter { (raw, cur) -> raw.isNotBlank() && cur.isNotBlank() && raw != cur }
 
-    fun sanitizeForRule(input: String): String = if (input.isEmpty()) input else input
-        .replace(Regex("[¥$€£￥]?\\d+\\.?\\d*\\s?[元円]?"), "")
-        .replace(Regex("\\d+"), "")
-        .replace(Regex("[A-Za-z]{6,}"), "")
-        .replace(Regex("[\\s\\-_/]+"), " ")
-        .trim()
-
+    fun sanitizeForRule(input: String): String =
+        org.ezbook.server.analysis.sanitizeCategoryMetaForRule(input)
 
     /** 根据商户/商品自动生成分类规则；无可用关键词返回 null */
     fun autoCategoryRule(b: BillInfoModel): CategoryRuleModel? {
         val shopName = sanitizeForRule(b.shopName.trim())
         val shopItem = sanitizeForRule(b.shopItem.trim())
-        if (shopName.isEmpty() && shopItem.isEmpty()) return null
+        // 跳过空白或过短的纯数字片段，保留 12306 等有完整业务含义的名称。
+        val terms = shopName + shopItem
+        if (terms.isEmpty() || terms.all(Char::isDigit) && terms.length < 4) return null
         val elements = mutableListOf<Map<String, Any>>()
         if (shopName.isNotEmpty()) elements += CategoryRuleCompiler.text("shopName", false, shopName, "商家包含【$shopName】")
         if (shopItem.isNotEmpty()) elements += CategoryRuleCompiler.text("shopItem", false, shopItem, "商品包含【$shopItem】")

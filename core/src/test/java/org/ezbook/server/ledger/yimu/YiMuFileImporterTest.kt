@@ -48,7 +48,7 @@ class YiMuFileImporterTest : CoreTestBase() {
         assertEquals(1, db.externalBillDao().count())
     }
 
-    private fun xlsx(date1904: Boolean = false, split: Boolean = false): ByteArray {
+    private fun xlsx(date1904: Boolean = false, split: Boolean = false, extraCells: String = ""): ByteArray {
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { zip ->
             fun entry(name: String, text: String) {
@@ -78,7 +78,7 @@ class YiMuFileImporterTest : CoreTestBase() {
             }
             entry("xl/worksheets/sheet1.xml", """<worksheet xmlns="$main"><sheetData>
               <row r="1"><c r="A1" t="s"><v>0</v></c>$extra<c r="C1" t="s"><v>1</v></c><c r="D1" t="inlineStr"><is><t>备注</t></is></c></row>
-              <row r="2">$dateCells<c r="C2"><v>13.55</v></c><c r="D2" t="s"><v>2</v></c></row>
+              <row r="2">$dateCells<c r="C2"><v>13.55</v></c><c r="D2" t="s"><v>2</v></c>$extraCells</row>
               </sheetData></worksheet>""")
             entry("xl/sharedStrings.xml", """<sst xmlns="$main"><si><t>日期</t></si><si><t>金额</t></si><si><r><t>早</t></r><r><t>餐</t></r></si><si><t>2024-01-01</t></si></sst>""")
         }
@@ -102,5 +102,11 @@ class YiMuFileImporterTest : CoreTestBase() {
         assertEquals(noon, row.time)
         assertEquals("早餐", row.remark)
         assertEquals(13.55, row.money, 0.0)
+    }
+
+    @Test fun missingAndOutOfRangeSharedStringCellsKeepTheirColumn() {
+        val input = xlsx(extraCells = """<c t="s"/><c t="s"><v>-1</v></c><c t="s"><v>100</v></c><c><v>42</v></c>""")
+        val row = YiMuSpreadsheet.read(input.inputStream()).rows.last()
+        assertEquals(listOf("", "", "", "42"), row.takeLast(4))
     }
 }

@@ -47,7 +47,7 @@ class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
                     val cache = dao.range(start, coveredStart?.minus(1) ?: bill.time)
                     authoritative + cache.filterNot { it.remoteId in knownIds }
                 }
-                val valid = rows.filter { it.time >= start && it.eligible(bill) }.distinctBy { it.remoteId }
+                val valid = rows.filter { it.source == "yimu_mcp" && it.time >= start && it.eligible(bill) }.distinctBy { it.remoteId }
                 val mirrors = valid.map { it.remoteId }.filter { it in knownIds }
                     .chunked(500).flatMap { dao.findRemote(it) }.associateBy { it.remoteId }
                 val selected = valid.mapNotNull { row ->

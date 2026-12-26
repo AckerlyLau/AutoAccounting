@@ -11,8 +11,10 @@ import org.ezbook.server.platform.CoreProcess
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.extractJsonObject
 import org.ezbook.server.tools.runCatchingExceptCancel
+import java.util.concurrent.ConcurrentHashMap
 
 object AnalysisTaskService {
+    private val running = ConcurrentHashMap.newKeySet<Pair<AppDatabase, Long>>()
     private const val TIMEOUT_MS = 30 * 60 * 1000L
 
     data class TaskPage(
@@ -54,10 +56,26 @@ object AnalysisTaskService {
     suspend fun resumePendingTasks(db: AppDatabase = Db.get()) {
         val dao = db.analysisTaskDao()
         dao.markTimeoutTasks(System.currentTimeMillis() - TIMEOUT_MS)
-        dao.getByStatus(AnalysisTaskStatus.PENDING).forEach { executeTask(db, it.id) }
+        val pending = db.withTransaction {
+            dao.getByStatus(AnalysisTaskStatus.PROCESSING).forEach { task ->
+                if ((db to task.id) !in running) finish(db, task.id, error = "分析被中断，请重新发起")
+            }
+            dao.getByStatus(AnalysisTaskStatus.PENDING)
+        }
+        pending.forEach { executeTask(db, it.id) }
     }
 
     private suspend fun executeTask(db: AppDatabase, taskId: Long) {
+        val key = db to taskId
+        if (!running.add(key)) return
+        try {
+            runTask(db, taskId)
+        } finally {
+            running.remove(key)
+        }
+    }
+
+    private suspend fun runTask(db: AppDatabase, taskId: Long) {
         val dao = db.analysisTaskDao()
 
         runCatchingExceptCancel {
@@ -82,7 +100,8 @@ object AnalysisTaskService {
             ServerLog.d("AI分析摘要已生成，ID: $taskId")
 
             if (dataSummary.isEmpty()) {
-                error("AI分析失败: 收支数据为空")
+                finish(db, taskId, error = "收支数据为空")
+                return
             }
 
             dao.updateProgress(taskId, 30)
@@ -103,7 +122,7 @@ object AnalysisTaskService {
 
             val prompt = SettingUtils.aiSummaryPrompt()
             suspend fun request() = AiManager.getInstance().request(prompt, userInput)
-                .getOrElse { error("AI分析失败: ${it.message}") }
+                .getOrElse { error("AI分析失败") }
             val first = request()
             val content = extractJsonObject(first) ?: run {
                 ServerLog.w("AI分析结果不是合法 JSON，重试一次，ID: $taskId")
@@ -112,9 +131,9 @@ object AnalysisTaskService {
             }
             dao.updateProgress(taskId, 90)
             finish(db, taskId, content)
-        }.onFailure { e ->
-            ServerLog.e("执行AI分析任务失败，ID: $taskId", e)
-            finish(db, taskId, error = e.message ?: "未知错误")
+        }.onFailure {
+            ServerLog.e("执行AI分析任务失败，ID: $taskId")
+            finish(db, taskId, error = "AI分析失败，请重试")
         }
     }
 

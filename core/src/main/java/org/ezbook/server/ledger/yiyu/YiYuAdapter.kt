@@ -126,7 +126,8 @@ class YiYuAdapter : ExternalLedger {
             if (fee < 0) addParam("fee", (-fee).toString())
         } else {
             // 收/支可选账户（若存在则带上）
-            addParam("asset1", asset1)
+            val incomeAccount = billInfoModel.type == BillType.IncomeLending || billInfoModel.type == BillType.IncomeRepayment
+            addParam("asset1", if (incomeAccount) asset2.ifEmpty { asset1 } else asset1)
         }
 
         if (params.isNotEmpty()) {

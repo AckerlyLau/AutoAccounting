@@ -69,12 +69,14 @@ object TagAPI {
         .distinct().sortedBy { it != "其他" }
 
     suspend fun batchInsert(tags: List<TagModel>, md5: String = ""): JsonObject =
-        coreCall(response(500, "标签重置失败")) {
+        coreCall(response(500, "标签批量导入失败")) {
             if (tags.isEmpty()) return@coreCall response(400, "标签列表不能为空")
-            val rows = tags.map { tag -> TagModel().apply { name = tag.name; group = tag.group } }
             val db = Db.get()
             val ids = db.withTransaction {
-                dao.deleteAll()
+                val names = dao.list().mapTo(mutableSetOf()) { it.name }
+                val rows = tags.filter { names.add(it.name) }.map { tag ->
+                    TagModel().apply { name = tag.name; group = tag.group }
+                }
                 val inserted = dao.batchInsert(rows)
                 if (md5.isNotEmpty()) db.settingDao().set(Setting.HASH_TAG, md5)
                 inserted

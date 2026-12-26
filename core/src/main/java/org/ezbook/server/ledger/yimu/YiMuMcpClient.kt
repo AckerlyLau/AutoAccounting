@@ -18,12 +18,16 @@ import java.time.YearMonth
 class YiMuMcpClient private constructor(
     private val http: McpHttpClient,
     isCurrent: (suspend () -> Boolean)?,
-) : YiMuWrites(http, isCurrent) {
+    filter: ReceiptIdFilter? = null,
+) : YiMuWrites(http, isCurrent, filter) {
     constructor(http: McpHttpClient) : this(http, null)
 
     /** 复用连接和会话，核对回调只绑定本次同步，不修改共享客户端。 */
     internal fun forSync(isCurrent: (suspend () -> Boolean)?) =
         if (isCurrent == null) this else YiMuMcpClient(http, isCurrent)
+
+    internal fun forSync(isCurrent: (suspend () -> Boolean)?, filter: ReceiptIdFilter) =
+        YiMuMcpClient(http, isCurrent, filter)
 
     constructor(config: YiMuMcpConfig) : this(McpHttpClient(config.endpoint, config.token, config.loopbackOnly))
 
@@ -40,7 +44,8 @@ class YiMuMcpClient private constructor(
             it.matches(Regex("[A-Za-z0-9_-]{1,80}")) && !it.contains("authorization", true) &&
                 !it.contains("bearer", true) && http.redact(it) == it && filter.allows(it)
         } ?: "***"
-        ServerLog.i("YiMu syncBill MCP ok localBillId=${bill.id} remoteId=${id(result.remoteId)} " +
+        val status = if (result.needsReview) "review" else "ok"
+        ServerLog.i("YiMu syncBill MCP $status localBillId=${bill.id} remoteId=${id(result.remoteId)} " +
             "writeLogId=${id(result.writeLogId)}")
     }
 
@@ -54,7 +59,7 @@ class YiMuMcpClient private constructor(
         val old = dao.find("yimu_mcp", remoteId)
         val previousTags = initialTags ?: old?.tagNames() ?: db.mcpWriteAuditDao().activeForBill(localId)
             .firstNotNullOfOrNull { audit ->
-                val after = runCatching { JsonParser.parseString(audit.afterJson) }.getOrNull()
+                val after = AuditSnapshot.open(audit.afterJson, audit.writeLogId, audit.remoteBillId, before = false)
                 after?.takeIf { it.field("tags") != null }?.bill()?.tagNames()
             }.orEmpty()
         val tags = input.tags.toSet()
@@ -64,14 +69,14 @@ class YiMuMcpClient private constructor(
         val patch = BillPatch(
             type = type, category = input.category, subCategory = input.subCategory,
             amount = input.amount, time = input.time, remark = input.remark, book = input.book,
-            account = input.account.takeIf { assetEnabled || it.isNotBlank() },
+            account = input.account.takeIf { assetEnabled || it.isNotBlank() }, excluded = input.excluded,
         )
         val mirror = input.params().bill().copy(
             id = old?.id ?: 0L, remoteId = remoteId,
             origin = if (localId > 0) "self_written" else old?.origin ?: "external_auto",
             reviewState = old?.reviewState ?: "none", suggestedPatchJson = old?.suggestedPatchJson.orEmpty(),
             account = patch.account ?: old?.account.orEmpty(), tagsJson = McpJsonRpc.gson.toJson(previousTags),
-            isExcluded = old?.isExcluded ?: false, isReimburse = old?.isReimburse ?: false,
+            isExcluded = input.excluded, isReimburse = old?.isReimburse ?: false,
             refundedAmount = old?.refundedAmount ?: 0.0, fee = old?.fee ?: 0.0,
         ).withFingerprint()
         val update = updateBill(remoteId, patch, localId, mirror)
@@ -94,6 +99,13 @@ class YiMuMcpClient private constructor(
             row.copy(category = category, subCategory = sub).withFingerprint())
     }
 
+    internal fun restoreCapabilities(json: String): LedgerCapabilities? {
+        val saved = JsonParser.parseString(json).asJsonObject
+        // v23 早期记录仅有能力字段，下一次显式探测会补充连接标识。
+        if (saved.has("connectionId") && saved["connectionId"].asString != http.connectionId) return null
+        return McpJsonRpc.gson.fromJson(saved, LedgerCapabilities::class.java)
+    }
+
     suspend fun probeCapabilities(): LedgerCapabilities {
         http.initialize()
         val tools = http.listTools().map { it.name }.toSet()
@@ -104,7 +116,10 @@ class YiMuMcpClient private constructor(
             supportsRefundUpdate = "update_bill" in tools && "set_bill_tags" in tools,
             supportsUriFallback = true,
         )
-        Db.get().ledgerSyncStateDao().saveCapabilities(McpJsonRpc.gson.toJson(caps), System.currentTimeMillis())
+        val saved = McpJsonRpc.gson.toJsonTree(caps).asJsonObject.apply {
+            addProperty("connectionId", http.connectionId)
+        }
+        Db.get().ledgerSyncStateDao().saveCapabilities(saved.toString(), System.currentTimeMillis())
         capabilities = caps
         ServerLog.i("YiMu probeCapabilities tools=${tools.size} catalog=${caps.supportsCatalogSync} " +
             "query=${caps.supportsBillQuery} write=${caps.supportsSilentWrite} refund=${caps.supportsRefundUpdate}")

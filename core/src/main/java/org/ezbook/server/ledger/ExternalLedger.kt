@@ -35,9 +35,33 @@ data class LedgerSyncOptions(
     val receiptIdFilter: ReceiptIdFilter? = null,
 )
 
-/** 仅供回执日志使用。不要把原始账单或字段放进 LedgerSyncOptions 的 toString。 */
-class ReceiptIdFilter(private val source: BillInfoModel) {
+/** 仅供回执保护使用。不要把原始账单或字段放进 LedgerSyncOptions 的 toString。 */
+class ReceiptIdFilter(
+    private val source: BillInfoModel,
+    private val related: List<String> = emptyList(),
+) {
     private fun key(text: String) = text.filter(Char::isLetterOrDigit).lowercase()
+
+    internal fun echoesText(id: String): Boolean = with(source) {
+        sequenceOf(shopName, shopItem, remark, accountNameFrom, accountNameTo,
+            rawAccountNameFrom, rawAccountNameTo, bookName, cateName, tags)
+            .any { echoes(id, it, submitted = false) } || related.any { echoes(id, it) }
+    }
+
+    internal companion object {
+        // 精确回显及在整段正文前后拼接前缀的情况。短数字和字母不能按子串误伤正常编号。
+        fun echoes(id: String, text: String, submitted: Boolean = true): Boolean {
+            val field = text.trim()
+            if (field.isEmpty()) return false
+            if (id.equals(field, true) || field.length >= 4 && id.contains(field, true)) return true
+            if (!submitted) return false
+            // 合成的退款备注、批量标签可能只回显其中的原始字段。双向比较归一化后的内容。
+            val normalized = field.filter(Char::isLetterOrDigit)
+            val candidate = id.filter(Char::isLetterOrDigit)
+            return normalized.length >= 4 && candidate.length >= 4 &&
+                (candidate.contains(normalized, true) || normalized.contains(candidate, true))
+        }
+    }
 
     internal fun allows(id: String): Boolean {
         val candidate = key(id)

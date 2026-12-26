@@ -68,12 +68,12 @@ interface BillInfoDao {
             WHERE state='Synced' AND groupId=-1 AND time < :cutoffTime AND id NOT IN (
                 SELECT CASE WHEN groupId=-1 THEN id ELSE groupId END FROM BillInfoModel
                 WHERE state!='Synced'
-                    OR id IN (SELECT localBillId FROM refund_match WHERE status!='undone')
+                    OR id IN (SELECT localBillId FROM refund_match WHERE (status IN ('confirmed','applied') OR (status='failed' AND writeLogIdsJson!='[]')))
                     OR id IN (
                         SELECT localBillId FROM mcp_write_audit WHERE undone=0 AND localBillId>0 AND (
                             (remoteBillId='' AND action IN ('add_bill','add_bills','add_transfer'))
                             OR remoteBillId IN (
-                                SELECT targetRemoteId FROM refund_match WHERE status!='undone' AND targetRemoteId!=''
+                                SELECT targetRemoteId FROM refund_match WHERE (status IN ('confirmed','applied') OR (status='failed' AND writeLogIdsJson!='[]')) AND targetRemoteId!=''
                             )
                         )
                     )
@@ -115,7 +115,7 @@ interface BillInfoDao {
     @Query("DELETE FROM BillInfoModel WHERE groupId = :groupId")
     suspend fun deleteGroup(groupId: Long)
 
-    @Query("DELETE FROM BillInfoModel WHERE groupId != -1 AND id NOT IN (SELECT id FROM BillInfoModel)")
+    @Query("DELETE FROM BillInfoModel WHERE groupId != -1 AND groupId NOT IN (SELECT id FROM BillInfoModel)")
     suspend fun deleteNoGroup()
 
     @Query("UPDATE BillInfoModel SET groupId = -1 WHERE id = :id")
@@ -130,7 +130,11 @@ interface BillInfoDao {
     @Query("SELECT * FROM BillInfoModel WHERE state = 'Edited' and groupId = -1")
     suspend fun queryNoSync(): List<BillInfoModel>
 
-    @Query("UPDATE BillInfoModel SET state = :status WHERE id = :id")
+    @Query("""
+        UPDATE BillInfoModel SET state = :status WHERE id = :id
+           OR (:status = 'Synced' AND groupId = :id AND :id > 0
+               AND EXISTS (SELECT 1 FROM BillInfoModel WHERE id = :id AND groupId = -1))
+    """)
     suspend fun updateStatus(id: Long, status: BillState)
 
     @Query("SELECT * FROM BillInfoModel WHERE groupId = :groupId")

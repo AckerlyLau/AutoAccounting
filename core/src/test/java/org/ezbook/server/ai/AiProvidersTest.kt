@@ -125,4 +125,22 @@ class AiProvidersTest : CoreTestBase() {
         val e = ai.request("s", "u", p).exceptionOrNull()
         assertTrue(e?.message.orEmpty(), e?.message.orEmpty().contains("限流"))
     }
+
+    @Test fun recognitionMustNeverForwardProviderBodiesOrKeysToLogcat() = runBlocking<Unit> {
+        set(Setting.API_PROVIDER, "ChatGPT")
+        val key = "mock-key-not-for-logs"
+        val name = "private-vendor-qq"
+        val input = "private-input-qq"
+        set(Setting.API_KEY, key)
+        val tool = org.ezbook.server.ai.tools.BillTool()
+        suspend fun analyze() = tool.execute(input, "test", org.ezbook.server.constant.DataType.NOTICE)
+        mock.enqueue(openAiOk("""{"shopName":"$name","money":5,"type":"Expend"}"""))
+        assertEquals(name, analyze().getOrThrow()?.shopName)
+        mock.enqueue(MockResponse().setResponseCode(403)
+            .setBody("""{"error":{"message":"Authorization: Bearer $key $name"}}"""))
+        val failure = requireNotNull(analyze().exceptionOrNull())
+        val logs = org.robolectric.shadows.ShadowLog.getLogs().joinToString { it.msg + it.throwable } +
+            db.logDao().loadPage(500, 0).joinToString { it.message } + failure.stackTraceToString()
+        for (text in listOf(key, name, input, "Authorization: Bearer")) assertFalse(text in logs)
+    }
 }

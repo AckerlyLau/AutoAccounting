@@ -47,9 +47,10 @@ class BillCacheCleanerTest : CoreTestBase() {
             db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = child, action = action, writeLogId = action))
             keep += listOf(parent, child)
         }
-        for (status in listOf("applied", "failed", "confirmed", "suggested")) {
+        for (status in listOf("applied", "failed", "confirmed")) {
             val id = add()
-            db.refundMatchDao().insert(RefundMatchModel(localBillId = id, status = status))
+            db.refundMatchDao().insert(RefundMatchModel(localBillId = id, status = status,
+                writeLogIdsJson = if (status == "failed") "[\"partial\"]" else "[]"))
             keep += id
         }
         val done = add()
@@ -100,5 +101,44 @@ class BillCacheCleanerTest : CoreTestBase() {
         assertEquals(30, result.retentionDays)
         assertEquals(2, result.synced)
         assertNotNull(BillAPI.get(thirty))
+    }
+
+    @Test fun parentReceiptCompletesMergedGroupAndOrphanDeletionKeepsRealChildren() = runBlocking<Unit> {
+        val parent = add(state = BillState.Edited)
+        val child = add(state = BillState.Wait2Edit, parent = parent)
+        val orphan = add(parent = 999)
+        db.billInfoDao().deleteNoGroup()
+        assertNull(BillAPI.get(orphan))
+        assertNotNull(BillAPI.get(child))
+        assertFalse(BillAPI.confirmSync(BillAPI.get(parent)!!.copy(money = 123.0)))
+        assertEquals(BillState.Wait2Edit, BillAPI.get(child)!!.state)
+        assertTrue(BillAPI.confirmSync(BillAPI.get(parent)!!))
+        assertEquals(BillState.Synced, BillAPI.get(child)!!.state)
+        assertEquals(2, BillCacheCleaner.pruneIfNeeded(true, 7, now).synced)
+    }
+
+    @Test fun releaseStaleSuggestionsAndEmptyFailuresButKeepLiveRefunds() = runBlocking<Unit> {
+        val matches = db.refundMatchDao()
+        val external = db.externalBillDao()
+        val row = RefundMatchModel(status = "suggested", createdAt = cutoff(40), updatedAt = cutoff(40))
+        val fresh = matches.insert(row.copy(updatedAt = now))
+        val orphan = matches.insert(row)
+        val pending = add(state = BillState.Edited)
+        val live = matches.insert(row.copy(localBillId = pending))
+        for (state in listOf("suggested", "failed", "applied", "confirmed", "partial")) {
+            val parent = add()
+            external.insert(ExternalBillModel(source = "yimu_mcp", remoteId = state, time = cutoff(100)))
+            matches.insert(row.copy(localBillId = parent, targetRemoteId = state,
+                status = if (state == "partial") "failed" else state,
+                writeLogIdsJson = if (state == "partial") """["w"]""" else "[]"))
+            BillCacheCleaner.pruneIfNeeded(true, 30, now)
+            val protect = state in listOf("partial", "applied", "confirmed")
+            assertEquals(state, protect, BillAPI.get(parent) != null)
+            assertEquals(state, protect, external.find("yimu_mcp", state) != null)
+        }
+        assertNull(matches.byId(orphan))
+        assertNotNull(matches.byId(live))
+        assertNotNull(matches.byId(fresh))
+        assertNotNull(BillAPI.get(pending))
     }
 }

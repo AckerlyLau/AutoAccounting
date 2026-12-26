@@ -29,6 +29,7 @@ import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.ExternalLedger
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerSyncOptions
+import org.ezbook.server.ledger.ReceiptIdFilter
 import org.ezbook.server.ledger.UriLauncher
 
 import android.net.Uri
@@ -156,13 +157,28 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
         }
         if (settings.enabled && settings.silentWrite) {
             try {
-                val client = YiMuConnection.client(settings).forSync(options.isCurrent)
+                val client = YiMuConnection.client(settings).forSync(options.isCurrent, options.receiptIdFilter ?: ReceiptIdFilter(bill))
                 val result = silentWrite(client, bill)
                 client.logWrite(billInfoModel, result, options.receiptIdFilter)
+                if (result.needsReview) return LedgerSyncResult(false, LedgerChannel.MCP, needsReview = true,
+                    reason = "一木写入凭证异常，请先核对写入记录")
                 return LedgerSyncResult(true, LedgerChannel.MCP, result.remoteId, result.writeLogId)
             } catch (e: McpException) {
-                val fallback = e.unavailable && settings.fallbackUri
+                val fallback = e.safeToFallback && settings.fallbackUri
                 ServerLog.w("YiMu syncBill MCP localBillId=${bill.id} fallback=${if (fallback) "URI" else "none"} ${e.diagnostic()}")
+                if (e.uncertainWrite) {
+                    if (bill.id > 0) withContext(NonCancellable) {
+                        val action = if (bill.type == BillType.Transfer || bill.type == BillType.ExpendRepayment)
+                            "add_transfer" else "add_bill"
+                        McpAuditService.requireReview(bill.id, action)
+                    }
+                    return LedgerSyncResult(false, LedgerChannel.MCP, needsReview = true,
+                        reason = "未收到写入回执，请先核对一木账单和写入记录")
+                }
+                if (e.kind == McpException.Kind.AUDIT && bill.id > 0 &&
+                    Db.get().mcpWriteAuditDao().hasUnconfirmedAdd(bill.id)) {
+                    return LedgerSyncResult(false, LedgerChannel.MCP, needsReview = true, reason = "请核对一木写入记录")
+                }
                 if (!fallback) return LedgerSyncResult.failed(e.message.orEmpty(), LedgerChannel.MCP)
             } catch (_: SecurityException) {
                 return LedgerSyncResult.failed("请检查一木 MCP 地址及回环限制", LedgerChannel.MCP)
@@ -188,7 +204,7 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
 
     private suspend fun silentWrite(client: YiMuMcpClient, bill: BillInfoModel): WriteResult = with(bill) {
         if (type == BillType.Transfer || type == BillType.ExpendRepayment) {
-            client.addTransfer(accountNameFrom, accountNameTo, money, fee, time, remark, id, bookName,
+            client.addTransfer(accountNameFrom, accountNameTo, money, if (fee < 0) -fee else 0.0, time, remark, id, bookName,
                 repayment = type == BillType.ExpendRepayment)
         } else {
             client.addBill(bill.asInput(), id)
@@ -198,7 +214,7 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
     private suspend fun updateExisting(
         settings: YiMuMcpConfig, bill: BillInfoModel, remoteId: String, options: LedgerSyncOptions,
     ): LedgerSyncResult = try {
-        val client = YiMuConnection.client(settings).forSync(options.isCurrent)
+        val client = YiMuConnection.client(settings).forSync(options.isCurrent, options.receiptIdFilter ?: ReceiptIdFilter(bill))
         val result = withContext(NonCancellable) {
             client.updateLinkedBill(remoteId, bill.id, bill.asInput(splitIncome = true), options.featureAssetManage)
         }
@@ -303,5 +319,6 @@ internal fun BillInfoModel.asInput(splitIncome: Boolean = false): BillInput {
     return BillInput(
         if (type == BillType.Expend) "expense" else "income", money, time, parent, child,
         accountNameFrom.ifBlank { accountNameTo }, bookName, remark, getTagList().distinct(),
+        excluded = flag and BillInfoModel.FLAG_NOT_COUNT != 0,
     )
 }

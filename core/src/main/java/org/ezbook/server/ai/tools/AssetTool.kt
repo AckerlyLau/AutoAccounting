@@ -94,7 +94,7 @@ Input:
             val resp = AiManager.getInstance().request(prompt, user).getOrThrow().removeMarkdown()
             Gson().fromJson(resp, JsonObject::class.java)
         }
-            .onFailure { ServerLog.e("AI资产匹配解析失败", it) }
+            .onFailure { ServerLog.e("AI资产匹配解析失败") }
             .getOrNull()
     }
 }

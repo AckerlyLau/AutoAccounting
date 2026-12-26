@@ -104,40 +104,23 @@ class AssetsMap {
         val rawTo = billInfoModel.rawAccountNameTo.ifBlank { billInfoModel.accountNameTo }
 
         // 有原始名时先还原，避免重映射时残留旧映射结果
-        if (billInfoModel.rawAccountNameFrom.isNotBlank()) {
-            billInfoModel.accountNameFrom = billInfoModel.rawAccountNameFrom
-        }
-        if (billInfoModel.rawAccountNameTo.isNotBlank()) {
-            billInfoModel.accountNameTo = billInfoModel.rawAccountNameTo
-        }
-        ServerLog.d("开始资产映射: type=${billInfoModel.type}")
+        val from = shouldMap(rawFrom, billInfoModel.type, isTo = false)
+        val to = shouldMap(rawTo, billInfoModel.type, isTo = true)
+        val localFrom = if (from) mapAccount(rawFrom, billInfoModel) else null
+        val localTo = if (to) mapAccount(rawTo, billInfoModel) else null
+        if (from) billInfoModel.accountNameFrom = localFrom ?: rawFrom
+        if (to) billInfoModel.accountNameTo = localTo ?: rawTo
 
-        // 处理来源账户映射
-        if (shouldMap(rawFrom, billInfoModel.type, isTo = false)) {
-            mapAccount(rawFrom, rawTo, billInfoModel, useAi = useAi)?.let { mappedName ->
-                billInfoModel.accountNameFrom = mappedName
-                ServerLog.d("来源账户已映射")
+        // 人名和已命中的本地账户都不送给 AI，也不接受 AI 对这些字段的改写。
+        val askFrom = rawFrom.takeIf { from && localFrom == null && !it.endsWith("支付") }.orEmpty()
+        val askTo = rawTo.takeIf { to && localTo == null && !it.endsWith("支付") }.orEmpty()
+        if (useAi && (askFrom.isNotBlank() || askTo.isNotBlank()) &&
+            SettingUtils.featureAiAvailable() && SettingUtils.aiAssetMapping()) {
+            AssetTool().execute(askTo, askFrom, billInfoModel.app, billInfoModel.type)?.let { json ->
+                if (askFrom.isNotBlank()) billInfoModel.accountNameFrom = json.safeGetString("asset2").ifBlank { rawFrom }
+                if (askTo.isNotBlank()) billInfoModel.accountNameTo = json.safeGetString("asset1").ifBlank { rawTo }
             }
-        } else {
-            ServerLog.d("跳过来源账户映射")
         }
-
-        // 处理目标账户映射
-        if (shouldMap(rawTo, billInfoModel.type, isTo = true)) {
-            mapAccount(
-                rawTo,
-                rawFrom,
-                billInfoModel,
-                isAccountName2 = true,
-                useAi = useAi
-            )?.let { mappedName ->
-                billInfoModel.accountNameTo = mappedName
-                ServerLog.d("目标账户已映射")
-            }
-        } else {
-            ServerLog.d("跳过目标账户映射")
-        }
-
         ServerLog.d("资产映射完成: type=${billInfoModel.type}")
     }
 
@@ -167,23 +150,8 @@ class AssetsMap {
      * 4. 过于宽泛的账户名（如以"支付"结尾）跳过以下自动策略
      * 5. 卡号匹配
      * 6. 创建空映射占位符
-     * 7. AI映射
-     *
-     * @param rawName 原始账户名称（映射前）
-     * @param rawOtherName 对方原始账户名称（传给AI做上下文）
-     * @param billInfoModel 账单模型，用于判断是否AI生成
-     * @param isAccountName2 是否为目标账户名（避免双向AI映射冲突）
-     * @param useAi 调用方是否允许AI参与映射
-     * @return 映射后的账户名称，null表示无法映射
      */
-    private suspend fun mapAccount(
-        rawName: String,
-        rawOtherName: String,
-        billInfoModel: BillInfoModel,
-        isAccountName2: Boolean = false,
-        useAi: Boolean = true
-    ): String? {
-        ServerLog.d("映射账户开始: isAccountName2=$isAccountName2")
+    private suspend fun mapAccount(rawName: String, billInfoModel: BillInfoModel): String? {
         if (rawName.isBlank()) {
             ServerLog.d("映射账户跳过: 账户名为空")
             return null
@@ -216,40 +184,9 @@ class AssetsMap {
         // 6. 创建空白占位符（在 AI 之前，避免 AI 不稳定导致错过创建）
         if (!billInfoModel.generateByAi() && SettingUtils.autoAssetMap()) {
             runCatchingExceptCancel {
-                val emptyMapping = AssetsMapModel().apply {
-                    name = rawName
-                    mapName = ""
-                }
-                ServerLog.d("创建空资产映射占位符")
-                Db.get().assetsMapDao().insert(emptyMapping)
+                Db.get().assetsMapDao().ensurePlaceholder(rawName)
             }
         }
-
-        // 7. AI映射（仅来源账户触发，避免双向冲突）
-        if (useAi &&
-            SettingUtils.featureAiAvailable() &&
-            SettingUtils.aiAssetMapping() &&
-            !isAccountName2
-        ) {
-            ServerLog.d("通过AI进行资产映射")
-            val json = AssetTool().execute(
-                rawOtherName,
-                rawName,
-                billInfoModel.app,
-                billInfoModel.type
-            )
-            if (json != null) {
-                val aiTo = json.safeGetString("asset1")
-                val aiFrom = json.safeGetString("asset2")
-                billInfoModel.accountNameTo = aiTo.ifBlank { billInfoModel.accountNameTo }
-                billInfoModel.accountNameFrom = aiFrom.ifBlank { billInfoModel.accountNameFrom }
-                ServerLog.d("AI 已返回资产映射建议")
-                return null
-            } else {
-                ServerLog.d("AI未返回有效结果")
-            }
-        }
-
         return null
     }
 

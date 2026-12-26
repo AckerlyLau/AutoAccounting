@@ -21,7 +21,22 @@ import org.ezbook.server.db.model.BillSummaryModel
 import org.ezbook.server.db.model.CategoryStatsModel
 import org.ezbook.server.db.model.ShopStatsModel
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.*
+
+// 统计页和 AI 的区间都包含结束毫秒。月卡单独使用下月月初作为开区间上界。
+internal class SummaryPeriod(start: Long, end: Long, zone: ZoneId = ZoneId.systemDefault()) {
+    private val first = Instant.ofEpochMilli(start).atZone(zone)
+    private val last = Instant.ofEpochMilli(end).atZone(zone)
+    val days = (ChronoUnit.DAYS.between(first.toLocalDate(), last.toLocalDate()) + 1).coerceAtLeast(1)
+    val previousEnd = start - 1
+    val previousStart = if (first == first.toLocalDate().atStartOfDay(zone) &&
+        last.plusNanos(1_000_000) == last.toLocalDate().plusDays(1).atStartOfDay(zone)) {
+        first.toLocalDate().minusDays(days).atStartOfDay(zone).toInstant().toEpochMilli()
+    } else previousEnd - (end - start)
+}
 
 /**
  * 账单摘要服务 - 生成 AI 分析所需的数据
@@ -49,8 +64,8 @@ object SummaryService {
     suspend fun getPeriodData(startTime: Long, endTime: Long): PeriodData {
         val dao = Db.get().billInfoDao()
 
-        val income = dao.getMonthlyIncome(startTime, endTime)
-        val expense = dao.getMonthlyExpense(startTime, endTime)
+        val income = dao.sumIncomeWithFee(startTime, endTime)
+        val expense = dao.sumExpenseWithFee(startTime, endTime)
         val netIncome = income - expense
         val savingsRate = if (income > 0) (netIncome / income) * 100 else 0.0
         val expenseIncomeRatio = if (income > 0) (expense / income) * 100 else 0.0
@@ -71,11 +86,11 @@ object SummaryService {
      * 生成财务分析数据 JSON
      */
     suspend fun generateSummary(startTime: Long, endTime: Long, periodName: String): String {
-        val duration = endTime - startTime
-        val prevStart = startTime - duration
+        val period = SummaryPeriod(startTime, endTime)
 
         val current = getPeriodData(startTime, endTime)
-        val last = getPeriodData(prevStart, startTime)
+        if (current.income == 0.0 && current.expense == 0.0) return ""
+        val last = getPeriodData(period.previousStart, period.previousEnd)
 
         return buildFinancialJson(periodName, startTime, endTime, current, last)
     }
@@ -99,7 +114,7 @@ object SummaryService {
             )
         }
 
-        val periodDays = ((endTime - startTime) / (24L * 3600_000L)).coerceAtLeast(1)
+        val periodDays = SummaryPeriod(startTime, endTime).days
         val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
 
         // 构建分类历史对比

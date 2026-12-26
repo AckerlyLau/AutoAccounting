@@ -15,7 +15,8 @@ class CategoryRuleCompilerTest : CoreTestBase() {
             db.categoryRuleDao().insert(CategoryRuleModel().apply { js = code; sort = s; enabled = s != 0 })
         }
         val script = RuleGenerator.category()
-        assertTrue(script.contains("first\nnewer\nolder"))
+        val ordered = listOf("first", "newer", "older").map { "try {\n$it\n} catch (e) {}" }
+        assertTrue(script.contains(ordered.joinToString("\n")))
         assertFalse(script.contains("disabled"))
         assertEquals(4, db.categoryRuleDao().loadAll().size)
     }

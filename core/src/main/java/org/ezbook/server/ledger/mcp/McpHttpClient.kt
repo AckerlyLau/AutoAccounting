@@ -11,7 +11,6 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.ezbook.server.log.ServerLog
 import java.io.IOException
 import javax.net.SocketFactory
@@ -109,6 +108,9 @@ class McpHttpClient private constructor(
     }
 
     private val url = validateEndpoint(endpoint, loopbackOnly)
+    // 持久化能力仅与相同连接身份共用，不保存地址或令牌。
+    internal val connectionId = java.security.MessageDigest.getInstance("SHA-256")
+        .digest("$url\u0000$token\u0000$loopbackOnly".toByteArray()).joinToString("") { "%02x".format(it) }
     private val ids = AtomicLong()
     private val handshake = Mutex()
     @Volatile private var session: String? = null
@@ -227,6 +229,11 @@ class McpHttpClient private constructor(
             if (method != "tools/call" && failure.kind == McpException.Kind.TOOL) {
                 throw McpException(McpException.Kind.PROTOCOL, "一木 MCP 协议请求失败", failure.code)
             }
+            // 即使握手自身已发包，这时还没有发出任何业务工具请求。
+            if ((method == "initialize" || method == "notifications/initialized") && failure.unavailable) {
+                throw McpException(failure.kind, "一木 MCP 握手失败", failure.code,
+                    failure.httpCode, failure.ioFailure, safeToFallback = true)
+            }
             throw failure
         }
         if (!notification) ServerLog.i(redact("${summary()} ok"))
@@ -239,7 +246,14 @@ class McpHttpClient private constructor(
         if (token.isEmpty() || token.any { it.code !in 33..126 }) {
             throw McpException(McpException.Kind.AUTH, "请检查 MCP 令牌")
         }
-        val body = McpJsonRpc.request(method, id, params).toString().toByteArray().toRequestBody("application/json".toMediaType())
+        val bytes = McpJsonRpc.request(method, id, params).toString().toByteArray()
+        // 禁止 OkHttp 跟随 503 + Retry-After: 0 重发非幂等 POST。
+        val body = object : RequestBody() {
+            override fun contentType() = "application/json".toMediaType()
+            override fun contentLength() = bytes.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: okio.BufferedSink) { sink.write(bytes) }
+        }
         val request = Request.Builder().url(url).post(body).tag(McpAttempt::class.java, attempt)
             .header("Authorization", "Bearer $token")
             .header("Accept", "application/json, text/event-stream")

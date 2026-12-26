@@ -189,4 +189,28 @@ class YiMuLedgerReaderTest : CoreTestBase() {
         assertEquals("other", dao.list().single().remoteId)
         assertTrue(BillAPI.range().isEmpty())
     }
+
+    @Test fun feeIsNegativeForTransfersAndRepaymentsOnly() = scenario { reader ->
+        val rows = listOf("transfer", "repayment", "expense").map { name ->
+            remote(name).apply { addProperty("type", name); addProperty("fee", 1.25) }
+        }
+        respond = { _, _ -> args("bills" to rows).toString() }
+        val view = reader.feb()
+        assertEquals(3, view.rows.size)
+        view.rows.forEach { bill ->
+            val kind = view.remoteLinks.getValue(bill.id).remoteId
+            assertEquals(if (kind == "expense") 1.25 else -1.25, bill.fee, 0.0)
+        }
+    }
+
+    @Test fun deletingRemoteOnlyAfterEvictionClosesAllAndOnlyItsReceipts() = scenario {
+        link(700, "gone")
+        link(800, "survivor")
+        db.mcpWriteAuditDao().insert(McpWriteAuditModel(action = "update_bill", remoteBillId = "gone", writeLogId = "Z"))
+        YiMuMcpAPI.deleteRemoteOnlyBill(config(), "gone")
+        val rows = db.mcpWriteAuditDao().list()
+        assertTrue(rows.filter { it.remoteBillId == "gone" }.all { it.undone })
+        assertNotNull(YiMuMcpAPI.activeWrite(800))
+        assertNull(YiMuMcpAPI.activeWrite(700))
+    }
 }

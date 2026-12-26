@@ -1,5 +1,6 @@
 package org.ezbook.server.ledger.yimu
 
+import org.ezbook.server.db.Db
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.mcp.McpException
 
@@ -7,16 +8,23 @@ import org.ezbook.server.ledger.mcp.McpException
 internal object YiMuConnection {
     private var current: Pair<YiMuMcpConfig, YiMuMcpClient>? = null
 
+    private fun YiMuMcpConfig.sameConnection(other: YiMuMcpConfig) =
+        endpoint == other.endpoint && token == other.token && loopbackOnly == other.loopbackOnly
+
     @Synchronized
     fun client(config: YiMuMcpConfig, reconnect: Boolean = false): YiMuMcpClient {
         if (!config.enabled) throw McpException(McpException.Kind.CONNECTION, "一木 MCP 未启用")
-        if (!reconnect) current?.takeIf { it.first == config }?.let { return it.second }
+        if (!reconnect) current?.takeIf { it.first.sameConnection(config) }?.let { return it.second }
         return YiMuMcpClient(config).also { current = config to it }
     }
 
-    @Synchronized
+    /** UI 在 IO 线程读取。不能拿着连接锁等待 Room，避免与同步事务反向等待。 */
     fun capabilities(config: YiMuMcpConfig): LedgerCapabilities {
-        val caps = if (config.enabled) current?.takeIf { it.first == config }?.second?.capabilities else null
+        val caps = if (!config.enabled) null else runCatching {
+            val client = client(config)
+            client.capabilities ?: Db.currentOrNull()?.ledgerSyncStateDao()?.cachedCapabilities()
+                ?.let(client::restoreCapabilities)
+        }.getOrNull()
         return (caps ?: LedgerCapabilities()).copy(
             supportsSilentWrite = config.silentWrite && caps?.supportsSilentWrite == true,
             supportsUriFallback = config.fallbackUri || !config.silentWrite,

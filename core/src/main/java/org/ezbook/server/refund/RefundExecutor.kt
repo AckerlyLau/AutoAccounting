@@ -13,6 +13,7 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.ledger.LedgerChannel
+import org.ezbook.server.ledger.ReceiptIdFilter
 import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.McpJsonRpc
@@ -108,7 +109,12 @@ class RefundExecutor(
             }) {
             match = match.copy(strategy = B, reason = "${match.reason} $PREVIOUS_INCOME".trim())
         }
-        val client = try { YiMuConnection.client(config).forSync(isCurrent) } catch (_: SecurityException) {
+        val client = try {
+            // 两个步骤都可能收到原消费正文的回显，不能只检查退款单和拼接后的说明。
+            val original = listOf(target.remark, target.remark.take(100), target.category, target.subCategory,
+                target.bookName, target.account, target.toAccount)
+            YiMuConnection.client(config).forSync(isCurrent, ReceiptIdFilter(bill, original))
+        } catch (_: SecurityException) {
             return@withLock reject("endpoint", "请检查一木 MCP 地址及回环限制")
         }
         withContext(NonCancellable) {
@@ -121,6 +127,7 @@ class RefundExecutor(
             }
             suspend fun record(write: WriteResult) {
                 logs += write.writeLogId
+                if (write.needsReview) throw McpException(McpException.Kind.AUDIT, "退款写入凭证异常，请先核对写入记录")
                 persist("confirmed")
             }
             try {
@@ -157,7 +164,19 @@ class RefundExecutor(
                 logStepResult("write", bill.id, match.strategy, logs.size, strategy(config) == A && match.strategy == B)
                 LedgerSyncResult(true, LedgerChannel.MCP, target.remoteId, logs.last())
             } catch (e: Exception) {
-                val error = (e as? McpException)?.message ?: "一木退款写入失败，请核对写入记录"
+                val uncertain = e is McpException && e.uncertainWrite
+                val error = if (uncertain) "退款回执未知，请先核对一木账单和写入记录"
+                    else (e as? McpException)?.message ?: "一木退款写入失败，请核对写入记录"
+                if (uncertain) {
+                    // 首步或后续步骤可能已生效。整组冻结至人工核对，不能自动改走无关联收入。
+                    val action = when {
+                        match.strategy == B && logs.isNotEmpty() -> "add_bill"
+                        match.strategy == B || logs.isNotEmpty() -> "set_bill_tags"
+                        partial -> "update_bill"
+                        else -> "delete_bill"
+                    }
+                    logs += McpAuditService.requireReview(bill.id, action)
+                }
                 if (e is McpException && e.kind == McpException.Kind.AUDIT) {
                     // 远端已分配写入日志但新增账单 ID 不完整时，也要把凭证纳入整组撤销。
                     db.mcpWriteAuditDao().byLocalBill(bill.id).firstOrNull {
@@ -167,7 +186,10 @@ class RefundExecutor(
                 persist("failed", error)
                 logStepResult("write", bill.id, match.strategy, logs.size, strategy(config) == A && match.strategy == B,
                     e.diagnostic())
-                if (logs.isEmpty() && e is McpException && e.unavailable) unlinked()
+                if (logs.isEmpty() && e is McpException && e.safeToFallback && config.fallbackUri) unlinked()
+                else if (uncertain || e is McpException && e.kind == McpException.Kind.AUDIT && logs.isNotEmpty()) {
+                    LedgerSyncResult(false, LedgerChannel.MCP, needsReview = true, reason = error)
+                }
                 else LedgerSyncResult.failed(error, LedgerChannel.MCP)
             }
         }
