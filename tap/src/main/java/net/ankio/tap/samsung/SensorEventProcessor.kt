@@ -143,18 +143,17 @@ class SensorEventProcessor(
         }
     }
 
-    companion object {
-        var ax = DataQueue()
-        var ay = DataQueue()
-        var az = DataQueue()
-        var gx = DataQueue()
-        var gy = DataQueue()
-        var gz = DataQueue()
-        var hasMajorPeak = false
-        var lastWindowEnd = 0L
-        var nMinorPeaks = 0
-        var rightCount = 0
-        var slope = 0.0
-        var timestamp: Long = 0
-    }
+
+    var ax = DataQueue()
+    var ay = DataQueue()
+    var az = DataQueue()
+    var gx = DataQueue()
+    var gy = DataQueue()
+    var gz = DataQueue()
+    var hasMajorPeak = false
+    var lastWindowEnd = 0L
+    var nMinorPeaks = 0
+    var rightCount = 0
+    var slope = 0.0
+    var timestamp: Long = 0
 }

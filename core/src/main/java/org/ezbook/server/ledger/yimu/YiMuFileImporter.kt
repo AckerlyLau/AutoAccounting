@@ -112,7 +112,7 @@ object YiMuFileImporter {
             val day = epoch.plusDays(serial.toLong())
             return combine(day, clock.ifBlank { (serial % 1).toString() })
         }
-        val normalized = raw.replace('/', '-').replace('年', '-').replace('月', '-').replace("日", "").replace('T', ' ')
+        val normalized = raw.replace('/', '-').replace('年', '-').replace('月', '-').replace('日', ' ').replace('T', ' ').trim()
         if (clock.isBlank() && raw.length != 8) parseTime(normalized)?.let { return it }
         return runCatching {
             val part = normalized.substringBefore(' ')

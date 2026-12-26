@@ -1,5 +1,8 @@
 package net.ankio.auto.ui.screen.bill
 
+import net.ankio.auto.utils.PrefManager
+import net.ankio.auto.utils.BillTool
+import org.ezbook.server.db.model.baseAmountOrNull
 import org.ezbook.server.constant.BillType
 
 import androidx.compose.foundation.layout.Row
@@ -32,9 +35,10 @@ object BillDayHeader {
         }
 
     /** 当日净额：收入为正、支出为负；转账与「不计收支」不计入 */
-    fun net(bills: List<BillInfoModel>): BigDecimal = bills.fold(BigDecimal.ZERO) { acc, b ->
+    fun net(bills: List<BillInfoModel>, base: String? = null): BigDecimal = bills.fold(BigDecimal.ZERO) { acc, b ->
         if (!b.money.isFinite() || b.hasFlag(BillInfoModel.FLAG_NOT_COUNT)) return@fold acc
-        val v = BigDecimal.valueOf(b.money).abs()
+        val amount = if (base == null) b.baseAmountOrNull() else b.baseAmountOrNull(base)
+        val v = BigDecimal.valueOf(amount ?: return@fold acc).abs()
         when (b.type) {
             BillType.Expend, BillType.ExpendReimbursement -> acc - v
             BillType.Income, BillType.IncomeRefund, BillType.IncomeReimbursement -> acc + v
@@ -42,9 +46,9 @@ object BillDayHeader {
         }
     }.setScale(2, RoundingMode.HALF_UP)
 
-    fun format(net: BigDecimal): String {
+    fun format(net: BigDecimal, symbol: String = "¥"): String {
         val s = DecimalFormat("#,##0.00").format(net.abs())
-        return when (net.signum()) { -1 -> "-¥$s"; 1 -> "+¥$s"; else -> "¥$s" }
+        return when (net.signum()) { -1 -> "-$symbol$s"; 1 -> "+$symbol$s"; else -> "$symbol$s" }
     }
 
     fun tag(date: String) = "bill:dayHeader:$date"
@@ -53,6 +57,7 @@ object BillDayHeader {
 @Composable
 fun BillDayHeaderRow(date: String, bills: List<BillInfoModel>) {
     val d = AnkioTheme.design
+    val base = PrefManager.baseCurrency
     val label = when (BillDayHeader.dayOf(date)) {
         BillDayHeader.Day.TODAY -> stringResource(R.string.bill_day_today)
         BillDayHeader.Day.YESTERDAY -> stringResource(R.string.bill_day_yesterday)
@@ -61,6 +66,9 @@ fun BillDayHeaderRow(date: String, bills: List<BillInfoModel>) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp, end = 4.dp).testTag(BillDayHeader.tag(date)),
         verticalAlignment = Alignment.CenterVertically) {
         ThemeText(label, d.type.sectionLabel, d.colors.muted, modifier = Modifier.weight(1f))
-        ThemeText(BillDayHeader.format(BillDayHeader.net(bills)), d.type.sectionLabel, d.colors.muted)
+        if (bills.any { !it.hasFlag(BillInfoModel.FLAG_NOT_COUNT) && it.baseAmountOrNull(base) == null }) {
+            ThemeText(stringResource(R.string.rates_missing), d.type.rowSub, d.colors.muted, modifier = Modifier.weight(2f))
+        }
+        ThemeText(BillDayHeader.format(BillDayHeader.net(bills, base), BillTool.currencySymbol(base)), d.type.sectionLabel, d.colors.muted)
     }
 }

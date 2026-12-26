@@ -67,7 +67,7 @@ object AgentProfileResolver {
         val model = if (options.custom) options.model else SettingUtils.apiModel("")
         return AgentProfile(
             provider, endpoint.trim().ifBlank { defaults["apiUri"].orEmpty() },
-            (if (options.custom) options.key else SettingUtils.apiKey("")).trim(),
+            (if (options.custom) options.key else SettingUtils.boundApiKey(provider, endpoint)).trim(),
             model.trim().ifBlank { defaults["apiModel"].orEmpty() },
             options.custom, options.temperature.toDoubleOrNull()?.takeIf { it in 0.0..1.5 } ?: 0.2,
             options.thinking, options.mode.takeIf { it in listOf("auto", "native", "react") } ?: "auto",

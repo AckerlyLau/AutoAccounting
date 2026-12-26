@@ -149,7 +149,10 @@ class CategoryRulesViewModel(private val repo: RuleRepository) : ViewModel() {
         list.replace({ it.id == a.id }, changed[1])
         list.replace({ it.id == b.id }, changed[0])
         list.move(from, to)
-        persist { repo.updateCategoryOrder(changed) }
+        persist {
+            repo.updateCategoryOrder(changed)
+            if (a.sort == b.sort) reload()
+        }
     }
 
     fun enterSelection() { selecting = true; selected = emptySet() }

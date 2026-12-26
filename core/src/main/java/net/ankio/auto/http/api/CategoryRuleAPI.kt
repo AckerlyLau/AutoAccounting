@@ -22,10 +22,14 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.CategoryRuleModel
 
 object CategoryRuleAPI {
+    suspend fun swapOrder(firstId: Long, secondId: Long): Boolean = coreCall(false) {
+        Db.get().categoryRuleDao().swapOrder(firstId, secondId)
+    }
+
     suspend fun list(page: Int = 1, limit: Int = 10): List<CategoryRuleModel> =
         coreCall(emptyList()) { Db.get().categoryRuleDao().load(limit, (page - 1) * limit) }
 
-    suspend fun put(model: CategoryRuleModel): Long = coreCall(0L) {
+    suspend fun put(model: CategoryRuleModel, keepOrder: Boolean = false): Long = coreCall(0L) {
         val db = Db.get()
         db.withTransaction {
             val dao = db.categoryRuleDao()
@@ -38,13 +42,16 @@ object CategoryRuleAPI {
                 sort = model.sort
             }
             if (rule.id == 0L && rule.creator == "system") {
-                val (item, name) = extractShopKeys(rule.element)
-                if (item.isEmpty() && name.isEmpty()) return@withTransaction 0L
-                dao.loadByCreator(rule.creator).firstOrNull { sameShopKeys(it.element, item, name) }
-                    ?.let { rule.id = it.id }
+                val keys = extractShopKeys(rule.element) ?: return@withTransaction 0L
+                dao.loadByCreator(rule.creator).firstOrNull { extractShopKeys(it.element) == keys }
+                    ?.let {
+                        rule.id = it.id
+                        rule.sort = it.sort
+                    }
             }
             if (rule.id == 0L) dao.insert(rule) else {
-                dao.update(rule)
+                if (keepOrder) rule.sort = dao.currentSort(rule.id) ?: return@withTransaction 0L
+                check(dao.update(rule) == 1)
                 rule.id
             }
         }
@@ -61,30 +68,26 @@ object CategoryRuleAPI {
     }
 }
 
-private fun extractShopKeys(elementJson: String): Pair<String, String> {
-    return try {
-        val listType = object : TypeToken<MutableList<HashMap<String, Any>>>() {}.type
-        val list: MutableList<HashMap<String, Any>> =
-            Gson().fromJson(elementJson, listType) ?: mutableListOf()
-        if (list.isNotEmpty()) list.removeAt(list.lastIndex)
-        var item = ""
-        var name = ""
-        for (m in list) {
-            val type = m["type"]?.toString() ?: continue
-            val content = m["content"]?.toString() ?: ""
-            if (type == "shopItem") item = content
-            if (type == "shopName") name = content
-        }
-        item to name
-    } catch (e: Exception) {
-        "" to ""
-    }
-}
+private data class ShopKeys(val item: String, val name: String, val directions: List<String>)
 
-/**
- * 判断 element 是否与指定 shopItem/shopName 键相同
- */
-private fun sameShopKeys(elementJson: String, shopItem: String, shopName: String): Boolean {
-    val (item, name) = extractShopKeys(elementJson)
-    return item == shopItem && name == shopName
-}
+private fun extractShopKeys(elementJson: String): ShopKeys? = runCatching {
+    val type = object : TypeToken<List<Map<String, Any>>>() {}.type
+    val rows = Gson().fromJson<List<Map<String, Any>>>(elementJson, type).dropLast(1)
+    fun content(field: String) = rows.lastOrNull { it["type"] == field }?.get("content") as? String ?: ""
+    val item = content("shopItem")
+    val name = content("shopName")
+    if (item.isBlank() && name.isBlank()) return null
+    // 旧版没有方向的记录不能被有方向的新规则替换。旧版显式 JS 只识别固定的两种等式。
+    val directions = rows.filter { it["type"] == "type" || it["type"] == "billType" }.map {
+        when (it["billType"]) {
+            "Income", "Expend" -> it["billType"].toString()
+            null -> when (it["js"]) {
+                "type === 'Income'" -> "Income"
+                "type === 'Expend'" -> "Expend"
+                else -> return null
+            }
+            else -> return null
+        }
+    }
+    ShopKeys(item, name, directions)
+}.getOrNull()

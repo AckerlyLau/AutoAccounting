@@ -57,6 +57,30 @@ class AssetViewModelTest {
         assertEquals(listOf(2L to 0, 1L to 1), repo.saved)
     }
 
+    @Test fun cancellingOldReloadAndRejectingDeletePreserveTheActiveGroup() {
+        val initial = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val notices = mutableListOf<Int>()
+        var calls = 0
+        val repo = object : AssetRepository {
+            override suspend fun list(): List<AssetsModel> {
+                if (calls++ == 0) initial.await()
+                return listOf(asset(2, "debit"), asset(1, "credit", AssetsType.CREDIT))
+            }
+            override suspend fun save(asset: AssetsModel) = Unit
+            override suspend fun delete(id: Long) = error("delete rejected")
+        }
+        val vm = AssetViewModel(repo, notices::add)
+        vm.reload()
+        vm.filter(AssetsType.CREDIT)
+        assertEquals(2, calls)
+        vm.requestDelete(vm.items.single())
+        vm.confirmDelete()
+        assertEquals(listOf(R.string.update_error), notices)
+        assertEquals(listOf(1L), vm.items.map { it.id })
+        assertEquals(null, vm.pendingDelete)
+        initial.complete(Unit)
+    }
+
     @Test fun deleteNotifies() {
         val msgs = mutableListOf<Int>()
         val vm = AssetViewModel(FakeAssetRepository(asset(1, "a")), msgs::add).apply { reload() }

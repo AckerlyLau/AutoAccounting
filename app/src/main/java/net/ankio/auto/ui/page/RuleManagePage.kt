@@ -36,15 +36,15 @@ import org.ezbook.server.db.model.RuleModel
 
 /** 规则管理（数据规则 / 分类规则两个标签）—— nav_graph 宿主 */
 class RuleManagePage : ComposePage() {
-    private object Repo : RuleRepository {
+    internal object Repo : RuleRepository {
         override suspend fun rules(app: String, type: String, creator: String, page: Int, limit: Int, search: String) =
             RuleManageAPI.list(app, type, creator, page, limit, search)
         override suspend fun apps() = RuleManageAPI.apps().keySet().mapNotNull { p -> getAppInfoFromPackageName(p)?.let { p to it.name } }
         override suspend fun update(rule: RuleModel) { RuleManageAPI.update(rule) }
         override suspend fun delete(id: Int) { RuleManageAPI.delete(id) }
         override suspend fun categoryRules(page: Int, limit: Int) = CategoryRuleAPI.list(page, limit)
-        override suspend fun putCategoryRule(rule: CategoryRuleModel) { check(CategoryRuleAPI.put(rule) > 0) }
-        override suspend fun updateCategoryOrder(rows: List<CategoryRuleModel>) { check(CategoryRuleAPI.updateSort(rows)) }
+        override suspend fun putCategoryRule(rule: CategoryRuleModel) { check(CategoryRuleAPI.put(rule, keepOrder = true) > 0) }
+        override suspend fun updateCategoryOrder(rows: List<CategoryRuleModel>) { check(CategoryRuleAPI.swapOrder(rows.first().id, rows.last().id)) }
         override suspend fun removeCategoryRule(id: Long) { CategoryRuleAPI.remove(id) }
     }
 

@@ -31,7 +31,7 @@ class AppAdaptersTest : AppServerTestBase() {
         PrefManager.allowBackgroundUriLaunch = true
         val pm = shadowOf(app.packageManager)
         listOf("yimu", "yyjz", "xxjz").forEach { s ->
-            val c = ComponentName("pkg.$s", "pkg.$s.Main")
+            val c = ComponentName(ledgerPackages.getValue(s), "pkg.$s.Main")
             pm.addActivityIfNotPresent(c)
             pm.addIntentFilterForActivity(c, IntentFilter(Intent.ACTION_VIEW).apply { addDataScheme(s); addCategory(Intent.CATEGORY_DEFAULT) })
         }
@@ -107,9 +107,11 @@ class AppAdaptersTest : AppServerTestBase() {
         PrefManager.yimuMcpEnabled = true
         PrefManager.localBillCacheDays = 7
         PrefManager.syncAllToBackend()
-        assertEquals("7", db.settingDao().query(Setting.LOCAL_BILL_CACHE_DAYS)!!.value)
+        assertEquals(null, db.settingDao().query(Setting.LOCAL_BILL_CACHE_DAYS))
+        assertEquals(7, PrefManager.localBillCacheDays)
         assertEquals(null, db.settingDao().query(Setting.YIMU_MCP_TOKEN))
-        assertEquals("true", db.settingDao().query(Setting.YIMU_MCP_ENABLED)!!.value)
+        assertEquals(null, db.settingDao().query(Setting.YIMU_MCP_ENABLED))
+        assertTrue(PrefManager.yimuMcpEnabled)
         assertTrue(db.settingDao().load().none { it.value.contains("private-token") })
     }
 

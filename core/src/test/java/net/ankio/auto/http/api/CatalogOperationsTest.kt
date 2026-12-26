@@ -163,14 +163,29 @@ class CatalogOperationsTest : CoreTestBase() {
         }
         RuleManageAPI.delete(user)
         assertEquals(1, RuleManageAPI.list("", "", "", 1, 10).size)
-        RuleManageAPI.deleteSystemRule()
+        RuleManageAPI.applyRulePack(listOf(RuleModel().apply {
+            creator = "system"
+            name = "新规则"
+            systemRuleName = "new_rule"
+            type = "NOTICE"
+            app = "example"
+            js = "void 0"
+        }), "void 0", "void 0", listOf("日常"), "2")
+        assertEquals("新规则", RuleManageAPI.list("", "", "system", 1, 10).single().name)
     }
 
     @Test fun failedIndividualHistoryUpdateDoesNotReportReapplySuccess() = runBlocking {
         db.billInfoDao().insert(BillInfoModel(time = System.currentTimeMillis(), money = 1.0))
         val sql = db.openHelper.writableDatabase
         sql.execSQL("CREATE TRIGGER reject_reapply BEFORE UPDATE ON BillInfoModel BEGIN SELECT RAISE(ABORT,'failure'); END")
+        // 无变化的历史行不触发 UPDATE，有变化的行仍必须把 SQL 失败返回给调用方。
+        assertTrue(AssetsMapAPI.reapply())
+        SettingAPI.set(Setting.SETTING_ASSET_MANAGER, "true")
+        AssetsMapAPI.put(AssetsMapModel().apply { name = "旧账户"; mapName = "新账户" })
+        val id = db.billInfoDao().insert(BillInfoModel(time = System.currentTimeMillis(), money = 2.0,
+            accountNameFrom = "旧账户", rawAccountNameFrom = "旧账户"))
         assertFalse(AssetsMapAPI.reapply())
+        assertEquals("旧账户", BillAPI.get(id)!!.accountNameFrom)
         sql.execSQL("DROP TRIGGER reject_reapply")
         assertTrue(AssetsMapAPI.reapply())
     }

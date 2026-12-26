@@ -53,7 +53,7 @@ internal object YiMuSpreadsheet {
         val cell = StringBuilder()
         var quoted = false
         var index = 0
-        val separator = if (text.lineSequence().first().count { it == '\t' } >= 2) '\t' else ','
+        val separator = if (text.lineSequence().take(30).any { line -> line.count { it == '\t' } >= 2 }) '\t' else ','
         while (index < text.length) {
             val ch = text[index++]
             when {

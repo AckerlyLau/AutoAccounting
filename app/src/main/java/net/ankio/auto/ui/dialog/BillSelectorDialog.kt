@@ -14,6 +14,9 @@
  */
 package net.ankio.auto.ui.dialog
 
+import net.ankio.auto.R
+import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.ui.screen.billeditor.BillEditorState
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,10 +61,37 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
         decision = result
     }
 
+    private var queryBinding: String? = null
+    private var fingerprints = emptyMap<String, String>()
+
+    /** A preexisting ID is not a fresh selection, even when another ledger uses the same ID. */
+    internal fun setBoundRefund(editor: BillEditorState, binding: String) = apply {
+        val input = editor.refundInput
+        queryBinding = binding
+        if (editor.selectionBinding != binding || editor.selectionFingerprint.isBlank()) selectedBills.clear()
+        setRefund(editor.bill.copy(), editor.recommendationFor(binding)) { id, expense ->
+            if (editor.refundInput != input || !editor.canMatch || binding != PrefManager.refundBinding() ||
+                id.isNotBlank() && (expense == null || id !in fingerprints)) {
+                ToastUtils.warn(R.string.yimu_refund_reselect)
+            } else {
+                editor.chooseRefund(id, expense, binding, fingerprints[id].orEmpty())
+            }
+        }
+    }
+
     private suspend fun fetch(): List<BookBillModel> {
         val input = refund ?: return AppAdapterManager.adapter().syncWaitBills(billType, bookName).bills
+        val config = PrefManager.refundConfig() ?: return emptyList()
+        val binding = config.bindingLabel()
+        if (queryBinding != null && binding != queryBinding) return emptyList()
         val rows = decision?.candidates?.takeIf { it.isNotEmpty() }
-            ?: YiMuMcpAPI.refundCandidates(input, PrefManager.yimuConfig())
+            ?: YiMuMcpAPI.refundCandidates(input, config)
+        if (binding != PrefManager.refundBinding()) {
+            ToastUtils.warn(R.string.yimu_refund_reselect)
+            return emptyList()
+        }
+        // Compute from the original expense before reducing it to display fields.
+        fingerprints = rows.associate { it.remoteId to YiMuMcpAPI.refundFingerprint(it) }
         return rows.map { row ->
             BookBillModel().apply {
                 remoteId = row.remoteId
@@ -82,6 +112,10 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
         }
         LaunchedEffect(state) { state.refresh() }
         BillSelector(state) {
+            if (queryBinding != null && (state.loading || !state.interacted)) {
+                dismiss()
+                return@BillSelector
+            }
             selectedBills.clear(); selectedBills.addAll(it)
             val id = selectedBills.firstOrNull().orEmpty()
             onRefund?.invoke(id, state.bills.firstOrNull { row -> row.remoteId == id })

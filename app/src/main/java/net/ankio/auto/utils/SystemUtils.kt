@@ -87,8 +87,11 @@ object SystemUtils {
         val intent = Intent(application, MainActivity::class.java)
         intent.addFlags(FLAG_ACTIVITY_NEW_TASK)
         intent.addFlags(FLAG_ACTIVITY_NO_ANIMATION)
-        application.startActivity(intent)
-        Process.killProcess(Process.myPid())
+        try {
+            application.startActivity(intent)
+        } finally {
+            Process.killProcess(Process.myPid())
+        }
     }
 
     /**

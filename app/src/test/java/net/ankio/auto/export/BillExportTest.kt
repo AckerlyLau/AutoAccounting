@@ -1,5 +1,9 @@
 package net.ankio.auto.export
 
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertFalse
 import android.app.AlarmManager
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -33,6 +37,15 @@ class BillExportTest : AppServerTestBase() {
         PrefManager.billExportEnabled = true; PrefManager.billExportUrl = url; PrefManager.billExportToken = token
     }
 
+    @Test fun retryOnlyTransientFailures() {
+        listOf("network_io", "nas_http_408", "nas_http_429", "nas_http_503").forEach {
+            assertTrue(BillExportWorker.retryable(it))
+        }
+        listOf("disabled", "token_missing", "nas_http_400", "nas_http_401", "nas_http_403").forEach {
+            assertFalse(BillExportWorker.retryable(it))
+        }
+    }
+
     @Test fun preconditionsAreReportedAsShortKinds() {
         PrefManager.billExportEnabled = false
         assertEquals("disabled", kind())
@@ -64,6 +77,24 @@ class BillExportTest : AppServerTestBase() {
         assertEquals(0, f.posted)
     }
 
+    @Test fun snapshotRetainsExactlyOneVersionAndExcludesRecognitionMetadata() = drive {
+        val row = BillInfoModel(money = 18.0, time = 500L, state = BillState.Edited,
+            rawAccountNameFrom = "raw-marker", extendData = "link-marker", ruleName = "rule-marker")
+        val id = net.ankio.auto.http.api.BillAPI.put(row)
+        for (state in listOf(BillState.Synced, BillState.Edited)) {
+            db.billInfoDao().updateStatus(id, state)
+            val snapshot = net.ankio.auto.http.api.BillAPI.exportDaySnapshot(1, 1000).getOrThrow()
+            db.billInfoDao().updateStatus(id, BillState.Wait2Edit)
+            assertEquals(state, snapshot.single().state)
+            val json = BillExporter.payload(snapshot.single())
+            assertTrue(state.name in json)
+            assertFalse("-marker" in json)
+            val retry = BillExporter.idempotencyKey(day, id, json)
+            assertEquals(retry, BillExporter.idempotencyKey(day, id, BillExporter.payload(snapshot.single())))
+            assertFalse(retry == BillExporter.idempotencyKey(day, id, BillExporter.payload(snapshot.single().copy(money = 19.0))))
+        }
+    }
+
     @Test fun schedulerAlarmsAndWorkFollowTheSwitch() {
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
         val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
@@ -77,9 +108,27 @@ class BillExportTest : AppServerTestBase() {
         val periodic = WorkManager.getInstance(app).getWorkInfosForUniqueWork("bill-export-hourly").get()
         assertTrue(periodic.single().state.toString(), periodic.single().state in setOf(WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING))
 
+        val work = WorkManager.getInstance(app)
+        val today = LocalDate.now(zone)
+        assertEquals(TimeUnit.HOURS.toMillis(1), periodic.single().initialDelayMillis)
+        assertTrue(work.getWorkInfosForUniqueWork(BillExportScheduler.workName(today)).get().isEmpty())
         BillExportScheduler.enqueueImmediate(app, -1)
-        assertEquals(1, WorkManager.getInstance(app).getWorkInfosForUniqueWork("bill-export-immediate").get().size)
+        assertEquals(1, WorkManager.getInstance(app).getWorkInfosForUniqueWork("bill-export-immediate-${LocalDate.now(zone).minusDays(1)}").get().size)
 
+        BillExportScheduler.enqueueImmediate(app, 0)
+        assertEquals(1, WorkManager.getInstance(app).getWorkInfosForUniqueWork("bill-export-immediate-${LocalDate.now(zone)}").get().size)
+        // 固定一个尚未完成的前序任务，验证新的同日请求保留在后面，不能替换或并行。
+        val date = today.minusDays(2)
+        val name = BillExportScheduler.workName(date)
+        val previous = OneTimeWorkRequestBuilder<BillExportWorker>()
+            .setInitialDelay(1, TimeUnit.HOURS).build()
+        work.enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, previous).result.get()
+        BillExportScheduler.enqueueDay(app, date)
+        val chain = work.getWorkInfosForUniqueWork(name).get()
+        assertEquals(2, chain.size)
+        assertEquals(WorkInfo.State.ENQUEUED, chain.single { it.id == previous.id }.state)
+        assertEquals(WorkInfo.State.BLOCKED, chain.single { it.id != previous.id }.state)
+        work.cancelUniqueWork(name).result.get()
         PrefManager.billExportEnabled = false
         BillExportScheduler.configure(app)
         assertEquals(0, alarms.scheduledAlarms.size)

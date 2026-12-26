@@ -20,30 +20,47 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.SettingModel
 
 @Dao
-interface SettingDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insert(setting: SettingModel)
+abstract class SettingDao {
+    suspend fun insert(setting: SettingModel) {
+        require(setting.key != Setting.API_KEY)
+        check(putRow(setting) > 0)
+    }
+
+    suspend fun insertAll(list: List<SettingModel>) {
+        require(list.none { it.key == Setting.API_KEY })
+        putRows(list)
+    }
+
+    suspend fun update(setting: SettingModel) {
+        require(setting.key != Setting.API_KEY)
+        check(updateRow(setting) == 1)
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(list: List<SettingModel>)
+    protected abstract suspend fun putRow(setting: SettingModel): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun putRows(list: List<SettingModel>)
 
     @Query("DELETE FROM SettingModel WHERE `key` IN (:keys)")
-    suspend fun deleteKeys(keys: List<String>)
+    abstract suspend fun deleteKeys(keys: List<String>)
 
     @Update
-    suspend fun update(setting: SettingModel)
+    protected abstract suspend fun updateRow(setting: SettingModel): Int
 
     @Query("SELECT * FROM SettingModel WHERE `key` = :key limit 1")
-    suspend fun query(key: String): SettingModel?
+    abstract suspend fun query(key: String): SettingModel?
 
     @Query("SELECT * FROM SettingModel")
-    suspend fun load(): List<SettingModel>
+    abstract suspend fun load(): List<SettingModel>
 
 
     suspend fun set(key: String, value: String) {
+        require(key != Setting.API_KEY)
         val setting = query(key)
         if (setting == null) {
             insert(SettingModel().apply {

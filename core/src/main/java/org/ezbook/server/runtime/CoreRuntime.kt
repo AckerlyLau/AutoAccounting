@@ -11,6 +11,7 @@ import org.ezbook.server.log.ServerLog
 import org.ezbook.server.tools.runCatchingExceptCancel
 import org.ezbook.server.engine.JsNativeLoader
 import org.ezbook.server.platform.CoreProcess
+import org.ezbook.server.settings.SettingUtils
 
 /** 进程启动入口。Room 可用后即可接收请求，只有 JS 执行需要等待原生库。 */
 object CoreRuntime {
@@ -22,11 +23,19 @@ object CoreRuntime {
 
     @Volatile private var ready = false
 
+    fun setBoundApiKeyProvider(provider: ((String, String) -> String)?) {
+        CoreProcess.boundApiKeyProvider = provider
+    }
+
+    fun setApiKeyProvider(provider: () -> String) {
+        CoreProcess.apiKeyProvider = provider
+    }
+
     fun init(application: Application) = init(application, resumePending = true)
 
     private fun loadNativeJs(apkPath: String) {
-        checkNotNull(JsNativeLoader.load(apkPath) { message, error ->
-            if (error != null) Log.w("QuickJS", message, error)
+        checkNotNull(JsNativeLoader.load(apkPath) { _, error ->
+            if (error != null) Log.w("QuickJS", "Native initialization failed (${error.javaClass.simpleName})")
         }) { "Unsupported QuickJS ABI" }
     }
 
@@ -44,9 +53,13 @@ object CoreRuntime {
         }
         CoreProcess.attach(application, load)
         load.start()
+        ServerLog.debugMode = CoreProcess.debugPackage
         if (resumePending) {
             val db = Db.get()
-            withIO { AnalysisTaskService.resumePendingTasks(db) }
+            withIO {
+                SettingUtils.refreshDebugMode()
+                AnalysisTaskService.resumePendingTasks(db)
+            }
         }
         ready = true
     }

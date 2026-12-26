@@ -35,7 +35,9 @@ class BillApiIntegrationTest : CoreTestBase() {
         BillAPI.remove(id)
         assertNull(BillAPI.get(id))
         BillAPI.put(BillInfoModel(money = 3.0, time = now, state = BillState.Wait2Edit))
-        assertEquals(1, BillAPI.edit().size)
+        // 已脱组且无独立回执的子单也在待编辑队列。
+        assertEquals(BillState.Wait2Edit, BillAPI.get(child.id)!!.state)
+        assertEquals(2, BillAPI.edit().size)
         BillAPI.clear()
         assertTrue(BillAPI.edit().isEmpty())
     }

@@ -78,8 +78,12 @@ class DataManagementPreferencePage : PrefsPage() {
         controller.invalidate()
     }
 
+    private var recoveryCode: String? = null
+    private fun consumeCode() = recoveryCode.also { recoveryCode = null }
+
     private val restoreFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { launchUi { toast(restoreManager.restoreFromLocal(it), R.string.restore_success) } }
+        val code = consumeCode()
+        uri?.let { launchUi { toast(restoreManager.restoreFromLocal(it, code), R.string.restore_success) } }
     }
 
     private val backupFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -96,6 +100,7 @@ class DataManagementPreferencePage : PrefsPage() {
 
     private val effects = object : DataManagementPrefs.Effects {
         override val exportTesting get() = this@DataManagementPreferencePage.exportTesting
+        override fun prepareRecovery(code: String) { recoveryCode = code }
         override fun showRecoveryCode() { showCode.value = true }
         override fun backupLocal() {
             if (PrefManager.localBackupPath.isEmpty() || !hasAccessPermission()) {
@@ -117,6 +122,7 @@ class DataManagementPreferencePage : PrefsPage() {
             }
             val host = activity as? HomeActivity ?: return
             val manager = restoreManager
+            val code = consumeCode()
             launchUi {
                 try {
                     val list = WebDAVManager().listLatest()
@@ -125,7 +131,7 @@ class DataManagementPreferencePage : PrefsPage() {
                         list.isFailure -> {
                             ToastUtils.error(DataManagementPrefs.webdavErrorMessage(autoApp, list.exceptionOrNull()))
                         }
-                        latest != null -> toast(manager.restoreFromWebDAV(host, latest), R.string.restore_success)
+                        latest != null -> toast(manager.restoreFromWebDAV(host, latest, code), R.string.restore_success)
                         else -> ToastUtils.error(autoApp.getString(R.string.backup_not_found))
                     }
                 } catch (e: CancellationException) {
@@ -169,7 +175,16 @@ class DataManagementPreferencePage : PrefsPage() {
                         val design = AnkioTheme.design
                         ThemeText(stringResource(R.string.backup_key_info), design.type.rowSub, design.colors.muted)
                         val key = androidx.compose.runtime.remember { BackupKey.current() }
-                        ThemeText(key, design.type.body, design.colors.text)
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            ThemeText(key, design.type.body, design.colors.text)
+                        }
+                        ThemePrimaryButton(onClick = {
+                            val clip = android.content.ClipData.newPlainText("Recovery code", key)
+                            clip.description.extras = android.os.PersistableBundle().apply {
+                                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
+                            autoApp.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(clip)
+                        }, text = stringResource(R.string.backup_copy_code))
                         ThemePrimaryButton(onClick = { showCode.value = false }, text = stringResource(R.string.sure_msg))
                     }
                 }

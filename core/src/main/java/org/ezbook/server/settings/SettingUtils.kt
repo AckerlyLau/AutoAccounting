@@ -19,6 +19,7 @@ import org.ezbook.server.platform.CoreProcess
 import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.Db
+import org.ezbook.server.log.ServerLog
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 /**
@@ -34,7 +35,6 @@ import org.ezbook.server.tools.runCatchingExceptCancel
  * val enabled = SettingUtils.aiBillRecognition()             // 读取布尔配置
  * SettingUtils.setAiBillRecognition(true)                    // 写入布尔配置
  * val apiKey = SettingUtils.apiKey()                         // 读取字符串配置
- * SettingUtils.setApiKey("sk-xxx")                           // 写入字符串配置
  * ```
  */
 object SettingUtils {
@@ -47,6 +47,7 @@ object SettingUtils {
      * - 失败（异常/空）时返回 null，不抛异常
      */
     private suspend fun getRaw(key: String): String? {
+        if (key in Setting.reservedKeys) return null
         return runCatchingExceptCancel { Db.get().settingDao().query(key)?.value }.getOrNull()
     }
 
@@ -61,7 +62,11 @@ object SettingUtils {
      * - 失败时吞掉异常，保证调用方简单可靠
      */
     private suspend fun setRaw(key: String, value: String) {
-        runCatchingExceptCancel { Db.get().settingDao().set(key, value) }
+        require(key !in Setting.reservedKeys)
+        runCatchingExceptCancel {
+            Db.get().settingDao().set(key, value)
+            if (key == Setting.DEBUG_MODE) refreshDebugMode()
+        }
     }
 
     // ===================== 类型化读写（通用） =====================
@@ -211,10 +216,12 @@ object SettingUtils {
     // —— AI 接入参数 ——
 
     /** 后端统一 API Key */
-    suspend fun apiKey(value: String): String = getString(Setting.API_KEY, value)
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun apiKey(value: String): String = CoreProcess.apiKeyProvider()
 
-    /** 设置：后端统一 API Key */
-    suspend fun setApiKey(value: String) = setString(Setting.API_KEY, value)
+    fun boundApiKey(provider: String, uri: String): String =
+        CoreProcess.boundApiKeyProvider?.invoke(provider, uri) ?: CoreProcess.apiKeyProvider()
+
 
     /** 直连 API 地址 */
     suspend fun apiUri(uri: String): String = getString(Setting.API_URI, uri)
@@ -228,12 +235,6 @@ object SettingUtils {
     /** 设置：直连 API 模型 */
     suspend fun setApiModel(value: String) = setString(Setting.API_MODEL, value)
 
-    /** 本地 LLM 模型文件路径（.litertlm）；空表示未配置 */
-    suspend fun aiLocalModelPath(): String = getString(Setting.AI_LOCAL_MODEL_PATH, "")
-
-    /** 设置：本地 LLM 模型文件路径 */
-    suspend fun setAiLocalModelPath(value: String) = setString(Setting.AI_LOCAL_MODEL_PATH, value)
-
     /** 直连 API 提供商 */
     suspend fun apiProvider(): String = getString(Setting.API_PROVIDER, DefaultData.API_PROVIDER)
 
@@ -242,6 +243,10 @@ object SettingUtils {
 
 
     /** 调试开关（Server.logD 用） */
+    internal suspend fun refreshDebugMode() {
+        ServerLog.debugMode = debugMode()
+    }
+
     suspend fun debugMode(): Boolean = getBoolean(Setting.DEBUG_MODE, CoreProcess.debugPackage)
 
     /** 注入的通用 JS（RuleGenerator 用） */

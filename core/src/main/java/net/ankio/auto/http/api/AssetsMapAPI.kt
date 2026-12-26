@@ -21,6 +21,10 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.AssetsMapModel
 
 object AssetsMapAPI {
+    suspend fun swapOrder(firstId: Long, secondId: Long): Boolean = coreCall(false) {
+        Db.get().assetsMapDao().swapOrder(firstId, secondId)
+    }
+
     private val dao get() = Db.get().assetsMapDao()
 
     suspend fun list(page: Int, pageSize: Int, searchKeyword: String = ""): List<AssetsMapModel> =
@@ -36,7 +40,9 @@ object AssetsMapAPI {
         }
 
     suspend fun empty(): List<AssetsMapModel> = coreCall(emptyList()) { dao.empty() }
-    suspend fun put(model: AssetsMapModel): Long = coreCall(0L) { dao.put(model) }
+    suspend fun put(model: AssetsMapModel, keepOrder: Boolean = false): Long = coreCall(0L) {
+        dao.put(model, keepOrder)
+    }
     suspend fun remove(id: Long) = coreCall(Unit) { dao.delete(id) }
     suspend fun getByName(account: String): AssetsMapModel? = coreCall(null) { dao.query(account) }
 

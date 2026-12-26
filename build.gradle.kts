@@ -40,6 +40,7 @@ val enableCoverage = providers.gradleProperty("coverage").isPresent ||
 val coverageModules = listOf(":app", ":core", ":ocr", ":tap", ":theme")
 subprojects {
     tasks.withType<Test>().configureEach {
+        systemProperty("java.net.preferIPv4Stack", "true")
         maxParallelForks = providers.gradleProperty("testMaxParallelForks")
             .map { it.toInt().coerceAtLeast(1) }
             .getOrElse((Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4))

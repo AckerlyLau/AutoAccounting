@@ -13,9 +13,12 @@ import kotlinx.coroutines.launch
 
 /** 供下层使用的进程资源。业务层不依赖启动编排或 Android 宿主。 */
 internal object CoreProcess {
+    @Volatile var boundApiKeyProvider: ((String, String) -> String)? = null
+    @Volatile var apiKeyProvider: () -> String = { "" }
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
         // 日志入库也使用本作用域，异常处理不可再次写库。
-        Log.e("CoreProcess", "Background task failed", error)
+        Log.e("CoreProcess", "Background task failed: ${error.javaClass.simpleName}")
     })
 
     lateinit var application: Application

@@ -31,6 +31,28 @@ class IntakeDedupTest {
         assertTrue(d.firstSms(body.replace("900.00", "842.00")))
     }
 
+    @Test fun repeatedPaymentsAndSmsMetadataRemainDistinct() {
+        assertTrue(d.firstSms("支付 10 元"))
+        now += 90_000
+        assertTrue(d.firstSms("支付 10 元"))
+        val body = "银行卡支出 12 元"
+        assertTrue(d.sms(body, "a", 1, now) != null)
+        assertTrue(d.sms(body, "a", 1, now) == null)
+        assertTrue(d.sms(body, "a", 2, now) != null)
+        assertTrue(d.sms(body, "b", 1, now) != null)
+        assertTrue(d.sms(body, "a", 1, now + 1) != null)
+    }
+
+    @Test fun failedAnalysisReleasesBothChannelsAndPairingIsShort() {
+        val first = requireNotNull(d.sms("消费 10", "a", 1, now))
+        fun smsNotice(id: String) = d.notice("mms", id, now, "a", "消费10", true)
+        assertTrue(smsNotice("one") == null)
+        d.release(first)
+        assertTrue(smsNotice("one") != null)
+        now += 5_000L
+        assertTrue(d.sms("消费10", "a", 1, now) != null)
+    }
+
     @Test fun entriesExpireAfterTtl() {
         assertTrue(d.firstSms("x"))
         now += 121_000

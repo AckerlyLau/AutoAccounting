@@ -7,6 +7,7 @@ import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
+import org.ezbook.server.ledger.yimu.seedBinding
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.ledger.yimu.parseTime
 import org.ezbook.server.ledger.yimu.str
@@ -36,6 +37,7 @@ class RefundCandidateFinderTest : CoreTestBase() {
         db.externalBillDao().insert(original)
         db.externalBillDao().insert(original.copy(remoteId = "older", time = time - 45 * 86_400_000L))
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
             val finder = RefundCandidateFinder(YiMuMcpClient(fake.config()))
             fake.respond = { _, _ -> """{"bills":[]}""" }
             assertTrue(finder.find(refund).isEmpty())
@@ -54,6 +56,7 @@ class RefundCandidateFinderTest : CoreTestBase() {
         dao.insert(original.copy(remoteId = "moved", time = time - 45 * day))
         dao.insert(original.copy(remoteId = "older", time = time - 60 * day))
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
             fake.respond = { _, params ->
                 if (params.str("start_date") == "2026-05-02") """
                     {"bills":[
@@ -74,6 +77,7 @@ class RefundCandidateFinderTest : CoreTestBase() {
             original.copy(remoteId = "file", source = "yimu_file", money = 40.0, account = "钱包"))
         rows.forEach { db.externalBillDao().insert(it) }
         FakeYiMuMcpServer().use { fake ->
+            fake.config().copy(token = "wrong").seedBinding()
             val finder = RefundCandidateFinder(YiMuMcpClient(fake.config().copy(token = "wrong")))
             assertEquals(listOf("secret-origin"), finder.find(refund).map { it.remoteId })
         }
@@ -81,7 +85,7 @@ class RefundCandidateFinderTest : CoreTestBase() {
 
     @Test fun topTwelveAndNoSecretOrPersistentIdsInPrompt() = runBlocking<Unit> {
         db.settingDao().set(Setting.FEATURE_AI_AVAILABLE, "true")
-        db.settingDao().set(Setting.API_KEY, "private-key")
+        org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "private-key" }
         val config = org.ezbook.server.ledger.yimu.YiMuMcpConfig(token = "mcp-secret")
         repeat(20) {
             db.externalBillDao().insert(original.copy(remoteId = "remote-$it", remark = "商户 6222123456789999 (#remote-$it)",

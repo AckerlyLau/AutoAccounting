@@ -26,6 +26,16 @@ import org.ezbook.server.db.model.AssetsMapModel
 
 @Dao
 interface AssetMapDao {
+    @Query("UPDATE AssetsMapModel SET sort=:sort WHERE id=:id")
+    suspend fun updateSort(id: Long, sort: Int): Int
+
+    @Query("SELECT id, sort FROM AssetsMapModel ORDER BY sort ASC, id DESC")
+    suspend fun sortRows(): List<SortRow>
+
+    @Transaction
+    suspend fun swapOrder(firstId: Long, secondId: Long): Boolean =
+        sortRows().swapRows(firstId, secondId, ::updateSort)
+
 
     /**
      * 分页查询资产映射列表
@@ -45,14 +55,7 @@ interface AssetMapDao {
     suspend fun insert(log: AssetsMapModel): Long
 
     @Update
-    suspend fun update(log: AssetsMapModel)
-
-    /**
-     * 批量更新排序值
-     * @param items 包含新排序值的映射列表
-     */
-    @Update
-    suspend fun updateAll(items: List<AssetsMapModel>)
+    suspend fun update(log: AssetsMapModel): Int
 
     @Query("DELETE FROM AssetsMapModel")
     suspend fun clear()
@@ -66,18 +69,21 @@ interface AssetMapDao {
     @Query("SELECT * FROM AssetsMapModel WHERE mapName is null or mapName = ''")
     suspend fun empty(): List<AssetsMapModel>
 
-    /**
-     * 获取当前最大排序值
-     * 用于新增映射时设置默认排序
-     */
+    @Query("SELECT sort FROM AssetsMapModel WHERE id=:id")
+    suspend fun currentSort(id: Long): Int?
+
     @Query("SELECT MAX(sort) FROM AssetsMapModel")
     suspend fun maxSort(): Int?
 
     @Transaction
-    suspend fun put(data: AssetsMapModel): Long {
+    suspend fun put(data: AssetsMapModel, keepOrder: Boolean = false): Long {
+        if (data.id != 0L && keepOrder) {
+            data.sort = currentSort(data.id) ?: return 0L
+            return if (update(data) == 1) data.id else 0L
+        }
         // 新增时设置默认排序值为最大值+1，确保新规则排在最后
         if (data.id == 0L && data.sort == 0) {
-            data.sort = (maxSort() ?: -1) + 1
+            data.sort = Math.addExact(maxSort() ?: -1, 1)
         }
         // 依赖 name 唯一索引触发 REPLACE，简化逻辑
         return insert(data)

@@ -147,7 +147,6 @@ object Setting {
     const val API_KEY = "api_key"                                  // API密钥
     const val API_URI: String = "api_uri"                          // API地址
     const val API_MODEL: String = "api_model"                      // API模型
-    const val AI_LOCAL_MODEL_PATH: String = "ai_local_model_path"  // 本地LLM模型文件路径（.litertlm）
 
     // -------- 提示词管理 --------
     const val AI_BILL_RECOGNITION_PROMPT: String = "ai_bill_recognition_prompt" // 自定义AI账单识别Prompt
@@ -184,10 +183,6 @@ object Setting {
 
     // -------- 外观设置 --------
     const val SYSTEM_LANGUAGE = "setting_system_language"         // 系统语言
-    const val UI_FOLLOW_SYSTEM_ACCENT = "setting_ui_follow_system_accent" // 跟随系统强调色
-    const val UI_THEME_COLOR = "setting_ui_theme_color"            // 主题色标识
-    const val UI_DARK_THEME_MODE = "setting_ui_dark_theme_mode"    // 深色主题模式（-1跟随系统/1强制亮/2强制暗等）
-    const val UI_PURE_BLACK = "setting_ui_pure_black"              // 纯黑暗色
 
     // -------- 更新设置 --------
     const val AUTO_CHECK_APP_UPDATE = "setting_check_app_update"   // 应用更新
@@ -209,7 +204,6 @@ object Setting {
     // ===================================================================
 
     // -------- 自动记账相关（内部使用） --------
-    const val HOOK_AUTO_SERVER: String = "hook_auto_server"         // 自动记账服务
     const val SHOW_AUTO_BILL_TIP = "show_auto_bill_tip"            // 自动记账提示
     const val SETTING_REMIND_BOOK: String = "setting_remind_book"   // 记账提醒
     const val LISTENER_APP_LIST = "setting_listener_app_list"       // 监听应用列表
@@ -246,11 +240,11 @@ object Setting {
     const val INTRO_INDEX: String = "setting_intro_index"           // 引导页索引/阶段
     const val LOCAL_ID: String = "setting_local_id"                // 本地实例ID
     const val TOKEN: String = "setting_token"                       // 访问令牌
-    const val GITHUB_CONNECTIVITY: String = "setting_github_connectivity" // GitHub连通性探测
 
     // -------- 更新设置（其他） --------
     const val LAST_UPDATE_CHECK_TIME: String = "last_update_check_time" // 检查更新时间
     const val CHECK_UPDATE_TYPE = "setting_check_update_type"      // 更新类型
+    const val MANAGED_CATEGORIES = "cloud_category_map_ids"
     const val RULE_VERSION = "setting_rule_version"                // 规则版本
     const val RULE_UPDATE_TIME = "setting_rule_update_time"        // 规则更新时间
 
@@ -263,8 +257,8 @@ object Setting {
 
     // 本机凭据共用清单，同时覆盖旧设置文件中的键名。
     internal val localOnlyKeys = listOf(
-        BILL_EXPORT_TOKEN, YIMU_MCP_TOKEN, "yimu_mcp_token", TOKEN, WEBDAV_PASSWORD, AGENT_API_KEY,
+        API_KEY, BILL_EXPORT_TOKEN, YIMU_MCP_TOKEN, "yimu_mcp_token", TOKEN, WEBDAV_PASSWORD, AGENT_API_KEY,
     )
-    // 记账引擎需要读取当前 API_KEY，但备份快照中同样不能保留。
-    val credentialKeys = localOnlyKeys + API_KEY
+    val credentialKeys = localOnlyKeys
+    internal val reservedKeys = localOnlyKeys + listOf(MANAGED_CATEGORIES, "yimu_active_binding")
 }

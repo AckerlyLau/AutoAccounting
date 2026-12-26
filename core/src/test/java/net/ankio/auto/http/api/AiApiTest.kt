@@ -111,7 +111,8 @@ class AiApiTest : CoreTestBase() {
     }
 
     @Test fun temporaryProfilesLeaveLiveConfigurationUntouchedForAllRequestTypes() = runBlocking<Unit> {
-        val saved = mapOf(Setting.API_KEY to "saved", Setting.API_MODEL to "prod", Setting.API_URI to "https://saved.invalid",
+        org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "saved" }
+        val saved = mapOf(Setting.API_MODEL to "prod", Setting.API_URI to "https://saved.invalid",
             Setting.API_PROVIDER to "DeepSeek")
         assertTrue(SettingAPI.setBatch(saved))
         mock.enqueue(MockResponse().setBody("""{"data":[{"id":"draft-model"}]}"""))
@@ -122,6 +123,8 @@ class AiApiTest : CoreTestBase() {
         assertEquals(2, stream().toList().size)
         repeat(3) { assertFalse(mock.takeRequest().getHeader("Authorization").orEmpty().contains("saved")) }
         assertEquals(saved, SettingAPI.list().associate { it.key to it.value })
+        assertEquals("saved", org.ezbook.server.settings.SettingUtils.apiKey(""))
+        assertNull(db.settingDao().query(Setting.API_KEY))
     }
 
     @Test fun roomRejectsDeviceOnlyCredentialsEvenInsideAMixedBatch() = runBlocking<Unit> {

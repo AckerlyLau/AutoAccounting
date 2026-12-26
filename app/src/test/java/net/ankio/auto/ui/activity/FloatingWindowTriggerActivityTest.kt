@@ -37,6 +37,7 @@ class FloatingWindowTriggerActivityTest {
         PrefManager.useForTest(app.getSharedPreferences("trigger", Context.MODE_PRIVATE))
         try {
             val intent = Intent(app, FloatingWindowTriggerActivity::class.java)
+                .setAction(FloatingWindowTriggerActivity.ACTION_OCR)
                 .putExtra("intentType", "OCR").putExtra("manual", true)
             val activity = Robolectric.buildActivity(FloatingWindowTriggerActivity::class.java, intent).setup().get()
             assertTrue(activity.isFinishing)

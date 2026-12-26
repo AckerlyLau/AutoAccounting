@@ -16,6 +16,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class HideIconTest {
+    @org.junit.After fun resetPrefs() = PrefManager.useForTest(null)
     private val app: TestApp = ApplicationProvider.getApplicationContext()
 
     @Test fun aliasIsTheLauncherEntryAndToggles() {

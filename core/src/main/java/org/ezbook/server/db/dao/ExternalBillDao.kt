@@ -5,6 +5,12 @@ import org.ezbook.server.db.model.ExternalBillModel
 
 @Dao
 interface ExternalBillDao {
+    @Query("SELECT EXISTS(SELECT 1 FROM external_bill WHERE source='yimu_mcp')")
+    suspend fun hasMcp(): Boolean
+
+    @Query("DELETE FROM external_bill WHERE source='yimu_mcp'")
+    suspend fun clearMcp(): Int
+
     @Insert
     suspend fun insert(row: ExternalBillModel): Long
 
@@ -58,10 +64,14 @@ interface ExternalBillDao {
     @Query("""
         DELETE FROM external_bill WHERE time < :cutoffTime
           AND reviewState NOT IN ('pending','duplicate_suspected')
-          AND remoteId NOT IN (SELECT targetRemoteId FROM refund_match WHERE (status IN ('confirmed','applied') OR (status='failed' AND writeLogIdsJson!='[]')))
+          AND remoteId NOT IN (
+              SELECT a.remoteBillId FROM mcp_write_audit a WHERE a.undone=0 AND a.remoteBillId!=''
+                AND (a.writeLogId LIKE 'local-review:%' OR NOT COALESCE($ACTIVE_BINDING, 0))
+          )
+          AND remoteId NOT IN (SELECT targetRemoteId FROM refund_match WHERE (status IN ('confirmed','applied','isolated') OR (status='failed' AND writeLogIdsJson!='[]')))
           AND remoteId NOT IN (
               SELECT remoteBillId FROM mcp_write_audit WHERE undone=0 AND localBillId>0
-              AND localBillId IN (SELECT localBillId FROM refund_match WHERE (status IN ('confirmed','applied') OR (status='failed' AND writeLogIdsJson!='[]')))
+              AND localBillId IN (SELECT localBillId FROM refund_match WHERE (status IN ('confirmed','applied','isolated') OR (status='failed' AND writeLogIdsJson!='[]')))
           )
     """)
     suspend fun deleteExpired(cutoffTime: Long): Int

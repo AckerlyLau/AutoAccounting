@@ -15,6 +15,14 @@ class BillExportAlarmReceiver : BroadcastReceiver() {
             return
         }
         if (intent.action == BillExportScheduler.ACTION_ALARM) {
+            val day = intent.getStringExtra(BillExportWorker.KEY_DAY)
+            if (day != null) {
+                if (net.ankio.auto.utils.PrefManager.billExportEnabled) {
+                    BillExportScheduler.enqueueDay(context, java.time.LocalDate.parse(day))
+                }
+                BillExportScheduler.configure(context)
+                return
+            }
             BillExportScheduler.handleAlarm(
                 context,
                 intent.getIntExtra(BillExportWorker.KEY_DAY_OFFSET, 0),

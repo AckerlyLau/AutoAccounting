@@ -11,6 +11,8 @@ object YiMuSelfWrites {
     private data class Receipt(val key: String, val type: String, val amount: Double, val time: Long, val until: Long)
     private val recent = mutableListOf<Receipt>()
 
+    @Synchronized internal fun reset() = recent.clear()
+
     @Synchronized
     internal fun remember(bill: BillInfoModel, transferType: String?, now: Long = SystemClock.elapsedRealtime()) {
         recent.removeAll { it.until <= now }

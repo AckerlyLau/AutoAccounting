@@ -15,11 +15,13 @@
 
 package org.ezbook.server.analysis
 
-import org.ezbook.server.db.Db
+import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.model.BillSummaryModel
+import org.ezbook.server.tools.roundAmount
+import java.time.Instant
+import java.time.ZoneId
 import org.ezbook.server.db.model.CategoryStatsModel
-import org.ezbook.server.db.model.removeParent
 import java.util.Locale
-import kotlin.math.abs
 
 /**
  * 统计服务：根据时间范围智能选择聚合粒度，只统计基础收入支出。
@@ -37,34 +39,19 @@ object StatisticsService {
         endTime: Long,
         period: String
     ): Map<String, Any?> {
-        val dao = Db.get().billInfoDao()
         val window = SummaryPeriod(startTime, endTime)
         val periodDays = window.days
-
-        // 查询本期数据
-        val totalIncome = dao.sumIncomeWithFee(startTime, endTime)
-        val totalExpense = dao.sumExpenseWithFee(startTime, endTime)
+        val current = PeriodFigures.load(startTime, endTime)
+        val previous = PeriodFigures.load(window.previousStart, window.previousEnd, current.base)
+        val totalIncome = current.income
+        val totalExpense = current.expense
         val netIncome = totalIncome - totalExpense
-
-        // 查询上期数据（用于同比）
-        val prevStart = window.previousStart
-        val prevIncome = dao.sumIncomeWithFee(prevStart, window.previousEnd)
-        val prevExpense = dao.sumExpenseWithFee(prevStart, window.previousEnd)
-
-        // 查询分类统计（查询后删掉父类，仅保留子类；无子类则保留原分类）
-        val expenseCategoryRows = dao.getExpenseCategoryStats(startTime, endTime)
-        val incomeCategoryRows = dao.getIncomeCategoryStats(startTime, endTime)
-        // 查询完成后删除父类（若有子类则只保留子类，否则保留原分类）
-        val expenseCategories = expenseCategoryRows
-            .map { it.copy(cateName = it.cateName.removeParent()) }
-        val incomeCategories = incomeCategoryRows
-            .map { it.copy(cateName = it.cateName.removeParent()) }
-
-        // 查询商户统计
-        val topMerchants = dao.getExpenseShopStats(startTime, endTime).take(20)
-
-        // 交易总数与日均交易数
-        val totalTransactions = dao.getBillsCountByTimeRange(startTime, endTime)
+        val prevIncome = previous.income
+        val prevExpense = previous.expense
+        val expenseCategories = current.categories(BillType.Expend)
+        val incomeCategories = current.categories(BillType.Income)
+        val topMerchants = current.shops()
+        val totalTransactions = current.totalTransactions
         val dailyTransactions =
             if (periodDays > 0) totalTransactions / periodDays.toDouble() else 0.0
 
@@ -80,19 +67,19 @@ object StatisticsService {
         val dailyIncomeFreq = if (periodDays > 0) totalIncomeCount / periodDays.toDouble() else 0.0
 
         // 收支趋势（核心预聚合）
-        val trendData = buildTrendData(startTime, endTime, periodDays)
+        val trendData = buildTrendData(current.bills, periodDays)
 
         // 24小时消费分布（核心预聚合）
-        val hourStats = buildHourStats(startTime, endTime)
+        val hourStats = buildHourStats(current.expenses)
 
         // 消费时间洞察（核心预计算）
         val timeInsight = buildTimeInsight(hourStats)
 
         // 消费生物钟热力图（核心预计算）
-        val heatmap = buildHeatmapData(startTime, endTime)
+        val heatmap = buildHeatmapData(current.expenses)
 
         // 金额分布（核心预计算）
-        val amountDistribution = buildAmountDistribution(startTime, endTime)
+        val amountDistribution = buildAmountDistribution(current.expenses)
 
         // 消费象限（核心预计算）
         val scatter = buildScatterData(expenseCategories)
@@ -102,14 +89,13 @@ object StatisticsService {
 
         // 分类洞察（核心预计算）
         val categoryInsight =
-            buildCategoryInsight(expenseCategories, incomeCategories, totalExpense, totalIncome)
+            buildCategoryInsight(expenseCategories, incomeCategories, current.grossExpense, totalIncome)
 
         // 消费洞察（核心预计算）
         val insights = buildInsightsData(
-            startTime,
-            endTime,
+            current.expenses,
             expenseCategories,
-            totalExpense,
+            current.grossExpense,
             netIncome,
             totalIncome,
             periodDays
@@ -122,6 +108,10 @@ object StatisticsService {
             "basicStats" to mapOf(
                 "totalIncome" to totalIncome,
                 "totalExpense" to totalExpense,
+                "grossExpense" to current.grossExpense,
+                "refund" to current.refund,
+                "baseCurrency" to current.base,
+                "missingRateCount" to current.missingRateCount,
                 "hasIncome" to (totalIncome > 0),
                 "avgIncomePerDay" to (totalIncome / periodDays),
                 "avgExpensePerDay" to (totalExpense / periodDays),
@@ -132,7 +122,7 @@ object StatisticsService {
                 mapOf(
                     "category" to it.cateName,
                     "amount" to it.amount,
-                    "percentage" to if (totalExpense > 0) (it.amount / totalExpense * 100) else 0.0,
+                    "percentage" to if (current.grossExpense > 0) (it.amount / current.grossExpense * 100) else 0.0,
                     "count" to it.count,
                     "avgPerDay" to (it.amount / periodDays)
                 )
@@ -150,6 +140,7 @@ object StatisticsService {
                 "lastPeriod" to mapOf(
                     "totalIncome" to prevIncome,
                     "totalExpense" to prevExpense,
+                    "missingRateCount" to previous.missingRateCount,
                     "savingsRate" to if (prevIncome > 0) ((prevIncome - prevExpense) / prevIncome * 100) else 0.0,
                     "expenseIncomeRatio" to if (prevIncome > 0) (prevExpense / prevIncome * 100) else 0.0
                 ),
@@ -211,70 +202,38 @@ object StatisticsService {
     /**
      * 构建趋势数据（按日/按月/按年）
      */
-    private suspend fun buildTrendData(
-        startTime: Long,
-        endTime: Long,
-        periodDays: Long
-    ): Map<String, Any?> {
-        val dao = Db.get().billInfoDao()
+    private fun BillSummaryModel.localTime() = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
 
-        return when {
-            periodDays > DAYS_IN_YEAR -> {
-                val monthly = dao.getSimpleMonthlyTrend(startTime, endTime)
-                val yearMap = mutableMapOf<String, Pair<Double, Double>>()
-                monthly.forEach { row ->
-                    val year = row.day.take(4)
-                    val current = yearMap[year] ?: (0.0 to 0.0)
-                    yearMap[year] = current.first + row.income!! to current.second + row.expense!!
-                }
-                val labels = yearMap.keys.sorted()
-                val incomes = labels.map { yearMap[it]?.first ?: 0.0 }
-                val expenses = labels.map { yearMap[it]?.second ?: 0.0 }
-                mapOf("labels" to labels, "incomes" to incomes, "expenses" to expenses)
-            }
-
-            periodDays > DAYS_IN_MONTH -> {
-                val monthly = dao.getSimpleMonthlyTrend(startTime, endTime)
-                val labels = monthly.map { it.day }
-                val incomes = monthly.map { it.income }
-                val expenses = monthly.map { it.expense }
-                mapOf("labels" to labels, "incomes" to incomes, "expenses" to expenses)
-            }
-
-            else -> {
-                val daily = dao.getSimpleDailyTrend(startTime, endTime)
-                val labels = daily.map { it.day }
-                val incomes = daily.map { it.income }
-                val expenses = daily.map { it.expense }
-                mapOf("labels" to labels, "incomes" to incomes, "expenses" to expenses)
-            }
+    private fun buildTrendData(bills: List<BillSummaryModel>, periodDays: Long): Map<String, Any?> {
+        val length = when {
+            periodDays > DAYS_IN_YEAR -> 4
+            periodDays > DAYS_IN_MONTH -> 7
+            else -> 10
         }
+        val groups = bills.groupBy { it.localTime().toLocalDate().toString().take(length) }.toSortedMap()
+        val incomes = groups.values.map { rows ->
+            rows.sumOf { if (it.type == BillType.Income) it.money else 0.0 }.roundAmount()
+        }
+        val expenses = groups.values.map { rows ->
+            rows.sumOf {
+                when (it.type) {
+                    BillType.Expend -> it.money
+                    BillType.IncomeRefund -> -it.money
+                    else -> 0.0
+                }
+            }.roundAmount()
+        }
+        return mapOf("labels" to groups.keys.toList(), "incomes" to incomes, "expenses" to expenses)
     }
 
-    /**
-     * 构建24小时消费统计数据
-     */
-    private suspend fun buildHourStats(startTime: Long, endTime: Long): Map<String, Any?> {
-        val dao = Db.get().billInfoDao()
-        val hourStats = dao.getExpenseHourStats(startTime, endTime)
-        val hourMap = hourStats.associateBy { it.bucket }
-
+    private fun buildHourStats(expenses: List<BillSummaryModel>): Map<String, Any?> {
+        val groups = expenses.groupBy { it.localTime().hour }
         val hours = (0..23).map { String.format(Locale.US, "%02d", it) }
-        val amounts = (0..23).map { hour ->
-            val key = String.format(Locale.US, "%02d", hour)
-            hourMap[key]?.amount ?: 0.0
-        }
-        val counts = (0..23).map { hour ->
-            val key = String.format(Locale.US, "%02d", hour)
-            hourMap[key]?.count ?: 0
-        }
-
+        val amounts = (0..23).map { groups[it].orEmpty().sumOf { it.money }.roundAmount() }
+        val counts = (0..23).map { groups[it].orEmpty().size }
         return mapOf("hours" to hours, "amounts" to amounts, "counts" to counts)
     }
 
-    /**
-     * 构建消费时间洞察数据
-     */
     private fun buildTimeInsight(hourStats: Map<String, Any?>): Map<String, Any?> {
         val hours = (hourStats["hours"] as? List<*>)?.filterIsInstance<String>().orEmpty()
         val amounts = (hourStats["amounts"] as? List<*>)?.filterIsInstance<Double>().orEmpty()
@@ -313,30 +272,23 @@ object StatisticsService {
     /**
      * 构建消费生物钟热力图数据（2小时为一个桶）
      */
-    private suspend fun buildHeatmapData(startTime: Long, endTime: Long): Map<String, Any?> {
-        val dao = Db.get().billInfoDao()
+    private fun buildHeatmapData(expenses: List<BillSummaryModel>): Map<String, Any?> {
         val weekDays = listOf("周日", "周一", "周二", "周三", "周四", "周五", "周六")
         val hours = (0..11).map { index ->
             val startHour = index * 2
             String.format(Locale.US, "%02d:00", startHour)
         }
         val matrix = Array(7) { DoubleArray(12) }
-        val rows = dao.getExpenseHeatmapStats(startTime, endTime)
-
-        rows.forEach { row ->
-            val dayIndex = row.bucketDay.toIntOrNull() ?: -1
-            val hourIndex = row.bucketHour.toIntOrNull() ?: -1
-            val bucketIndex = hourIndex / 2
-            if (dayIndex in 0..6 && bucketIndex in 0..11) {
-                matrix[dayIndex][bucketIndex] += row.amount
-            }
+        for (bill in expenses) {
+            val time = bill.localTime()
+            matrix[time.dayOfWeek.value % 7][time.hour / 2] += bill.money
         }
 
         val values = mutableListOf<List<Any>>()
         var maxValue = 0.0
         for (day in 0..6) {
             for (hour in 0..11) {
-                val amount = matrix[day][hour]
+                val amount = matrix[day][hour].roundAmount()
                 if (amount > maxValue) {
                     maxValue = amount
                 }
@@ -355,21 +307,14 @@ object StatisticsService {
     /**
      * 构建金额分布统计数据
      */
-    private suspend fun buildAmountDistribution(startTime: Long, endTime: Long): Map<String, Any?> {
-        val dao = Db.get().billInfoDao()
+    private fun buildAmountDistribution(expenses: List<BillSummaryModel>): Map<String, Any?> {
         val buckets = listOf("0-50", "50-100", "100-200", "200-500", "500-1000", "1000+")
-        val rows = dao.getExpenseAmountDistribution(startTime, endTime)
-        val countMap = rows.associate { it.bucket to it.count }
-
-        return mapOf(
-            "labels" to buckets,
-            "counts" to buckets.map { bucket -> countMap[bucket] ?: 0 }
-        )
+        val thresholds = listOf(50, 100, 200, 500, 1000)
+        val counts = IntArray(buckets.size)
+        for (bill in expenses) counts[thresholds.count { bill.money >= it }]++
+        return mapOf("labels" to buckets, "counts" to counts.toList())
     }
 
-    /**
-     * 构建消费象限数据
-     */
     private fun buildScatterData(expenseCategories: List<CategoryStatsModel>): Map<String, Any?> {
         if (expenseCategories.isEmpty()) {
             return mapOf("points" to emptyList<Any>())
@@ -422,7 +367,7 @@ object StatisticsService {
                 mapOf(
                     "name" to cat.cateName,
                     "value" to (cat.amount * 1.5),
-                    "color" to colors[abs(cat.cateName.hashCode()) % colors.size]
+                    "color" to colors[Math.floorMod(cat.cateName.hashCode(), colors.size)]
                 )
             )
         }
@@ -449,9 +394,7 @@ object StatisticsService {
                 "percentage" to if (totalExpense > 0) ((expenseTop?.amount
                     ?: 0.0) / totalExpense * 100) else 0.0,
                 "count" to (expenseTop?.count ?: 0),
-                "avgPerTransaction" to if ((expenseTop?.count
-                        ?: 0) > 0
-                ) (expenseTop!!.amount / expenseTop.count) else 0.0
+                "avgPerTransaction" to (expenseTop?.takeIf { it.count > 0 }?.let { it.amount / it.count } ?: 0.0)
             ),
             "income" to mapOf(
                 "category" to (incomeTop?.cateName ?: ""),
@@ -459,9 +402,7 @@ object StatisticsService {
                 "percentage" to if (totalIncome > 0) ((incomeTop?.amount
                     ?: 0.0) / totalIncome * 100) else 0.0,
                 "count" to (incomeTop?.count ?: 0),
-                "avgPerTransaction" to if ((incomeTop?.count
-                        ?: 0) > 0
-                ) (incomeTop!!.amount / incomeTop.count) else 0.0
+                "avgPerTransaction" to (incomeTop?.takeIf { it.count > 0 }?.let { it.amount / it.count } ?: 0.0)
             )
         )
     }
@@ -469,34 +410,31 @@ object StatisticsService {
     /**
      * 构建消费洞察数据
      */
-    private suspend fun buildInsightsData(
-        startTime: Long,
-        endTime: Long,
+    private fun buildInsightsData(
+        expenses: List<BillSummaryModel>,
         expenseCategories: List<CategoryStatsModel>,
         totalExpense: Double,
         netIncome: Double,
         totalIncome: Double,
         periodDays: Long
     ): Map<String, Any?> {
-        val dao = Db.get().billInfoDao()
         val topCategory = expenseCategories.firstOrNull()
         val totalExpenseCount = expenseCategories.sumOf { it.count }
         val avgExpensePerTransaction =
             if (totalExpenseCount > 0) totalExpense / totalExpenseCount else 0.0
 
         // 拿铁因子（小额消费）
-        val smallStats = dao.getSmallExpenseStats(startTime, endTime, 100.0)
-        val latteAmount = smallStats.amount
-        val latteCount = smallStats.count
-
-        // 大额消费
-        val largeStats = dao.getLargeExpenseStats(startTime, endTime, 1000.0)
-        val largeAmount = largeStats.amount
+        val small = expenses.filter { it.money < 100 }
+        val latteAmount = small.sumOf { it.money }.roundAmount()
+        val latteCount = small.size
+        val large = expenses.filter { it.money >= 1000 }
+        val largeAmount = large.sumOf { it.money }.roundAmount()
         val largeRatio = if (totalExpense > 0) (largeAmount / totalExpense * 100) else 0.0
 
         // 周末消费
-        val weekendStats = dao.getWeekendExpenseSum(startTime, endTime)
-        val weekendAmount = weekendStats.amount
+        val weekendAmount = expenses.sumOf {
+            if (it.localTime().dayOfWeek.value >= 6) it.money else 0.0
+        }.roundAmount()
         val weekendRatio = if (totalExpense > 0) (weekendAmount / totalExpense * 100) else 0.0
 
         // 消费画像与标签
@@ -518,7 +456,7 @@ object StatisticsService {
             ),
             "largeExpense" to mapOf(
                 "amount" to largeAmount,
-                "count" to largeStats.count,
+                "count" to large.size,
                 "ratio" to largeRatio,
                 "suggestion" to ""
             ),

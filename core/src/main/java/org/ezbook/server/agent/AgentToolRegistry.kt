@@ -1,5 +1,8 @@
 package org.ezbook.server.agent
 
+import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.db.model.baseAmountOrNull
+
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import org.ezbook.server.db.AppDatabase
@@ -104,15 +107,17 @@ class AgentToolRegistry(
                 val category = args.string("category").orEmpty()
                 val days = args.integer("days")?.coerceIn(1, 90)?.toInt() ?: 30
                 val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)
-                db.samples(days, System.currentTimeMillis()).mapNotNull { (b) ->
+                val base = SettingUtils.baseCurrency()
+                db.samples(days, System.currentTimeMillis()).mapNotNull { (b, remote) ->
                     if (!b.cateName.contains(category, true) ||
                         !b.accountNameFrom.contains(account, true) && !b.accountNameTo.contains(account, true) ||
                         !match(b.shopName, b.shopItem, b.cateName, b.accountNameFrom, b.accountNameTo, b.ruleName)
                     ) return@mapNotNull null
-                    mapOf("time" to fmt.format(b.time), "amount" to b.money, "type" to b.type.name,
+                    val amount = remote?.money ?: b.baseAmountOrNull(base)
+                    mapOf("time" to fmt.format(b.time), "amount" to amount, "missingRate" to (amount == null),
+                        "type" to b.type.name,
                         "shopName" to b.shopName, "shopItem" to b.shopItem,
-                        "category" to b.cateName, "account" to b.accountNameFrom,
-                        "toAccount" to b.accountNameTo, "ruleName" to b.ruleName)
+                        "category" to b.cateName, "ruleName" to b.ruleName)
                 }
             }
             else -> invalid("unknown_tool")

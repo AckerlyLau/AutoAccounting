@@ -16,9 +16,10 @@ class RuleChangeValidator(
     suspend fun propose(summary: String, operations: List<JsonObject>): RuleChangePlan {
         if (summary.isBlank() || summary.length > 300) invalid("summary")
         if (operations.size !in 1..20) invalid("operations")
-        val (rows, catalog) = db.withTransaction { db.ruleRows() to db.catalog() }
+        val snapshot = db.withTransaction { db.ruleState() }
+        val (rows, catalog) = snapshot
         val changes = validate(rows, catalog, operations.mapIndexed { i, o -> i + 1 to o })
-        val result = evaluator.compare(db, catalog, rows, changes)
+        val result = evaluator.compare(db, snapshot, changes)
         return RuleChangePlan(summary, changes.mapIndexed { i, change ->
             PlannedChange(change.index, change.type, change.before?.description(), change.after?.description(),
                 change.type.isDelete || change.after?.enabled == false, result.impacts[i])
@@ -69,9 +70,13 @@ class RuleChangeValidator(
                         val spec = rule(input, row, catalog)
                         val (js, element) = compile(spec)
                         val consistent = row.js == js || (spec.remark.isEmpty() && row.js == compile(spec, false).first)
-                        // 排序只改变优先级。生效中的旧脚本无法核对时，需单独预览一次结构化更新。
-                        if (row.enabled && !consistent) invalid("rule_requires_update")
-                        build(row, if (consistent) changed else changed.copy(js = js, element = element))
+                        // 仅排序时允许没有显式方向的旧规则，但不借机重写其脚本。试跑还要检查新胜出的方向。
+                        if (!toggle && !consistent) {
+                            val original = CategoryRuleSpec.parse(row.element)
+                            if (row.js != compile(original).first && row.js != compile(original, false).first)
+                                invalid("rule_requires_update")
+                        } else if (row.enabled && !consistent) invalid("rule_requires_update")
+                        build(row, if (!toggle || consistent) changed else changed.copy(js = js, element = element))
                     }
                 }
                 ChangeType.UPSERT_ASSET_MAP, ChangeType.UPSERT_CATEGORY_MAP -> {

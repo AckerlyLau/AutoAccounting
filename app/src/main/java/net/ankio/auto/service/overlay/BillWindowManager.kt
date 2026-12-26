@@ -15,6 +15,7 @@
 
 package net.ankio.auto.service.overlay
 
+import net.ankio.auto.ui.utils.ToastUtils
 import android.content.Context
 import android.view.WindowManager
 import kotlinx.coroutines.CancellationException
@@ -102,9 +103,13 @@ class BillWindowManager(
                 context.getString(R.string.repeat_toast_action_dont_merge)
             ) {
                 App.launch {
-                    bill.groupId = -1
-                    BillAPI.put(bill)
-                    autoApp.dispatchBillIntent(BillInfoIntent(bill, "UndoMerge"))
+                    BillAPI.unGroup(bill.id)
+                    val detached = BillAPI.get(bill.id)
+                    if (detached == null || detached.groupId != -1L) {
+                        ToastUtils.warn(R.string.yimu_edit_changed)
+                    } else if (detached.state == BillState.Wait2Edit) {
+                        autoApp.dispatchBillIntent(BillInfoIntent(detached, "UndoMerge"))
+                    }
                 }
             }
         }
@@ -153,7 +158,7 @@ class BillWindowManager(
             currentBill = parentBill
             currentDialog?.setBillInfo(parentBill)
             if (floatingTip.isVisible()) floatingTip.updateContent(parentBill)
-        } else {
+        } else if (waiting.containsKey(parentBill.id)) {
             parentBills[parentBill.id] = parentBill
         }
     }
@@ -277,8 +282,8 @@ class BillWindowManager(
 
         when (action) {
             FloatEvent.AUTO_ACCOUNT -> {
-                currentBill?.let { BillTool.saveBill(it) }
-                processNextBill()
+                val bill = currentBill ?: return processNextBill()
+                BillTool.saveBill(bill) { processNextBill() }
             }
             FloatEvent.POP_EDIT_WINDOW -> currentBill?.let { showEditDialog() }
             FloatEvent.NO_ACCOUNT -> currentBill?.let { deleteBill() }
@@ -330,7 +335,7 @@ class BillWindowManager(
         }
 
         if (!PrefManager.confirmDeleteBill) {
-            launch { BillAPI.remove(billId) }
+            launch { if (!BillAPI.removeConfirmed(billId)) ToastUtils.error(R.string.yimu_delete_failed) }
             processNextBill()
             return
         }
@@ -342,7 +347,7 @@ class BillWindowManager(
             dialog.setMessage(R.string.delete_bill_message)
                 .setPositiveButton(R.string.sure_msg) { _, _ ->
                     if (!destroyed && deleteDialog === dialog) {
-                        launch { BillAPI.remove(billId) }
+                        launch { if (!BillAPI.removeConfirmed(billId)) ToastUtils.error(R.string.yimu_delete_failed) }
                         processNextBill()
                     }
                 }

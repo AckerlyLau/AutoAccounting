@@ -19,6 +19,11 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.util.AtomicFile
 import androidx.room.Room.databaseBuilder
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.ezbook.server.constant.Setting
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -60,6 +65,11 @@ object Db {
             .addMigrations(MIGRATION_20_21)
             .addMigrations(MIGRATION_21_22)
             .addMigrations(MIGRATION_22_23)
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onOpen(db: SupportSQLiteDatabase) {
+                    db.execSQL("DELETE FROM SettingModel WHERE `key`=?", arrayOf(Setting.API_KEY))
+                }
+            })
             .build()
 
     @Synchronized
@@ -110,7 +120,7 @@ object Db {
             check(copy.version > 0 && copy.isDatabaseIntegrityOk) { "Invalid database" }
             copy.execSQL("DELETE FROM LogModel")
             // Only the detached snapshot is compacted. Never export or import device credentials.
-            val keys = org.ezbook.server.constant.Setting.credentialKeys.toTypedArray()
+            val keys = Setting.credentialKeys.toTypedArray()
             copy.delete("SettingModel", "`key` IN (${keys.joinToString { "?" }})", keys)
             copy.execSQL("VACUUM")
         }
@@ -141,7 +151,12 @@ object Db {
     }
 
     /** 始终先处理独立副本。新库经 Room 实际打开、校验及迁移后才丢弃原库。 */
-    suspend fun import(context: Context, file: File) = dbMutex.withLock {
+    suspend fun import(context: Context, file: File, installPreferences: () -> Unit = {}) =
+        withContext(Dispatchers.IO) {
+            dbMutex.withLock { install(context, file, installPreferences) }
+        }
+
+    private fun install(context: Context, file: File, installPreferences: () -> Unit) {
         if (!file.isFile || file.length() == 0L) throw IOException("Missing or empty database")
         val current = context.getDatabasePath(DATABASE_NAME)
         val stage = context.getDatabasePath(STAGING_NAME)
@@ -151,7 +166,7 @@ object Db {
             file.copyTo(stage, overwrite = true)
             compact(stage)
             validateStaging(context)
-            replace(context, current, stage)
+            replace(context, current, stage, installPreferences)
         } finally {
             context.deleteDatabase(STAGING_NAME)
         }
@@ -176,7 +191,7 @@ object Db {
         openStagedCopy(resetIdentity = false)
     }
 
-    private fun replace(context: Context, current: File, stage: File) {
+    private fun replace(context: Context, current: File, stage: File, installPreferences: () -> Unit) {
         val backup = context.getDatabasePath(ROLLBACK_NAME)
         db.close() // 最后一个连接关闭时 SQLite 合并 WAL。
         var moved = false
@@ -191,18 +206,20 @@ object Db {
             val replacement = build(context)
             try {
                 replacement.openHelper.writableDatabase
+                // 两个存储都安装成功后才发布句柄，偏好失败仍能恢复完整的旧库。
+                installPreferences()
                 db = replacement
             } catch (error: Throwable) {
                 replacement.close()
                 throw error
             }
-            if (moved) backup.delete()
         } catch (error: Throwable) {
             if (installed) context.deleteDatabase(DATABASE_NAME)
             if (moved) check(backup.renameTo(current)) { "Cannot restore original database" }
             init(context)
             throw error
         }
+        if (moved) runCatching { backup.delete() }
     }
 
     suspend fun clear(context: Context) = dbMutex.withLock {

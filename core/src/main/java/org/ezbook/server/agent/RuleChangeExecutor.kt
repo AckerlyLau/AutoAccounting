@@ -31,23 +31,25 @@ class RuleChangeExecutor(
         }
     }
 
-    suspend fun apply(plan: RuleChangePlan, selectedIds: Set<Int>): AppliedChanges = db.withTransaction {
+    suspend fun apply(plan: RuleChangePlan, selectedIds: Set<Int>): AppliedChanges {
         val approved = plan.mutations.filter { it.index in selectedIds }
         if (approved.isEmpty() || approved.size != selectedIds.size) invalid("selection")
-        val rows = db.ruleRows()
-        val catalog = db.catalog()
-        val changes = validator.revalidate(rows, catalog, approved)
+        val state = db.withTransaction { db.ruleState() }
+        val changes = validator.revalidate(state.rows, state.catalog, approved)
         // 取消勾选可能改变覆盖关系，不能沿用整份草案的一木候选。
-        val preview = validator.evaluator.compare(db, catalog, rows, changes)
-        val before = changes.mapNotNull { it.before }
-        before.forEach { it.remove(db) }
-        val after = changes.mapNotNull { it.after }.map { row -> row.copy(id = row.insert(db)) }
-        val audit = RuleChangeAuditModel(
-            summary = plan.summary,
-            operationsJson = json.toJson(changes.map { JsonParser.parseString(it.input) }),
-            beforeJson = json.toJson(before), afterJson = json.toJson(after),
-        )
-        AppliedChanges(db.ruleChangeAuditDao().insert(audit), preview.corrections)
+        val preview = validator.evaluator.compare(db, state, changes)
+        return db.withTransaction {
+            if (!state.matches(db.ruleState())) invalid("stale")
+            val before = changes.mapNotNull { it.before }
+            before.forEach { it.remove(db) }
+            val after = changes.mapNotNull { it.after }.map { row -> row.copy(id = row.insert(db)) }
+            val audit = RuleChangeAuditModel(
+                summary = plan.summary,
+                operationsJson = json.toJson(changes.map { JsonParser.parseString(it.input) }),
+                beforeJson = json.toJson(before), afterJson = json.toJson(after),
+            )
+            AppliedChanges(db.ruleChangeAuditDao().insert(audit), preview.corrections, state.binding)
+        }
     }
 
     suspend fun rollback(auditId: Long) = db.withTransaction {
@@ -76,6 +78,7 @@ class RuleChangeExecutor(
         var processed = 0
         try {
             val client = YiMuConnection.client(config)
+            if (applied.binding != client.binding) return HistoryResult(0, applied)
             for (group in applied.corrections.chunked(50)) {
                 val bills = client.queryAllBills(BillQuery(ids = group.map { it.remoteId }, includeExcluded = true))
                 for (target in group) {
@@ -111,7 +114,7 @@ class RuleChangeExecutor(
         } catch (_: Exception) {
             // 已成功和复核时失效的项目都不再提交。仅保留中断项及尚未处理的项目。
         }
-        return HistoryResult(updated, AppliedChanges(applied.auditId, applied.corrections.drop(processed)))
+        return HistoryResult(updated, AppliedChanges(applied.auditId, applied.corrections.drop(processed), applied.binding))
     }
 }
 

@@ -101,26 +101,32 @@ object BillMerger {
 
         // 合并转出账户：只要任一方有值就尝试选择更好的
         if (source.accountNameFrom.isNotEmpty() || target.accountNameFrom.isNotEmpty()) {
+            val previous = target.accountNameFrom
             target.accountNameFrom = selectBetterAccount(
                 source.accountNameFrom,
                 target.accountNameFrom,
                 knownAssets
             )
+            if (previous != target.accountNameFrom) target.rawAccountNameFrom = source.rawAccountNameFrom
         }
 
         // 合并转入账户：只要任一方有值就尝试选择更好的
         if (source.accountNameTo.isNotEmpty() || target.accountNameTo.isNotEmpty()) {
+            val previous = target.accountNameTo
             target.accountNameTo = selectBetterAccount(
                 source.accountNameTo,
                 target.accountNameTo,
                 knownAssets
             )
+            if (previous != target.accountNameTo) target.rawAccountNameTo = source.rawAccountNameTo
         }
 
         // 非转账账单：如果 accountNameFrom 为空但 accountNameTo 有值，移到 accountNameFrom
         if (!isTransfer && target.accountNameFrom.isEmpty() && target.accountNameTo.isNotEmpty()) {
             target.accountNameFrom = target.accountNameTo
             target.accountNameTo = ""
+            target.rawAccountNameFrom = target.rawAccountNameTo
+            target.rawAccountNameTo = ""
         }
     }
 

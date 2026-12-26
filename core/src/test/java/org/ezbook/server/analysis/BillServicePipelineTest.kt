@@ -50,7 +50,7 @@ class BillServicePipelineTest : CoreTestBase() {
         set(Setting.AI_CATEGORY_RECOGNITION, "false")
         set(Setting.API_PROVIDER, "ChatGPT")
         set(Setting.API_URI, ai.url("/v1").toString())
-        set(Setting.API_KEY, "")
+        org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "" }
         set(Setting.API_MODEL, "m")
         runBlocking {
             db.ruleDao().insert(RuleModel().apply {
@@ -134,5 +134,59 @@ class BillServicePipelineTest : CoreTestBase() {
     @Test fun invalidTypeIsRejected() = runBlocking {
         val r = BillService(db, jsExecutor = js).analyze(AnalysisParams("a", "BAD", false, "x"), app)
         assertEquals(400, r.code)
+    }
+
+    @Test fun previewSkipsPersistenceAndTransfersSkipCategorization() = runBlocking<Unit> {
+        set(Setting.SETTING_ASSET_MANAGER, "true")
+        set(Setting.AUTO_ASSET_MAPPING, "true")
+        set(Setting.AI_ASSET_MAPPING, "false")
+        var categoryRuns = 0
+        var exports = 0
+        var result = """{"type":"Transfer","money":23.4,"remark":"原备注","accountNameFrom":"未分配账户"}"""
+        val fake = object : JsExecutor() {
+            override suspend fun run(code: String, data: String): String {
+                if ("RULE_MARK" in code) return result
+                categoryRuns++
+                return """{"category":"交通"}"""
+            }
+        }
+        val request = AnalysisParams("com.tencent.mm", "NOTICE", true, "已支付")
+        BillExportSignal.register { exports++ }
+        try {
+            val service = BillService(db, jsExecutor = fake)
+            val transfer = service.analyze(request, app).data!!.billInfoModel
+            assertEquals(BillType.Transfer, transfer.type)
+            assertEquals("原备注", transfer.remark)
+            assertEquals("", transfer.cateName)
+            assertEquals(0, categoryRuns)
+            result = """{"type":"Expend","money":2,"remark":"保留","accountNameFrom":"未分配账户"}"""
+            val expense = service.analyze(request, app).data!!.billInfoModel
+            assertEquals(1, categoryRuns)
+            assertEquals("保留", expense.remark)
+            assertEquals(0, exports)
+            assertEquals(0, db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).size)
+            assertEquals(0, db.assetsMapDao().list().size)
+            assertEquals(0, db.dataDao().load(10, 0, "", null, null, null).size)
+            assertEquals(0, ai.requestCount)
+        } finally {
+            BillExportSignal.register(null)
+        }
+    }
+
+    @Test fun userAndSystemNamesDoNotShareAutoRecord() = runBlocking<Unit> {
+        val system = db.ruleDao().loadAllSystem().single()
+        db.ruleDao().insert(RuleModel().apply {
+            app = system.app
+            type = system.type
+            name = system.name
+            creator = "user"
+            systemRuleName = "user_rule"
+            js = "/*RULE_MARK*/"
+            autoRecord = true
+        })
+        js.bill = """{"type":"Expend","money":10,"ruleName":"微信支付"}"""
+        val request = AnalysisParams(system.app, system.type, true, "已支付")
+        val result = BillService(db, jsExecutor = js).analyze(request, app)
+        assertEquals(true, result.data!!.billInfoModel.auto)
     }
 }

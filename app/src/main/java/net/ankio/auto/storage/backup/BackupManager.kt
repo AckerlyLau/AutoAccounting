@@ -60,8 +60,9 @@ class BackupManager(private val context: Context) {
                     loading?.setText(R.string.backup_webdav)
                     WebDAVManager().upload(file, name).getOrThrow()
                 } else {
-                    saveToUserDirectory(file, name)
-                    cleanupLocalBackups()
+                    val folder = PrefManager.localBackupPath.toUri()
+                    saveToUserDirectory(file, name, folder)
+                    cleanupLocalBackups(folder, name)
                 }
                 PrefManager.lastBackupTime = System.currentTimeMillis()
                 BackupResult.Success(name)
@@ -103,8 +104,7 @@ class BackupManager(private val context: Context) {
     /**
      * 保存备份文件到用户选择的目录
      */
-    private fun saveToUserDirectory(backupFile: File, filename: String) {
-        val uri = PrefManager.localBackupPath.toUri()
+    private fun saveToUserDirectory(backupFile: File, filename: String, uri: Uri) {
         
         val documentUri = DocumentsContract.buildDocumentUriUsingTree(
             uri,
@@ -129,11 +129,9 @@ class BackupManager(private val context: Context) {
     /**
      * 清理本地旧备份，只保留用户配置数量的文件
      */
-    private suspend fun cleanupLocalBackups() = withIO {
+    private suspend fun cleanupLocalBackups(uri: Uri, created: String) = withIO {
         try {
             val keepCount = PrefManager.backupKeepCount.coerceAtLeast(1)
-            val uri = PrefManager.localBackupPath.toUri()
-
             // 列出所有备份文件
             val backupFiles = mutableListOf<Pair<String, Uri>>()
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
@@ -152,7 +150,8 @@ class BackupManager(private val context: Context) {
                 null
             )
             try {
-                if (cursor == null) return@withIO
+                if (cursor == null || cursor.extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
+                    cursor.extras.containsKey(DocumentsContract.EXTRA_ERROR)) return@withIO
                 val nameIndex =
                     cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                 val idIndex =
@@ -160,7 +159,7 @@ class BackupManager(private val context: Context) {
 
                 while (cursor.moveToNext()) {
                     val name = cursor.getString(nameIndex)
-                    if (name.endsWith("." + BackupFileManager.SUFFIX)) {
+                    if (isBackup(name)) {
                         val docId = cursor.getString(idIndex)
                         val fileUri = DocumentsContract.buildDocumentUriUsingTree(uri, docId)
                         backupFiles.add(Pair(name, fileUri))
@@ -174,7 +173,7 @@ class BackupManager(private val context: Context) {
             backupFiles.sortWith { first, second -> backupOrder.compare(second.first, first.first) }
 
             // 删除超出保留数量的旧文件
-            if (backupFiles.size > keepCount) {
+            if (backupFiles.take(keepCount).any { it.first == created } && backupFiles.size > keepCount) {
                 val filesToDelete = backupFiles.drop(keepCount)
                 Logger.d("清理本地备份: 保留${keepCount}个，删除${filesToDelete.size}个旧文件")
                 var deletedCount = 0

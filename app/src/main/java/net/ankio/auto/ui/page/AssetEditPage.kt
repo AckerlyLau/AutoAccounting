@@ -40,7 +40,7 @@ class AssetEditPage : ComposePage() {
         val repo = object : AssetEditRepository {
             override suspend fun icons() = AssetsUtils.list(ctx)
             override suspend fun get(id: Long) = AssetsAPI.getById(id)
-            override suspend fun save(model: AssetsModel) = AssetsAPI.save(model)
+            override suspend fun save(model: AssetsModel) = AssetsAPI.save(model, keepOrder = true)
         }
         val vm = viewModel<AssetEditViewModel>(factory = viewModelFactory {
             initializer {

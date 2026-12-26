@@ -25,7 +25,7 @@ class AiProvidersTest : CoreTestBase() {
     @Before fun startMock() {
         mock.start()
         set(Setting.API_URI, mock.url("/").toString().trimEnd('/'))
-        set(Setting.API_KEY, "sk-test")
+        org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "sk-test" }
         set(Setting.API_MODEL, "m1")
     }
 
@@ -69,7 +69,7 @@ class AiProvidersTest : CoreTestBase() {
 
         mock.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"bad key"}}"""))
         val err = ai.request("s", "u", p).exceptionOrNull()!!.message!!
-        assertTrue(err, err.contains("bad key"))
+        assertEquals("AI request failed", err)
 
         mock.enqueue(MockResponse().setBody("""{"choices":[]}"""))
         assertTrue(ai.request("s", "u", p).isFailure)
@@ -123,7 +123,7 @@ class AiProvidersTest : CoreTestBase() {
         assertEquals("ab", out.toString())
         mock.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"code":"1302","message":"限流"}}"""))
         val e = ai.request("s", "u", p).exceptionOrNull()
-        assertTrue(e?.message.orEmpty(), e?.message.orEmpty().contains("限流"))
+        assertEquals("AI request failed", e?.message)
     }
 
     @Test fun recognitionMustNeverForwardProviderBodiesOrKeysToLogcat() = runBlocking<Unit> {
@@ -131,7 +131,7 @@ class AiProvidersTest : CoreTestBase() {
         val key = "mock-key-not-for-logs"
         val name = "private-vendor-qq"
         val input = "private-input-qq"
-        set(Setting.API_KEY, key)
+        org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { key }
         val tool = org.ezbook.server.ai.tools.BillTool()
         suspend fun analyze() = tool.execute(input, "test", org.ezbook.server.constant.DataType.NOTICE)
         mock.enqueue(openAiOk("""{"shopName":"$name","money":5,"type":"Expend"}"""))

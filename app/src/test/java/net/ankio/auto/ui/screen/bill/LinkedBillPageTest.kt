@@ -10,6 +10,7 @@ import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.testing.field
+import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.ui.screen.billeditor.BillEditorTags
 import net.ankio.auto.ui.page.BillPage
@@ -45,8 +46,10 @@ class LinkedBillPageTest : AppServerTestBase() {
         ledger = LedgerTestServer(license)
         ledger.rows = """[{"id":"remote1","time":${row.time},"type":"expense","amount":41.75,"remark":"revised"}]"""
         runBlocking {
+            val binding = PrefManager.yimuConfig().bindingLabel()
+            db.settingDao().set("yimu_active_binding", binding)
             row.id = BillAPI.put(row)
-            db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = row.id, writeLogId = "w1",
+            db.mcpWriteAuditDao().insert(McpWriteAuditModel(summary = "$binding|", localBillId = row.id, writeLogId = "w1",
                 remoteBillId = "remote1", action = "add_bill"))
             db.externalBillDao().insert(ExternalBillModel(source = "yimu_mcp", remoteId = "remote1",
                 type = "expense", money = 23.0, origin = "self_written"))
@@ -66,10 +69,10 @@ class LinkedBillPageTest : AppServerTestBase() {
         await { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun confirmDelete(linked: Boolean) {
+    private fun confirmDelete(linked: Boolean, localId: Long = row.id) {
         val page = BillPage()
         compose.setContent { page.Render(null) }
-        val tag = BillRowTags.row(row.id)
+        val tag = BillRowTags.row(localId)
         waitTag(tag)
         compose.onNodeWithTag(tag).performTouchInput { longClick() }
         waitTag(ConfirmTags.OK)
@@ -130,6 +133,48 @@ class LinkedBillPageTest : AppServerTestBase() {
         assertGone()
         assertEquals(listOf("delete_bill"), ledger.tools.filterNot { it == "query_bills" })
         assertTrue("remote1" in ledger.updated)
+    }
+
+    @Test fun linkedDeleteDecimalRefusalPreservesConfirmedBill() = checkDeleteAfterSync("1.00", refused = true)
+
+    @Test fun linkedDeleteDecimalZeroRemovesConfirmedBill() = checkDeleteAfterSync("0.00", refused = false)
+
+    private fun checkDeleteAfterSync(flag: String, refused: Boolean) {
+        PrefManager.yimuMcpSilentWrite = true
+        respond("""{"success":true,"write_log_id":"W170","bill_id":"A170"}""")
+        val saved = drive {
+            val id = BillAPI.put(row.copy(id = 0, state = BillState.Edited))
+            assertTrue(BillTool.syncBill(checkNotNull(BillAPI.get(id))).success)
+            checkNotNull(BillAPI.get(id))
+        }
+        assertEquals(BillState.Synced, saved.state)
+        val receipt = drive { checkNotNull(YiMuMcpAPI.deletableWrite(saved.id)) }
+        assertEquals("W170", receipt.writeLogId)
+        assertEquals("A170", receipt.remoteBillId)
+        ledger.rows = """[{"id":"A170","time":${saved.time},"type":"expense","amount":${saved.money}}]"""
+        respond("""{"write_log_id":"D42","bill_id":"A170","refused":$flag}""")
+        confirmDelete(linked = true, localId = saved.id)
+        val failures = listOf(R.string.yimu_delete_failed, R.string.yimu_delete_denied).map(app::getString)
+        await { ShadowToast.getTextOfLatestToast() in failures || runBlocking { BillAPI.get(saved.id) == null } }
+        assertEquals(listOf("add_bill", "delete_bill"), ledger.tools.filterNot { it == "query_bills" })
+        assertEquals("A170", com.google.gson.JsonParser.parseString(ledger.updated).asJsonObject["id"].asString)
+        drive {
+            val unresolved = db.mcpWriteAuditDao().unresolved()
+            if (refused) {
+                assertTrue(BillAPI.get(saved.id) == saved)
+                assertTrue(YiMuMcpAPI.activeWrite(saved.id) == receipt)
+                assertNotNull(db.externalBillDao().find("yimu_mcp", "A170"))
+                val pending = unresolved.single()
+                assertEquals("delete_bill", pending.action)
+                assertEquals(saved.id, pending.localBillId)
+                assertEquals("A170", pending.remoteBillId)
+            } else {
+                assertNull(BillAPI.get(saved.id))
+                assertNull(YiMuMcpAPI.activeWrite(saved.id))
+                assertNull(db.externalBillDao().find("yimu_mcp", "A170"))
+                assertTrue(unresolved.isEmpty())
+            }
+        }
     }
 
     @Test fun checkedAlreadyDeletedStillRemovesLocalBill() {

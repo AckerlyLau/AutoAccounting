@@ -13,6 +13,7 @@ import kotlin.coroutines.coroutineContext
  * 写入、撤销和删除后，在途的哨兵或退款查询也不能用旧响应覆盖最新镜像。
  */
 internal class YiMuSyncBatch private constructor() : AbstractCoroutineContextElement(Key) {
+    @Volatile private var invalidated = false
     private val detached = ConcurrentHashMap.newKeySet<Long>()
     private val changed = ConcurrentHashMap.newKeySet<String>()
 
@@ -30,6 +31,8 @@ internal class YiMuSyncBatch private constructor() : AbstractCoroutineContextEle
             }
         }
 
+        fun invalidateAll() { running.forEach { it.invalidated = true } }
+
         fun invalidate(localId: Long) {
             if (localId > 0) running.forEach { it.detached.add(localId) }
         }
@@ -38,8 +41,8 @@ internal class YiMuSyncBatch private constructor() : AbstractCoroutineContextEle
             if (remoteId.isNotBlank()) running.forEach { it.changed.add(remoteId) }
         }
 
-        suspend fun stale(remoteId: String) = coroutineContext[Key]?.changed?.contains(remoteId) == true
+        suspend fun stale(remoteId: String) = coroutineContext[Key]?.let { it.invalidated || remoteId in it.changed } == true
 
-        suspend fun detached(localId: Long) = coroutineContext[Key]?.detached?.contains(localId) == true
+        suspend fun detached(localId: Long) = coroutineContext[Key]?.let { it.invalidated || localId in it.detached } == true
     }
 }

@@ -15,19 +15,16 @@
 
 package org.ezbook.server.log
 
-import kotlinx.coroutines.runBlocking
 import org.ezbook.server.platform.CoreProcess
 import org.ezbook.server.constant.LogLevel
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.LogModel
-import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 object ServerLog : BaseLogger() {
-    /** 数据库未初始化（如 JVM 单元测试、启动早期）时按非调试模式处理，避免日志本身抛异常 */
-    override fun isDebugMode(): Boolean = Db.currentOrNull() != null && runCatching {
-        runBlocking { SettingUtils.debugMode() }
-    }.getOrDefault(false)
+    @Volatile var debugMode: Boolean = false
+    override fun isDebugMode() = debugMode
+
     override fun logcatFormater(
         priority: LogLevel, file: String, line: Int, msg: String, tr: Throwable?
     ): String? {

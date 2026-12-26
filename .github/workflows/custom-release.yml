@@ -77,20 +77,27 @@ jobs:
       - name: Resolve version & tag metadata
         id: meta
         shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_VER: ${{ inputs.version_name }}
+          INPUT_PRE: ${{ inputs.prerelease }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push || "$GITHUB_REF_TYPE" == tag ]]; then
             TAG_NAME="${GITHUB_REF_NAME}"
             VERSION_NAME="${TAG_NAME#v}"
             IS_PRERELEASE="false"
           else
-            INPUT_TAG="${{ inputs.tag_name }}"
-            INPUT_VER="${{ inputs.version_name }}"
             STAMP="$(TZ=Asia/Shanghai date +%Y%m%d-%H%M)"
             VERSION_NAME="${INPUT_VER:-4.0.2-custom}"
             TAG_NAME="${INPUT_TAG:-v${VERSION_NAME}-${STAMP}}"
-            IS_PRERELEASE="${{ inputs.prerelease }}"
+            IS_PRERELEASE="${INPUT_PRE:-false}"
           fi
-          VERSION_CODE="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          [[ "$TAG_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$VERSION_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]
+          # 同一工作流的运行序号单调递增，低两位留给重跑。超过预算时中止，不能取模复用。
+          [[ "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]{0,7}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]?$ ]]
+          VERSION_CODE=$((30000000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+          (( VERSION_CODE <= 2100000000 ))
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
@@ -98,6 +105,7 @@ jobs:
 
       - name: Run unit tests
         run: |
+          bash .github/workflows/test-apk-signing.sh
           ./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest :test:test \
             -Dorg.gradle.jvmargs="-Xmx3g -XX:+UseParallelGC -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
             -Pkotlin.daemon.jvmargs="-Xmx2g -XX:+UseParallelGC -XX:MaxMetaspaceSize=768m" \
@@ -117,19 +125,28 @@ jobs:
       - name: Prepare release signing keystore
         id: sign
         env:
+          INPUT_TAG: ${{ inputs.tag_name }}
           SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
           SIGN_STORE_PASSWORD: ${{ secrets.SIGN_STORE_PASSWORD }}
           SIGN_KEY_ALIAS: ${{ secrets.SIGN_KEY_ALIAS }}
           SIGN_KEY_PASSWORD: ${{ secrets.SIGN_KEY_PASSWORD }}
         run: |
-          if [ -n "$SIGN_KEYSTORE_BASE64" ] && [ -n "$SIGN_STORE_PASSWORD" ] && [ -n "$SIGN_KEY_ALIAS" ] && [ -n "$SIGN_KEY_PASSWORD" ]; then
-            echo "$SIGN_KEYSTORE_BASE64" | base64 -d > release.keystore
-            echo "SIGN_STORE_FILE=release.keystore" >> "$GITHUB_ENV"
-            echo "signed_with=custom-release-keystore" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Signing secrets not configured; falling back to debug signing config."
-            echo "signed_with=debug-fallback" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [[ -z "$SIGN_KEYSTORE_BASE64" || -z "$SIGN_STORE_PASSWORD" || -z "$SIGN_KEY_ALIAS" || -z "$SIGN_KEY_PASSWORD" ]]; then
+            if [[ "$GITHUB_REF_TYPE" == tag || "$GITHUB_EVENT_NAME" == push || -n "$INPUT_TAG" ]]; then
+              echo "::error::A release tag requires a complete signing configuration."
+              exit 1
+            fi
+            echo "signed_with=development-artifact-only" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          umask 077
+          STORE="$RUNNER_TEMP/custom-release.keystore"
+          printf '%s' "$SIGN_KEYSTORE_BASE64" | base64 --decode > "$STORE"
+          keytool -exportcert -keystore "$STORE" -storepass:env SIGN_STORE_PASSWORD -alias "$SIGN_KEY_ALIAS" \
+            2>/dev/null | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/release-cert.sha256"
+          echo "SIGN_STORE_FILE=$STORE" >> "$GITHUB_ENV"
+          echo "signed_with=custom-release-keystore" >> "$GITHUB_OUTPUT"
 
       - name: Build Release APK
         env:
@@ -154,7 +171,27 @@ jobs:
           mkdir -p dist
           cp "$APK_PATH" "dist/${OUT_NAME}"
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          "$SDK_ROOT/build-tools/37.0.0/apksigner" verify --print-certs "dist/${OUT_NAME}"
+          REPORT="$("$SDK_ROOT/build-tools/37.0.0/apksigner" verify --verbose --print-certs "dist/${OUT_NAME}")"
+          if [[ "${{ steps.sign.outputs.signed_with }}" == custom-release-keystore ]]; then
+            # Build Tools 37 的 V3 与旧版输出不同。只接受唯一证书摘要，排除公钥摘要及未知签名者。
+            apk_signer_matches() {
+              awk -v expected="$1" '
+                /^Number of signers:/ { counts++; if ($0 != "Number of signers: 1") invalid = 1 }
+                /^Signer #/ && !/^Signer #1 / { invalid = 1 }
+                tolower($0) ~ /android[[:space:]]+debug/ { invalid = 1 }
+                /certificate SHA-256 digest:/ {
+                  certs++
+                  if ($0 !~ /^(Signer #1|V3[.][01] Signer:) certificate SHA-256 digest: [[:xdigit:]]+$/ ||
+                      length($NF) != 64 || ("x" tolower($NF)) != ("x" expected)) invalid = 1
+                }
+                END { exit (invalid || counts != 1 || certs != 1) }
+              '
+            }
+            if ! apk_signer_matches "$(<"$RUNNER_TEMP/release-cert.sha256")" <<<"$REPORT"; then
+              echo "::error::Unexpected APK signing identity."
+              exit 1
+            fi
+          fi
           (cd dist && sha256sum "${OUT_NAME}" > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
           echo "apk_file=dist/${OUT_NAME}" >> "$GITHUB_OUTPUT"
@@ -162,7 +199,7 @@ jobs:
 
       - name: Clean temporary keystore
         if: always()
-        run: rm -f release.keystore
+        run: rm -f "$RUNNER_TEMP/custom-release.keystore" "$RUNNER_TEMP/release-cert.sha256"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -171,6 +208,7 @@ jobs:
           path: dist/*
 
       - name: Publish GitHub Release
+        if: steps.sign.outputs.signed_with == 'custom-release-keystore'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag_name }}
@@ -178,9 +216,9 @@ jobs:
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           generate_release_notes: true
           body: |
-            独立自用定制分支（Fork 自 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting) `custom` 分支），面向 **Android 15+ 非 Root 机型** 与 **一木记账** 专项优化，保留对上游云规则库的兼容。
+            独立自用定制版本（Fork 自 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting)，现由 `master` 独立维护），面向 **Android 15+ 非 Root 机型** 与 **一木记账** 专项优化，保留对上游云规则库的兼容。
 
-            ### 本版核心改动（v4.0.2-custom.5 · Phase 2C + Phase 3A + Phase 3B + 全仓 P0/P1 深度加固）
+            ### 本版核心改动（v4.0.2-custom.5 · Phase 2C + Phase 3A + Phase 3B + 全仓库 P0/P1/P2 深度审计修复）
             - **Phase 2C · 一木 MCP 唯一事实来源与短期上下文缓存**：
               - 启用一木 MCP 且服务在线时，账单页、首页最近账单与月度收支卡片直接以一木 MCP 为权威读源，融合本地待编辑/待同步记录与商户/商品识别上下文；离线自动平滑降级本地镜像并展示重试提示
               - 支持直接原地编辑、删除一木端既有账单而不写入伪本地记录；退款候选粗筛严格界定在线窗口与离线回退边界
@@ -192,18 +230,18 @@ jobs:
             - **Phase 3B · 财务查账、跨期分析与五维对账巡检**：
               - 同一会话窗口新增 3 个严格只读工具：`query_yimu_stats`（总览/分类/时间/标签/预算/跨期对比/待办/债务/报销/投资 10 项统计）、`query_yimu_bills`（多条件分页检索明细）与 `reconcile_ledger`（待同步、一木缺失、金额/分类漂移、一木独有与疑似误分类巡检）
               - 巡检定位的疑似误分类账单可在同一轮对话直接串联规则调优草案与试跑预览；全链路严格凭据与敏感字段脱敏并限制 16 KiB UTF-8 输出，离线诚实降级本地缓存并标明独有指标不可用
-            - **全仓库 5 域深度审计 P0/P1 安全与稳定性加固（Batch A + B + C，958 项全量单测 + 511 项独立对抗用例通过）**：
-              - **核心记账与一木防重防漏**：发包后 `READ_TIMEOUT`/5xx 严禁降级 URI 或无关联记账（根治重复记账与双重退款），异常写入进入人工核对；统一一木转账手续费符号与策略 B 退款收入保护；修复非 CNY 跨币种换算、AI 识账外币与 `JsonNull` 崩溃、转账误吞/类型污染、含数字商户记住分类、规则拖拽防覆盖及三家外部适配器方向缺陷
-              - **Android 15–17 服务、OCR 与双击背部**：通知白名单前置防误吞银行短信；消除 OCR 超时死锁、主线程截图编码、无悬浮窗崩溃及 `OcrProcessor`/`TapBackDetector` 原生释放 UAF；双击背部息屏暂停 + Doze 重采样防空转 + 三星加速度计隔离；修复浮窗队列死锁、前台服务异常保护与导出 Activity 加固
-              - **隐私与加密备份**：AI 原文日志与混合编码脱敏拦截、撤销快照 `AndroidKeyStore` 加密、`billExportToken` 等凭据彻底隔离在本机 `noBackupFilesDir`；新版 `.pk` 备份启用 AES 加密（本机恢复无感，换机前可在「数据管理 → 查看本机备份恢复码」保存恢复码，完整兼容恢复旧版未加密 v203 备份）与时间戳数值排序防误删最新备份
-              - **交互与 UI 健壮性**：修复 `PagedList` 取消清空列表、`RuleJsBuilder` 单引号注入与 `$1/$10` 冲突、账单编辑改备注不清退款关联与重复合并实时刷新、静默 MCP 同步后页面即时刷新、审计翻页防循环及全部管理页并发与滚动问题
+            - **全仓库双边独立审计 P0 / P1 / P2 深度修复与过度补丁收敛（1,165 项全量单测 + 792 项独立对抗回归全过）**：
+              - **一木防重防错账套**：写请求发包前落持久化待核对意图，回执损坏/提交失败/退款首步失败彻底阻断重复入账；跨连接/换账套采用非明文短绑定隔离，禁止沿用旧链接误改新账套；统一回执布尔/数值/目标一致性校验，移除误伤正常数字 ID 的反向回显过滤，回环禁用长保活池避免死连接误锁；仅本地账单与无回执 URI 账单永不被缓存清理误删
+              - **备份与云规则安全**：`.pk` 备份改为可选加密（默认不加密防丢数据，开启加密提供可复制恢复码与按次输入）；两阶段暂存与可回滚数据库导入保障偏好失败不损活库；严格命名过滤防止轮转误删外部 `.pk` 文件；云规则更新改为全包预检 + 单事务原子落库，永久保护用户与 AI 助手自建分类映射
+              - **多币种、退款与离线一致性**：统一月报/统计/摘要/AI 助手的本币换算与离线读模型（合并一木镜像与本地未覆盖项），修复策略 A 退款冲减与分类占比 500% 缺陷；修复账单编辑器草稿隔离、微小金额舍入、已删账单防复活、子单拆组恢复待办、日快照原子导出及相邻同 `sort` 排序失效
+              - **隐私、日志与 Android 15–17 稳定性**：修复 `LogPrivacy`/`EncodedText`/`AgentPrivacy` 过度脱敏（恢复全部 SMS 诊断日志与正常对话上下文，同时精准拦截嵌套凭据）；`ServerLog` 去同步 `runBlocking` 查库；凭据按规范化来源绑定、公网 WebDAV 强制 HTTPS、记账 URI 固定目标包名；修复无障碍交易指纹误合并、OCR 调试图实时开关与回收、背部双击模型加载失败空转传感器及浮窗孤儿缓存；修复双栈 CI `AgentLlmClient` `localhost` DNS 覆盖并移除上游遗留签名容器与旧工作流
 
             ### 构建信息
             - Package ID: `net.ankio.auto`
             - Version: `${{ steps.meta.outputs.version_name }}` (`${{ steps.meta.outputs.version_code }}`)
             - Min / Target SDK: `35` (Android 15) / `36` · ABI: `arm64-v8a`
             - Signing: `${{ steps.sign.outputs.signed_with }}`
-            - Backup Compatibility: `.pk` version `203`（AES 加密 + 独立本机恢复码，兼容恢复旧版未加密 v203）/ Room DB `v23`（兼容 v21 / v22 旧备份自动无损迁移）
+            - 支持旧版未加密 v203 备份和历史加密包恢复，Room DB `v23` 兼容 v21 与 v22 迁移。
           files: |
             dist/*.apk
             dist/SHA256SUMS.txt

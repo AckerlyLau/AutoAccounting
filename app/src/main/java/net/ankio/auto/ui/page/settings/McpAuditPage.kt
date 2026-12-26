@@ -153,9 +153,9 @@ class McpAuditPage : ComposePage() {
                     scope.launch {
                         try {
                             when {
-                                dismiss -> YiMuMcpAPI.dismiss(row.writeLogId)
+                                dismiss -> YiMuMcpAPI.dismiss(row)
                                 refund != null -> YiMuMcpAPI.undoRefundMatch(PrefManager.yimuConfig(), refund.id)
-                                else -> YiMuMcpAPI.undo(PrefManager.yimuConfig(), row.writeLogId)
+                                else -> YiMuMcpAPI.undo(PrefManager.yimuConfig(), row)
                             }
                             ToastUtils.info(if (dismiss) R.string.yimu_dismissed else R.string.yimu_undone)
                         } catch (e: CancellationException) {

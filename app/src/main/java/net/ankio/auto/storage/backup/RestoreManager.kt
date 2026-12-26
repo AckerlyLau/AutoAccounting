@@ -28,19 +28,19 @@ import net.ankio.auto.ui.utils.LoadingUtils
 import java.io.File
 
 class RestoreManager(private val context: Context) {
-    suspend fun restoreFromLocal(uri: Uri): BackupResult<Unit> = restore(context, R.string.restore_preparing) { file ->
+    suspend fun restoreFromLocal(uri: Uri, recoveryCode: String? = null): BackupResult<Unit> = restore(context, R.string.restore_preparing, recoveryCode) { file ->
         val input = context.contentResolver.openInputStream(uri)
             ?: throw RestoreBackupException(context.getString(R.string.restore_error_open_file))
         input.use { source -> file.outputStream().use { source.copyTo(it) } }
     }
 
-    suspend fun restoreFromWebDAV(activity: HomeActivity, filename: String): BackupResult<Unit> =
-        restore(activity, R.string.restore_webdav) { file ->
+    suspend fun restoreFromWebDAV(activity: HomeActivity, filename: String, recoveryCode: String? = null): BackupResult<Unit> =
+        restore(activity, R.string.restore_webdav, recoveryCode) { file ->
             WebDAVManager().download(filename, file).getOrThrow()
         }
 
     private suspend fun restore(
-        host: Context, title: Int, copy: suspend (File) -> Unit
+        host: Context, title: Int, recoveryCode: String?, copy: suspend (File) -> Unit
     ): BackupResult<Unit> = try {
         BackupGate.run(context) { workspace ->
             val loadingUtils = withContext(Dispatchers.Main.immediate) {
@@ -50,7 +50,7 @@ class RestoreManager(private val context: Context) {
             try {
                 loadingUtils?.show(title)
                 copy(target)
-                BackupFileManager(context).unpack(workspace, target, loadingUtils)
+                BackupFileManager(context).unpack(workspace, target, loadingUtils, recoveryCode)
                 BackupResult.Success(Unit)
             } finally {
                 target.delete()

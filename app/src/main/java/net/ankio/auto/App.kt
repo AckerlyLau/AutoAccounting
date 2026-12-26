@@ -95,6 +95,8 @@ open class App : Application() {
         registerActivityLifecycleCallbacks(AppForegroundTracker)
         registerBillDispatcher()
         PrefManager.migrateCredentials()
+        CoreRuntime.setApiKeyProvider { PrefManager.apiKey }
+        CoreRuntime.setBoundApiKeyProvider(PrefManager::boundApiKey)
         CoreRuntime.init(this)
         launchIO { net.ankio.auto.http.api.SettingAPI.clearLocalSecrets() }
         // 初始化核心组件（优先初始化PrefManager以获取用户设置）

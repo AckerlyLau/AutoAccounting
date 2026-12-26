@@ -18,7 +18,6 @@ package net.ankio.auto.storage.backup
 import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.JsonObject
-import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -52,8 +51,8 @@ class BackupFileManager(private val context: Context) {
         pack(workspace, filename)
     }
 
-    suspend fun unpackData(file: File) = BackupGate.run(context) { workspace ->
-        unpack(workspace, file)
+    suspend fun unpackData(file: File, recoveryCode: String? = null) = BackupGate.run(context) { workspace ->
+        unpack(workspace, file, recoveryCode = recoveryCode)
     }
 
     internal suspend fun pack(workspace: File, filename: String, loading: LoadingUtils? = null) {
@@ -68,29 +67,74 @@ class BackupFileManager(private val context: Context) {
         createIndexFile(data)
         currentCoroutineContext().ensureActive()
         loading?.setText(R.string.backup_compressing)
-        ZipUtils.zipAll(data, filename, BackupKey.current(), excludeRootDir = true, comment = BackupKey.ARCHIVE_TAG)
+        // Refuse stale bytes from legacy MMKV, database pages or copied preferences.
+        val secrets = PrefManager.credentialsForBackup()
+        if (secrets.isNotEmpty()) verifySnapshot(data, secrets)
+        val password = if (PrefManager.backupEncrypt) BackupKey.current() else null
+        ZipUtils.zipAll(data, filename, password, excludeRootDir = true,
+            comment = password?.let { BackupKey.ARCHIVE_TAG })
     }
 
-    internal suspend fun unpack(workspace: File, file: File, loading: LoadingUtils? = null) {
+    private fun verifySnapshot(data: File, secrets: List<String>) {
+        val buffer = CharArray(65536)
+        val overlap = secrets.maxOf { it.length }
+        for (file in data.walkTopDown().filter { it.isFile }) {
+            file.reader().use { reader ->
+                var tail = ""
+                while (true) {
+                    val count = reader.read(buffer)
+                    if (count < 0) break
+                    val value = tail + String(buffer, 0, count)
+                    check(secrets.none { value.contains(it) })
+                    tail = value.takeLast(overlap)
+                }
+            }
+        }
+    }
+
+    internal suspend fun unpack(
+        workspace: File, file: File, loading: LoadingUtils? = null, recoveryCode: String? = null,
+    ) {
         val data = File(workspace, "snapshot").apply { check(mkdir()) }
         try {
             loading?.setText(R.string.restore_extracting)
-            ZipUtils.unzip(file.absolutePath, data.absolutePath, BackupKey.takeImport())
+            ZipUtils.unzip(file.absolutePath, data.absolutePath, recoveryCode?.trim()?.ifEmpty { null })
             loading?.setText(R.string.restore_validating)
             validateBackup(data)
+            val staged = PreferencesSnapshot.stage(data, File(context.applicationInfo.dataDir), workspace)
+            val marker = PrefManager.restoreMarker()
             currentCoroutineContext().ensureActive()
-            // Once replacement starts, cancellation must not leave a mix of old and new state.
+            loading?.setText(R.string.restore_database)
+            withContext(Dispatchers.Main.immediate) { loading?.close() }
             withContext(NonCancellable) {
-                loading?.setText(R.string.restore_database)
-                restoreDatabase(data)
-                CacheManager.clear()
-                withContext(Dispatchers.Main.immediate) { loading?.close() }
-                PrefManager.closeForRestore()
-                restoreDataDirectory(data)
-                file.delete()
-                workspace.deleteRecursively()
-                SystemUtils.restart()
+                var committed = false
+                var marked = false
+                try {
+                    CacheManager.clear()
+                    committed = DatabaseAPI.import(data.resolve("auto.db")) {
+                        // 在目录切换前写标记，即使在重启窗口被系统终止，也不能复用旧端点的密钥。
+                        check(marker.createNewFile())
+                        marked = true
+                        PrefManager.closeForRestore()
+                        staged.install()
+                    }
+                    check(committed)
+                    file.delete()
+                    if (!BackupGate.closed) PrefManager.migrateCredentials()
+                } finally {
+                    try {
+                        if (!committed) {
+                            staged.rollback()
+                            if (marked) marker.delete()
+                        }
+                        workspace.deleteRecursively()
+                    } finally {
+                        if (BackupGate.closed) SystemUtils.restart()
+                    }
+                }
             }
+        } catch (_: ZipUtils.WrongPassword) {
+            throw RestoreBackupException(context.getString(R.string.restore_password_error))
         } catch (e: CancellationException) {
             throw e
         } catch (e: RestoreBackupException) {
@@ -141,8 +185,9 @@ class BackupFileManager(private val context: Context) {
         val backupInfo = Gson().fromJson(json, JsonObject::class.java)
 
         // 检查版本兼容性
-        val version = backupInfo.get("version").asInt
-        if (version < SUPPORT_VERSION) {
+        val version = backupInfo.getAsJsonPrimitive("version")
+        require(version.isNumber && version.asString.matches(Regex("[0-9]{1,9}")))
+        if (version.asInt != SUPPORT_VERSION) {
             throw RestoreBackupException(
                 context.getString(
                     R.string.unsupport_backup,
@@ -150,27 +195,14 @@ class BackupFileManager(private val context: Context) {
                 )
             )
         }
-    }
-
-    /**
-     * 恢复数据库
-     */
-    private suspend fun restoreDatabase(backupDir: File) {
-        if (!DatabaseAPI.import(File(backupDir, "auto.db"))) {
-            throw RestoreBackupException(
-                context.getString(R.string.restore_error_unknown, context.getString(R.string.unknown_error))
-            )
+        fun optionalString(field: String, expected: String) {
+            if (backupInfo.has(field)) {
+                val value = backupInfo.getAsJsonPrimitive(field)
+                require(value.isString && value.asString == expected)
+            }
         }
-    }
-
-    private fun restoreDataDirectory(backupDir: File) {
-        // MMKV is closed. Neither Logger nor PrefManager may be accessed until restart.
-        try {
-            PreferencesSnapshot.restore(backupDir, File(context.applicationInfo.dataDir))
-            Log.i("Restore", "Preferences restored")
-        } catch (_: Exception) {
-            Log.e("Restore", "Preference restore failed")
-            throw RestoreBackupException(context.getString(R.string.restore_error_read_file))
-        }
+        optionalString("packageName", BuildConfig.APPLICATION_ID)
+        optionalString("backupType", "fullDataDir")
+        require(backupDir.resolve("auto.db").isFile)
     }
 }

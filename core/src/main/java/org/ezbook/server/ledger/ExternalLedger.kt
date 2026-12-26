@@ -55,11 +55,11 @@ class ReceiptIdFilter(
             if (field.isEmpty()) return false
             if (id.equals(field, true) || field.length >= 4 && id.contains(field, true)) return true
             if (!submitted) return false
-            // 合成的退款备注、批量标签可能只回显其中的原始字段。双向比较归一化后的内容。
+            // 合成的退款备注、批量标签可能只回显其中的原始字段。不将原文中碰巧出现的编号当作回显。
             val normalized = field.filter(Char::isLetterOrDigit)
             val candidate = id.filter(Char::isLetterOrDigit)
             return normalized.length >= 4 && candidate.length >= 4 &&
-                (candidate.contains(normalized, true) || normalized.contains(candidate, true))
+                candidate.contains(normalized, true)
         }
     }
 

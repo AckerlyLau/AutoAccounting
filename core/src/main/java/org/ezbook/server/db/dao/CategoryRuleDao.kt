@@ -25,6 +25,13 @@ import org.ezbook.server.db.model.CategoryRuleModel
 
 @Dao
 interface CategoryRuleDao {
+    @Query("SELECT id, sort FROM CategoryRuleModel ORDER BY sort ASC, id DESC")
+    suspend fun sortRows(): List<SortRow>
+
+    @Transaction
+    suspend fun swapOrder(firstId: Long, secondId: Long): Boolean =
+        sortRows().swapRows(firstId, secondId, ::updateSort)
+
     /**
      * 根据条件查询分类规则
      * 按 sort 升序排序（用户自定义顺序），sort 相同时按 id 降序排序（新规则在前）
@@ -37,7 +44,19 @@ interface CategoryRuleDao {
     suspend fun update(log: CategoryRuleModel): Int
 
     @Insert
-    suspend fun insert(log: CategoryRuleModel): Long
+    suspend fun insertExact(log: CategoryRuleModel): Long
+
+    @Query("SELECT sort FROM CategoryRuleModel WHERE id=:id")
+    suspend fun currentSort(id: Long): Int?
+
+    @Query("SELECT MAX(sort) FROM CategoryRuleModel")
+    suspend fun maxSort(): Int?
+
+    @Transaction
+    suspend fun insert(log: CategoryRuleModel): Long {
+        if (log.id == 0L && log.sort == 0) log.sort = Math.addExact(maxSort() ?: -1, 1)
+        return insertExact(log)
+    }
 
     @Query("DELETE FROM CategoryRuleModel")
     suspend fun clear()
@@ -46,7 +65,7 @@ interface CategoryRuleDao {
     suspend fun put(data: Array<CategoryRuleModel>) {
         clear()
         data.forEach {
-            insert(it)
+            insertExact(it)
         }
     }
 

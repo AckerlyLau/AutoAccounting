@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.home.home.cards.month
 
+import net.ankio.auto.utils.PrefManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -77,6 +78,7 @@ fun MonthlyCardContent(
         incomeAmount = vm.incomeAmount,
         expenseAmount = vm.expenseAmount,
         balanceAmount = vm.balanceAmount,
+        missingRates = vm.missingRates,
         showAiButton = vm.showAiButton,
         showSyncButton = vm.showSyncButton,
         onTogglePrivacy = { vm.togglePrivacy() },
@@ -101,6 +103,7 @@ internal fun MonthlyCardContent(
     onNavigateToAiSummary: () -> Unit,
     onNavigateToStatistics: () -> Unit,
     onSyncBills: () -> Unit,
+    missingRates: Boolean = false,
 ) {
     val d = AnkioTheme.design
     DesignCard {
@@ -110,7 +113,8 @@ internal fun MonthlyCardContent(
         ) {
             ThemeText(stringResource(R.string.home_month_expense), d.type.rowSub, d.colors.muted)
             Spacer(Modifier.height(4.dp))
-            ThemeText("¥$expenseAmount", d.type.bigNumber, d.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ThemeText(monthlyMoney(expenseAmount, PrefManager.baseCurrency), d.type.bigNumber, d.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (missingRates) ThemeText(stringResource(R.string.rates_missing), d.type.rowSub, d.colors.muted)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 MiniStat(stringResource(R.string.home_month_income), incomeAmount)
@@ -134,7 +138,7 @@ private fun MiniStat(label: String, value: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         ThemeText(label, d.type.rowSub, d.colors.muted)
         Spacer(Modifier.width(4.dp))
-        ThemeText("¥$value", d.type.rowSub.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), d.colors.text, maxLines = 1)
+        ThemeText(monthlyMoney(value, PrefManager.baseCurrency), d.type.rowSub.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), d.colors.text, maxLines = 1)
     }
 }
 
@@ -171,4 +175,10 @@ private fun MonthlyCardPreview(
             onSyncBills = {},
         )
     }
+}
+
+internal fun monthlyMoney(value: String, base: String = "CNY"): String {
+    if ('*' in value) return value
+    val symbol = BillTool.currencySymbol(base)
+    return if (value.startsWith('-')) "-$symbol" + value.drop(1) else symbol + value
 }

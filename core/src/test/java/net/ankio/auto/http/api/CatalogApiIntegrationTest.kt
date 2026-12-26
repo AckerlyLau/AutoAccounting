@@ -86,7 +86,15 @@ class CatalogApiIntegrationTest : CoreTestBase() {
         assertFalse(RuleManageAPI.list("", "", "user", 1, 10).single().enabled)
         RuleManageAPI.delete(user.id)
         assertTrue(RuleManageAPI.apps().toString().contains("com.tencent.mm"))
-        RuleManageAPI.deleteSystemRule()
+        RuleManageAPI.applyRulePack(listOf(RuleModel().apply {
+            creator = "system"
+            name = "新规则"
+            systemRuleName = "new_rule"
+            type = "NOTICE"
+            app = "example"
+            js = "void 0"
+        }), "void 0", "void 0", listOf("日常"), "2")
+        assertEquals("新规则", RuleManageAPI.list("", "", "system", 1, 10).single().name)
     }
 
     @Test fun dataLogsBookBillsAndTasks() = runBlocking<Unit> {
@@ -105,8 +113,9 @@ class CatalogApiIntegrationTest : CoreTestBase() {
         LogAPI.clear()
         assertTrue(LogAPI.list().isEmpty())
 
-        BookBillAPI.put(arrayListOf(BookBillModel().apply { money = 2.0; remoteId = "r" }), "m", "setting_hash_bill")
-        assertEquals(1, BookBillAPI.list("setting_hash_bill").size)
+        db.bookBillDao().put(arrayListOf(BookBillModel().apply { money = 2.0; remoteId = "r" }), "setting_hash_bill")
+        SettingAPI.set("setting_hash_bill", "m")
+        assertEquals(1, db.bookBillDao().list("setting_hash_bill").size)
 
         val taskId = AnalysisTaskAPI.createTask("本月", 1, 2)!!
         assertNull(AnalysisTaskAPI.createTask("本月", 1, 2))

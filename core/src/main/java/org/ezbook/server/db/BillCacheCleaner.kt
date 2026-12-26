@@ -15,12 +15,13 @@ object BillCacheCleaner {
         localBillCacheDays: Int = DefaultData.LOCAL_BILL_CACHE_DAYS,
         now: Long = System.currentTimeMillis(),
     ): Pruned {
-        val days = if (yimuMcpEnabled) retentionDays(localBillCacheDays) else 365
+        if (!yimuMcpEnabled) return Pruned(0, 0, 365)
+        val days = retentionDays(localBillCacheDays)
         fun cutoff(age: Int) = now - TimeUnit.DAYS.toMillis(age.toLong())
         val db = Db.get()
         return db.withTransaction {
             val synced = db.billInfoDao().deleteOldSynced(cutoff(days))
-            val external = if (yimuMcpEnabled) db.externalBillDao().deleteExpired(cutoff(90)) else 0
+            val external = db.externalBillDao().deleteExpired(cutoff(90))
             db.refundMatchDao().deleteOrphanSuggestions(cutoff(days))
             Pruned(synced, external, days)
         }

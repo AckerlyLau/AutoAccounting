@@ -16,6 +16,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class PageSignatureManagerTest {
+    @org.junit.After fun resetPrefs() = PrefManager.useForTest(null)
     private val app: TestApp = ApplicationProvider.getApplicationContext()
 
     @Before fun prefs() = PrefManager.useForTest(app.getSharedPreferences("ps", Context.MODE_PRIVATE).also { it.edit().clear().commit() })

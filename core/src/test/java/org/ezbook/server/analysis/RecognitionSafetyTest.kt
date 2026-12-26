@@ -138,9 +138,10 @@ class RecognitionSafetyTest : CoreTestBase() {
     @Test fun aiSeesOnlyUnresolvedAssetSidesAndCannotChangeTheCounterparty() = runBlocking<Unit> {
         MockWebServer().use { server ->
             server.start()
+            org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "test" }
             SettingAPI.setBatch(mapOf(Setting.FEATURE_AI_AVAILABLE to "true", Setting.AI_ASSET_MAPPING to "true",
                 Setting.SETTING_ASSET_MANAGER to "true", Setting.API_PROVIDER to "ChatGPT",
-                Setting.API_MODEL to "test", Setting.API_KEY to "test", Setting.API_URI to server.url("/").toString().trimEnd('/')))
+                Setting.API_MODEL to "test", Setting.API_URI to server.url("/").toString().trimEnd('/')))
             for (type in listOf(BillType.ExpendLending, BillType.ExpendRepayment, BillType.IncomeLending,
                 BillType.IncomeRepayment, BillType.Transfer)) {
                 val expense = type == BillType.ExpendLending || type == BillType.ExpendRepayment
@@ -181,5 +182,67 @@ class RecognitionSafetyTest : CoreTestBase() {
             val last = doc["historicalData"].asJsonObject["lastPeriod"].asJsonObject
             assertEquals(7.0, last["totalExpense"].asDouble, 0.0)
         }
+    }
+
+    @Test fun incompatibleLedgerOrCardWinsOverMatchingTimeOrDifferentChannels() = runBlocking<Unit> {
+        SettingAPI.set(Setting.AUTO_GROUP, "true")
+        val a = BillInfoModel(type = BillType.Expend, money = 10.0, time = 100000, shopName = "书店",
+            channel = "微信", accountNameFrom = "卡(1234)", bookName = "日常", currency = CurrencyModel().toJson())
+        val b = a.copy(channel = "银行")
+        val cases = listOf(
+            b.copy(currency = CurrencyModel(code = "USD", rate = 7.0).toJson()),
+            b.copy(bookName = "旅行"),
+            b.copy(accountNameFrom = "银行卡（5678）"),
+            b.copy(accountNameFrom = "银行卡（5678）借记卡"),
+            b.copy(accountNameFrom = "银行 尾号 5678 信用卡")
+        )
+        val parent = db.billInfoDao().insert(a)
+        for (different in cases) {
+            assertFalse(DuplicateDetector.isDuplicate(a, different))
+            assertFalse(DuplicateDetector.isDuplicate(a, different.copy(time = a.time + 1)))
+            assertNull(DuplicateDetector.detect(different))
+        }
+        assertTrue(DuplicateDetector.isDuplicate(a, b.copy(bookName = "默认账本", accountNameFrom = "银行卡（1234）")))
+        assertTrue(db.billInfoDao().queryGroup(parent).isEmpty())
+    }
+
+    @Test fun transferRequiresDistinctChannelsAndCompatibleAccountSides() = runBlocking<Unit> {
+        SettingAPI.set(Setting.AUTO_TRANSFER_RECOGNITION, "true")
+        SettingAPI.set(Setting.SETTING_ASSET_MANAGER, "true")
+        val transfer = BillInfoModel(type = BillType.Transfer, money = 40.0, time = 100000,
+            accountNameFrom = "卡 1234", accountNameTo = "卡 5678", channel = "银行")
+        val target = db.billInfoDao().insert(transfer)
+        val income = transfer.copy(type = BillType.Income, accountNameFrom = "卡 5678", accountNameTo = "",
+            rawAccountNameFrom = "原卡 5678", channel = "钱包")
+        assertNull(TransferRecognizer.recognize(income.copy(channel = "银行")))
+        assertNull(TransferRecognizer.recognize(income.copy(channel = "")))
+        assertNull(TransferRecognizer.recognize(income.copy(accountNameFrom = "卡 9999")))
+        assertNull(TransferRecognizer.recognize(income.copy(type = BillType.Expend)))
+        assertEquals(target, TransferRecognizer.recognize(income)?.id)
+        TransferRecognizer.normalizeAccountPosition(income)
+        assertEquals("原卡 5678", income.rawAccountNameTo)
+        assertEquals("", income.rawAccountNameFrom)
+    }
+
+    @Test fun remapUsesIdCursorAndNeverOverwritesConcurrentSyncOrChangedAccounts() = runBlocking<Unit> {
+        SettingAPI.set(Setting.SETTING_ASSET_MANAGER, "true")
+        AssetsMapAPI.put(AssetsMapModel().apply { name = "raw"; mapName = "mapped" })
+        val dao = db.billInfoDao()
+        val local = BillInfoModel(money = 20.0, time = System.currentTimeMillis(), type = BillType.Expend,
+            accountNameFrom = "raw", rawAccountNameFrom = "raw", state = BillState.Edited)
+        val ids = List(205) { dao.insert(local) }
+        val snapshot = dao.queryId(ids.first())!!
+        dao.updateStatus(snapshot.id, BillState.Synced)
+        suspend fun reapply() = dao.remapIfCurrent(snapshot.id, snapshot.type, snapshot.accountNameFrom, "",
+            snapshot.rawAccountNameFrom, "", "mapped", "")
+        assertEquals(1, reapply())
+        assertEquals(BillState.Synced, dao.queryId(snapshot.id)?.state)
+        assertEquals(0, reapply())
+        val stop = dao.lastForRemap(0)!!
+        assertEquals(ids.takeLast(5), dao.recentForRemap(0, ids[199], stop, 100).map { it.id })
+        assertTrue(AssetsMapAPI.reapply())
+        assertEquals(205, dao.getBillsByTimeRange(0, Long.MAX_VALUE).count { it.accountNameFrom == "mapped" })
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER no_op BEFORE UPDATE ON BillInfoModel BEGIN SELECT RAISE(ABORT,'unexpected'); END")
+        assertTrue(AssetsMapAPI.reapply())
     }
 }

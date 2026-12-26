@@ -31,14 +31,16 @@ class WebDAVManager {
     private val backupUrl: String
 
     init {
-        val url = PrefManager.webdavUrl.trim()
+        val (url, user, password) = synchronized(PrefManager) {
+            Triple(PrefManager.webdavUrl.trim(), PrefManager.webdavUser, PrefManager.webdavPassword)
+        }
         require(validWebDAVUrl(url)) { "Invalid WebDAV URL" }
         backupUrl = "${url.trimEnd('/')}/AutoAccounting"
 
         // 设置认证
         requestUtils.addHeader(
             "Authorization",
-            Credentials.basic(PrefManager.webdavUser, PrefManager.webdavPassword)
+            Credentials.basic(user, password)
         )
     }
 
@@ -57,7 +59,7 @@ class WebDAVManager {
             requestUtils.put(fileUrl(filename), file).getOrThrow()
             Logger.d("上传成功")
             // 上传成功后自动清理旧备份，保持用户配置的文件数量
-            cleanupOldBackups()
+            cleanupOldBackups(filename)
             Unit
         }.onFailure {
             Logger.e("上传失败")
@@ -83,7 +85,7 @@ class WebDAVManager {
     suspend fun listLatest(): Result<String?> = withContext(Dispatchers.IO) {
         runCatchingExceptCancel {
             val files = requestUtils.dir(backupUrl).getOrThrow()
-            files.filter { it.endsWith("." + BackupFileManager.SUFFIX) }
+            files.distinct().filter(::isBackup)
                 .maxWithOrNull(backupOrder)
         }.onFailure { Logger.w("获取最新备份失败") }
     }
@@ -91,13 +93,13 @@ class WebDAVManager {
     /**
      * 清理旧备份，只保留用户配置数量的文件
      */
-    private suspend fun cleanupOldBackups(): Result<Unit> = withContext(Dispatchers.IO) {
+    private suspend fun cleanupOldBackups(created: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatchingExceptCancel {
             val keepCount = PrefManager.backupKeepCount.coerceAtLeast(1)
             val files = requestUtils.dir(backupUrl).getOrThrow()
-            val backupFiles = files.filter { it.endsWith("." + BackupFileManager.SUFFIX) }
+            val backupFiles = files.distinct().filter(::isBackup)
                 .sortedWith(backupOrder.reversed())
-            if (backupFiles.size > keepCount) {
+            if (created in backupFiles.take(keepCount) && backupFiles.size > keepCount) {
                 val filesToDelete = backupFiles.drop(keepCount)
                 Logger.d("清理WebDAV备份: 保留${keepCount}个，删除${filesToDelete.size}个旧文件")
                 var deletedCount = 0

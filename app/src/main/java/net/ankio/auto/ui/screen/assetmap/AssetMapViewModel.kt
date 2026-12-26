@@ -35,14 +35,18 @@ interface AssetMapRepository {
     suspend fun put(model: AssetsMapModel)
     suspend fun remove(id: Long)
     suspend fun updateSort(items: List<AssetsMapAPI.SortItem>)
+    suspend fun swapOrder(first: Long, second: Long, order: List<AssetsMapAPI.SortItem>) = updateSort(order)
     suspend fun reapply()
 
     object Default : AssetMapRepository {
         override suspend fun list(page: Int, pageSize: Int) = AssetsMapAPI.list(page, pageSize)
-        override suspend fun put(model: AssetsMapModel) { check(AssetsMapAPI.put(model) > 0) }
+        override suspend fun put(model: AssetsMapModel) { check(AssetsMapAPI.put(model, keepOrder = true) > 0) }
         override suspend fun remove(id: Long) { AssetsMapAPI.remove(id) }
         override suspend fun updateSort(items: List<AssetsMapAPI.SortItem>) {
             check(AssetsMapAPI.updateSort(items))
+        }
+        override suspend fun swapOrder(first: Long, second: Long, order: List<AssetsMapAPI.SortItem>) {
+            check(AssetsMapAPI.swapOrder(first, second))
         }
         override suspend fun reapply() { check(AssetsMapAPI.reapply()) }
     }
@@ -90,7 +94,10 @@ class AssetMapViewModel(
         list.move(index, to)
         val changed = list.items.subList(minOf(index, to), maxOf(index, to) + 1)
             .map { AssetsMapAPI.SortItem(it.name, it.sort) }
-        change { repo.updateSort(changed) }
+        change {
+            repo.swapOrder(a.id, b.id, changed)
+            if (a.sort == b.sort) list.reload()
+        }
     }
 
     fun requestDelete(m: AssetsMapModel) { pendingDelete = m }

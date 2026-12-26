@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.utils.BillTool
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
@@ -28,11 +29,10 @@ import org.ezbook.server.refund.RefundMatchDecision
 import org.ezbook.server.refund.RefundTier
 
 /**
- * 账单编辑状态。BillInfoModel 由调用方持有并被就地修改（父账单联动依赖这一点），
- * 每次修改递增 [version] 触发重组。
+ * 编辑独立草稿。父账单合并时按识别输入核对选择，每次修改递增 [version] 触发重组。
  */
 class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rememberCategory: Boolean, rememberAsset: Boolean) {
-    var bill = bill
+    var bill = bill.copy()
         private set
 
     // 匹配只依赖这些识别字段。备注、分类和标签编辑不应打断在途匹配。
@@ -61,6 +61,30 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
 
     var refund by mutableStateOf<RefundMatchDecision?>(null)
         private set
+    // 缓存的推荐与最终采纳的选择分开。旧账单的 extendData 只能用于展示，不能签发选择来源。
+    private var recommendationBinding: String? = null
+    var selectionBinding: String? = null
+        private set
+    var selectionFingerprint: String = ""
+        private set
+    val refundMatchId: Long get() = refund?.takeIf {
+        selectionBinding != null && recommendationBinding == selectionBinding &&
+            it.matchedCandidate?.remoteId == bill.extendData
+    }?.matchId ?: 0L
+
+    fun recommendationFor(binding: String) =
+        refund?.takeIf { recommendationBinding == binding && matchInput == refundInput }
+
+    private fun resetSelection() {
+        selectionBinding = null
+        selectionFingerprint = ""
+        recommendationBinding = null
+        selectedRefund = null
+        autoLinked = null
+        manualExpense = null
+        refund = null
+    }
+
     var matching by mutableStateOf(false)
     private var matchInput = bill.matchInput()
     // null 表示未选，空字符串表示用户已经明确解绑。独立于可能被合并替换的账单对象。
@@ -81,26 +105,33 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
             edit { extendData = "" }
         }
         matchInput = input
-        selectedRefund = null
-        autoLinked = null
-        manualExpense = null
-        refund = null
+        resetSelection()
         matching = false
         return true
     }
 
-    fun recommend(snapshot: BillInfoModel, result: RefundMatchDecision) {
+    fun recommend(snapshot: BillInfoModel, result: RefundMatchDecision, selectionBinding: String? = null) {
         if (saving || chosenByUser || !features.yiMu || !RefundDetector.isRefundSignal(snapshot) ||
             snapshot.id != bill.id || snapshot.matchInput() != refundInput) return
         refund = result
+        recommendationBinding = selectionBinding
         if (result.tier == RefundTier.HIGH && bill.extendData.isBlank()) {
-            val id = result.matchedCandidate?.remoteId ?: return
-            autoLinked = id
-            edit { extendData = id }
+            val row = result.matchedCandidate ?: return
+            autoLinked = row.remoteId
+            this.selectionBinding = selectionBinding
+            selectionFingerprint = YiMuMcpAPI.refundFingerprint(row)
+            edit { extendData = row.remoteId }
         }
     }
 
-    fun chooseRefund(id: String, expense: BookBillModel? = null) {
+    fun chooseRefund(
+        id: String, expense: BookBillModel? = null, selectionBinding: String? = null,
+        selectionFingerprint: String = "",
+    ) {
+        if (saving) return
+        if (recommendationBinding != selectionBinding || matchInput != refundInput) resetSelection()
+        this.selectionBinding = selectionBinding?.takeIf { id.isNotBlank() }
+        this.selectionFingerprint = if (id.isBlank()) "" else selectionFingerprint
         matchInput = refundInput
         selectedRefund = id
         manualExpense = expense?.takeIf { id.isNotBlank() && it.remoteId == id }
@@ -109,11 +140,25 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
         edit { extendData = id }
     }
 
+    /** 保存被拒后保留草稿和解绑入口，强制下次选单重查，不得反复复用失效的推荐。 */
+    fun requireReselection() {
+        if (selectionBinding == null) return
+        selectionFingerprint = ""
+        recommendationBinding = null
+        refund = null
+        manualExpense = null
+    }
+
+    fun finishSave() { saving = false }
+
     fun prepareSave() {
         // 输入改变与确认可能发生在同一帧，不能只依赖下一次重组来清除过期选择。
         if (matchInput != refundInput) beginMatch()
         saving = true
-        if (canMatch && bill.extendData.isNotBlank()) bill.type = BillType.IncomeRefund
+        if (canMatch && bill.extendData.isNotBlank()) {
+            bill.type = BillType.IncomeRefund
+            matchInput = bill.matchInput()
+        }
     }
 
     private fun fmt(d: Double) = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
@@ -122,7 +167,8 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
     inline fun edit(block: BillInfoModel.() -> Unit) { bill.block(); touch() }
 
     /** 外部（父账单编辑等）修改后同步输入框 */
-    fun reload(merged: BillInfoModel = bill) {
+    fun reload(source: BillInfoModel = bill) {
+        val merged = source.copy()
         if (merged.id != bill.id) return
         val sameInput = merged.matchInput() == matchInput
         val linked = selectedRefund ?: autoLinked
@@ -140,10 +186,7 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
     private fun changeType(next: BillType) {
         if (features.yiMu && bill.type != next && (canMatch || next == BillType.IncomeRefund)) {
             bill.extendData = ""
-            selectedRefund = null
-            manualExpense = null
-            autoLinked = null
-            refund = null
+            resetSelection()
         }
         edit { type = next }
     }

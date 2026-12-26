@@ -75,6 +75,7 @@ class CoreService : LifecycleService() {
             Logger.w("Foreground service start not allowed")
         }
         foregroundRejected = true
+        net.ankio.auto.ui.utils.ToastUtils.warn(R.string.fgs_start_failed)
         stopSelf()
         return false
     }
@@ -311,6 +312,7 @@ class CoreService : LifecycleService() {
                 true
 
             } catch (e: Exception) {
+                net.ankio.auto.ui.utils.ToastUtils.warn(R.string.fgs_start_failed)
                 Logger.e("Start service failed: ${e.javaClass.simpleName}")
                 false
             }

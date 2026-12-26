@@ -121,6 +121,7 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
 
     @Test fun successfulProbeCatalogPullAndWriteOnlyLogCountsAndReceiptIdentifiers() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
             val config = fake.config()
             YiMuMcpAPI.probe(config)
             YiMuMcpAPI.syncCatalog(config)
@@ -167,7 +168,7 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
             for (part in listOf("test-key-", "quotes", "slashes", "Bearer", "Authorization")) {
                 assertFalse(stored.contains(part))
             }
-            assertTrue(stored.contains("***"))
+            assertTrue(stored.contains("\"version\":2"))
             logsUntil { rows -> rows.any { "tool=add_bill" in it.message } }
         }
     }
@@ -189,6 +190,7 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
 
     @Test fun receiptDiagnosticsRejectNormalizedMerchantRemarkAndAccountEchoes() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
             val adapter = YiMuAdapter { fake.config() }
             val source = bill.copy(shopName = "  $merchant ", remark = " \t$remark  ", accountNameTo = "  $account  ")
             fake.nextToolResponse = args("bill_id" to merchant.uppercase(), "write_log_id" to remark.uppercase()).toString()
@@ -212,10 +214,14 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
 
     @Test fun refusedDeleteFallbackAndUndoFailuresReportOnlyStrategyAndStepCounts() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
             val config = fake.config().copy(refundStrategy = "strategy_a")
-            db.externalBillDao().insert(ExternalBillModel(source = "yimu_mcp", remoteId = "O1", type = "expense",
-                time = bill.time - 1000, money = bill.money, remark = remark, account = account))
-            fake.respond = { name, _ -> if (name == "delete_bill") args("success" to false, "error" to payload).toString() else null }
+            val original = ExternalBillModel(source = "yimu_mcp", remoteId = "O1", type = "expense",
+                time = bill.time - 1000, money = bill.money, remark = remark, account = account)
+            db.externalBillDao().insert(original)
+            fake.refundOrigin = original
+            fake.respond = { name, _ -> if (name == "delete_bill") args("success" to false,
+                "error" to "不允许删除该账单", "remark" to payload).toString() else null }
             assertTrue(YiMuMcpAPI.executeRefund(bill.copy(type = BillType.IncomeRefund, extendData = "O1"), config).success)
             val match = YiMuMcpAPI.refundMatches().single()
             fake.rejectUndo = true
@@ -228,6 +234,29 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
             assertTrue(logs.any { "action=undo" in it.message && "failed kind=TOOL" in it.message })
             assertTrue(logs.any { "action=undo" in it.message && "steps=2 ok" in it.message })
             assertTrue(logs.single { "tool=delete_bill" in it.message }.level == LogLevel.WARN)
+        }
+    }
+
+    @Test fun untrustedErrorEchoIsPrivateAndRemainsPending() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            fake.respond = { tool, _ -> if (tool == "add_bill") args(
+                "isError" to true, "message" to "已手动修改拒绝撤销 Bearer ${FakeYiMuMcpServer.SECRET}",
+                "remark" to payload, "account" to account, "shopName" to merchant,
+            ).toString() else null }
+            val adapter = YiMuAdapter { fake.config() }
+            val results = List(2) { adapter.syncBill(bill, LedgerSyncOptions()) { error("unexpected URI") } }
+            assertTrue(results.all { !it.success && it.needsReview })
+            assertEquals(1, fake.calls.count { it.first == "add_bill" })
+            val metadata = db.mcpWriteAuditDao().unresolved().single()
+            val error = runCatching { McpJsonRpc.toolFailure(args("isError" to true,
+                "message" to "已手动修改拒绝撤销 Bearer ${FakeYiMuMcpServer.SECRET} $payload"), writing = true)
+            }.exceptionOrNull() as McpException
+            assertTrue(error.uncertainWrite)
+            val text = "$results $metadata $error"
+            for (field in listOf(FakeYiMuMcpServer.SECRET, merchant, account, remark, "Bearer ", "Authorization", token)) {
+                assertFalse("unsafe error metadata", text.contains(field, ignoreCase = true))
+            }
+            logsUntil { rows -> rows.any { "tool=add_bill" in it.message && it.level == LogLevel.WARN } }
         }
     }
 

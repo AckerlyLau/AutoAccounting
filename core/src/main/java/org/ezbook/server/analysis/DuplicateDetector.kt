@@ -31,6 +31,8 @@ import org.ezbook.server.log.ServerLog
  * 重复账单的定义：同一笔交易通过不同渠道产生的多条记录
  */
 object DuplicateDetector {
+    private val cardTail = Regex("""(?:[(（](\d{3,4})[)）]|尾号\s*(\d{3,4})(?!\d)|([0-9]{3,4})\s*$)""")
+
 
     /**
      * 检测重复账单
@@ -82,11 +84,8 @@ object DuplicateDetector {
     /**
      * 判断两个账单是否重复
      *
-     * 判断规则：
-     * 1. 时间完全相同 → 一定是重复（用户重复识别同一条通知/短信）
-     * 2. 双方都是AI生成 → 不是重复（AI识别不稳定，易误判）
-     * 3. 规则相同且渠道相同 → 不是重复（场景：用户多次转账给同一个人）
-     * 4. 规则相同但渠道不同 → 可能是重复（同一笔交易的不同通知源）
+     * 先排除账本、币种及卡号互斥的记录，再按时间和渠道匹配。
+     * 跨渠道允许商户异名，如银行和微信对同一支付的不同描述。
      *
      * @param bill1 账单1
      * @param bill2 账单2
@@ -95,11 +94,15 @@ object DuplicateDetector {
     internal fun isDuplicate(bill1: BillInfoModel, bill2: BillInfoModel): Boolean {
         ServerLog.d("重复判断开始：id1=${bill1.id}, id2=${bill2.id}")
 
-        // 两笔转账即使同一分钟、同额、同商户，也必须有不同渠道的佐证。
+        if (!sameLedger(bill1, bill2) ||
+            !compatibleAccount(bill1.accountNameFrom, bill2.accountNameFrom) ||
+            !compatibleAccount(bill1.accountNameTo, bill2.accountNameTo) ||
+            !compatibleAccount(bill1.rawAccountNameFrom, bill2.rawAccountNameFrom) ||
+            !compatibleAccount(bill1.rawAccountNameTo, bill2.rawAccountNameTo)) return false
+
+        // 同一笔转账必须有不同渠道的佐证。
         if (bill1.type == BillType.Transfer && bill2.type == BillType.Transfer) {
-            if (bill1.channel.isBlank() || bill2.channel.isBlank() || sharesChannel(bill1.channel, bill2.channel) ||
-                !compatibleAccount(bill1.accountNameFrom, bill2.accountNameFrom) ||
-                !compatibleAccount(bill1.accountNameTo, bill2.accountNameTo)) return false
+            if (bill1.channel.isBlank() || bill2.channel.isBlank() || sharesChannel(bill1.channel, bill2.channel)) return false
         }
 
         // 同一时间按渠道和附加信号判断
@@ -122,16 +125,23 @@ object DuplicateDetector {
             return false
         }
 
-        // 规则3：规则相同 && 渠道相同 → 一定不是重复（场景：用户多次转账给同一个人）
+        // 同一渠道重复消费可能是两笔交易。
         if (sharesChannel(bill1.channel, bill2.channel)) {
-            ServerLog.d("重复判断：规则相同且渠道相同，非重复")
+            ServerLog.d("重复判断：渠道相同，非重复")
             return false
         }
 
-        // 规则4：规则相同但渠道不同 → 可能是重复（同一笔交易的不同通知源）
+        // 不同通知源可能来自同一交易。
         // 例如：微信支付通知 + 银行卡扣款通知
-        ServerLog.d("重复判断：规则相同但渠道不同，可能重复")
+        ServerLog.d("重复判断：渠道不同，可能重复")
         return true
+    }
+
+    internal fun sameLedger(a: BillInfoModel, b: BillInfoModel): Boolean {
+        if (a.currency.isNotBlank() && b.currency.isNotBlank() &&
+            !a.currencyCode().equals(b.currencyCode(), ignoreCase = true)) return false
+        fun String.specific() = isNotBlank() && trim() != "默认账本"
+        return !a.bookName.specific() || !b.bookName.specific() || a.bookName.trim() == b.bookName.trim()
     }
 
     /**
@@ -155,10 +165,10 @@ object DuplicateDetector {
     /** 账户兼容：任一为空视为兼容；卡尾号（括号内数字）不同则不兼容 */
     internal fun compatibleAccount(a: String, b: String): Boolean {
         if (a.isBlank() || b.isBlank()) return true
-        val tail = Regex("(\\d{3,4})[)）]?\\s*$")
-        val ta = tail.find(a)?.groupValues?.get(1)
-        val tb = tail.find(b)?.groupValues?.get(1)
-        return ta == null || tb == null || ta == tb
+        fun tail(value: String) = cardTail.find(value)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
+        val ta = tail(a)
+        val tb = tail(b)
+        return ta == null || tb == null || ta.endsWith(tb) || tb.endsWith(ta)
     }
 
     /**
@@ -191,8 +201,6 @@ object DuplicateDetector {
 
         // 更新数据库
         BillMerger.saveBillGroup(currentBill, parentBill)
-
-
 
         ServerLog.d("去重：合并完成，parentId=${parentBill.id} childId=${currentBill.id}")
     }

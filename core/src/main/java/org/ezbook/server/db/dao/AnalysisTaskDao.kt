@@ -104,12 +104,6 @@ interface AnalysisTaskDao {
     suspend fun countByTimeRange(startTime: Long, endTime: Long): Int
 
     /**
-     * 删除指定时间之前的所有任务
-     */
-    @Query("DELETE FROM AnalysisTaskModel WHERE createTime < :beforeTime")
-    suspend fun deleteOldTasks(beforeTime: Long)
-
-    /**
      * 将超时的未完成任务标记为失败
      */
     @Query("UPDATE AnalysisTaskModel SET status = :failedStatus, errorMessage = '任务超时', updateTime = :updateTime WHERE updateTime < :beforeTime AND status IN (:pendingStatus, :processingStatus)")

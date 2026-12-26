@@ -10,6 +10,10 @@ import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
+import org.ezbook.server.ledger.yimu.seedBinding
+import org.ezbook.server.ledger.yimu.RemoteBillRef
+import org.ezbook.server.ledger.yimu.args
+import org.ezbook.server.ledger.yimu.bill
 import org.ezbook.server.ledger.yimu.McpAuditService
 import org.ezbook.server.ledger.yimu.mergeRemote
 import org.ezbook.server.ledger.yimu.str
@@ -28,10 +32,12 @@ class RefundExecutorTest : CoreTestBase() {
     @Test fun strategyBStoresBothReceiptsAndUndoReversesOnce() = runBlocking<Unit> {
         db.externalBillDao().insert(origin.copy(refundedAmount = 1.0))
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            fake.refundOrigin = origin.copy(refundedAmount = 1.0)
             val config = fake.config()
             val results = List(2) { async { YiMuMcpAPI.executeRefund(refund, config) } }.awaitAll()
             assertTrue(results.all { it.success })
-            assertEquals(listOf("set_bill_tags", "add_bill"), fake.calls.map { it.first })
+            assertEquals(listOf("query_bills", "set_bill_tags", "add_bill"), fake.calls.map { it.first })
             assertEquals("部分退款", fake.last("set_bill_tags")["add"].asJsonArray[0].asString)
             assertTrue(fake.last("set_bill_tags")["create_tags"].asBoolean)
             val add = fake.last("add_bill")
@@ -64,11 +70,14 @@ class RefundExecutorTest : CoreTestBase() {
             refundAmount = refund.money, reason = "同一订单", confidence = 0.96))
         YiMuMcpAPI.attachRefundSuggestion(id, refund)
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            fake.refundOrigin = origin
             val config = fake.config()
             assertTrue(YiMuMcpAPI.executeRefund(refund, config).success)
-            assertEquals("同一订单", dao.byLocalBill(refund.id).single().reason)
+            assertTrue(dao.byLocalBill(refund.id).single().reason.endsWith("|同一订单"))
+            assertEquals("同一订单", YiMuMcpAPI.refundMatches().single().reason)
             fake.respond = { tool, params ->
-                if (tool == "undo_write" && params.str("id") == "L1") """{"undone":false}""" else null
+                if (tool == "undo_write" && params.str("id") == "L1") """{"undone":false,"message":"拒绝撤销"}""" else null
             }
             assertTrue(runCatching { YiMuMcpAPI.undoRefundMatch(config, id) }.isFailure)
             assertEquals("applied", dao.byId(id)?.status)
@@ -80,9 +89,48 @@ class RefundExecutorTest : CoreTestBase() {
         }
     }
 
+    @Test fun conflictingRefundIncomeTargetsKeepTagAuditAndStopBeforeAnotherAdd() =
+        conflictingRefundIncome(""""after":{"id":"B"}""")
+
+    @Test fun conflictingIncomeSummaryCannotApplyOrUndoARefund() =
+        conflictingRefundIncome(""""after_summary":{"bill_id":"B"}""")
+
+    @Test fun conflictingIncomeSuccessRowCannotApplyOrUndoARefund() =
+        conflictingRefundIncome(""""successes":[{"remote_id":"B"}]""")
+
+    private fun conflictingRefundIncome(fields: String) = runBlocking<Unit> {
+        db.externalBillDao().insert(origin)
+        FakeYiMuMcpServer().use { fake ->
+            val config = fake.config()
+            config.seedBinding()
+            fake.refundOrigin = origin
+            fake.respond = { tool, _ ->
+                if (tool == "add_bill") """{"success":true,"write_log_id":"W","bill_id":"A",$fields}"""
+                else null
+            }
+            suspend fun send() = YiMuMcpAPI.executeRefund(refund, config) { error("unexpected URI") }
+            val result = send()
+            assertTrue(!result.success && result.needsReview)
+            val pending = db.mcpWriteAuditDao().unresolved().single()
+            assertTrue(pending.remoteBillId.isBlank() && pending.action == "add_bill")
+            assertEquals(refund.id, pending.localBillId)
+            val failed = db.refundMatchDao().byStatus("failed").single()
+            assertEquals(listOf("L1", pending.writeLogId), failed.writeIds())
+            assertTrue(runCatching { YiMuMcpAPI.undoRefundMatch(config, failed.id) }.isFailure)
+            assertFalse(send().success)
+            assertEquals(listOf("query_bills", "set_bill_tags", "add_bill"), fake.calls.map { it.first })
+            assertEquals(failed, db.refundMatchDao().byId(failed.id))
+            assertTrue(db.mcpWriteAuditDao().forWrite("W").isEmpty())
+            assertEquals(1, db.externalBillDao().count())
+            assertEquals(0.0, balance(), 0.0)
+        }
+    }
+
     @Test fun stepTwoFailureKeepsTagReceiptAndBlocksRetryEvenAfterSwitchingToUri() = runBlocking<Unit> {
         db.externalBillDao().insert(origin)
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            fake.refundOrigin = origin
             fake.failWrite = true
             val config = fake.config()
             assertFalse(YiMuMcpAPI.executeRefund(refund, config) { error("must not launch") }.success)
@@ -100,9 +148,11 @@ class RefundExecutorTest : CoreTestBase() {
     @Test fun strategyAPartialChangesOnlyAmountRemarkThenAddsTag() = runBlocking<Unit> {
         db.externalBillDao().insert(origin)
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            fake.refundOrigin = origin
             val config = fake.config().copy(refundStrategy = "strategy_a")
             assertTrue(YiMuMcpAPI.executeRefund(refund, config).success)
-            assertEquals(listOf("update_bill", "set_bill_tags"), fake.calls.map { it.first })
+            assertEquals(listOf("query_bills", "update_bill", "set_bill_tags"), fake.calls.map { it.first })
             val patch = fake.last("update_bill")
             assertEquals(setOf("amount", "remark", "id"), patch.keySet())
             assertEquals("午餐 [部分退款¥24.51]", patch.str("remark"))
@@ -111,7 +161,8 @@ class RefundExecutorTest : CoreTestBase() {
             val pulled = origin.copy(money = 35.49).mergeRemote(db.externalBillDao().find(origin.source, "O1"))
             assertEquals(60.0, pulled.money, 0.001)
             assertFalse(YiMuMcpAPI.executeRefund(refund.copy(id = 20, money = 36.0), config).success)
-            assertEquals(2, fake.calls.size)
+            assertEquals(3, fake.calls.size)
+            assertEquals(1, fake.calls.count { it.first == "query_bills" })
         }
     }
 
@@ -119,10 +170,12 @@ class RefundExecutorTest : CoreTestBase() {
         db.externalBillDao().insert(origin)
         db.categoryDao().insert(CategoryModel().apply { name = "已退"; type = BillType.Income })
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            fake.refundOrigin = origin
             val config = fake.config().copy(refundStrategy = "strategy_a", refundCategory = "已退")
             val full = refund.copy(money = 60.0)
             assertTrue(YiMuMcpAPI.executeRefund(full, config).success)
-            assertEquals("delete_bill", fake.calls.single().first)
+            assertEquals(listOf("query_bills", "delete_bill"), fake.calls.map { it.first })
             assertEquals(60.0, balance(), 0.0)
             YiMuMcpAPI.undoRefundMatch(config, YiMuMcpAPI.refundMatches().single().id)
             fake.nextToolResponse = """{"success":false,"error":"附件不可删除"}"""
@@ -139,6 +192,8 @@ class RefundExecutorTest : CoreTestBase() {
     @Test fun switchingAfterRefundIncomeCannotEraseTheGrossExpense() = runBlocking<Unit> {
         db.externalBillDao().insert(origin)
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            fake.refundOrigin = origin
             val config = fake.config()
             assertTrue(YiMuMcpAPI.executeRefund(refund.copy(money = 20.0), config).success)
             assertTrue(YiMuMcpAPI.executeRefund(refund.copy(id = 12, money = 40.0),
@@ -153,6 +208,8 @@ class RefundExecutorTest : CoreTestBase() {
     @Test fun oldQueryCannotCreditAnAdjustmentTwiceOrUndoItsReversal() = runBlocking<Unit> {
         db.externalBillDao().insert(origin)
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            fake.refundOrigin = origin
             val config = fake.config().copy(refundStrategy = "strategy_a")
             val started = System.currentTimeMillis()
             assertTrue(YiMuMcpAPI.executeRefund(refund, config).success)
@@ -175,9 +232,11 @@ class RefundExecutorTest : CoreTestBase() {
     @Test fun failedAdjustmentKeepsGrossAcrossReadbackAndUndo() = runBlocking<Unit> {
         db.externalBillDao().insert(origin)
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            fake.refundOrigin = origin
             val config = fake.config().copy(refundStrategy = "strategy_a")
             fake.respond = { tool, _ -> when (tool) {
-                "set_bill_tags" -> """{"success":false}"""
+                "set_bill_tags" -> """{"success":false,"message":"权限不足"}"""
                 "query_bills" -> """{"bills":[{"id":"O1","type":"expense","amount":35.49,"time":${origin.time}}]}"""
                 else -> null
             } }
@@ -192,6 +251,8 @@ class RefundExecutorTest : CoreTestBase() {
     @Test fun disconnectedOrNoOriginalStillRecordsIncome() = runBlocking<Unit> {
         db.externalBillDao().insert(origin)
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            fake.refundOrigin = origin
             val config = fake.config()
             var launched = 0
             for (offline in listOf(config.copy(enabled = false), config.copy(token = "incorrect"))) {
@@ -200,10 +261,10 @@ class RefundExecutorTest : CoreTestBase() {
                     launched++
                     true
                 }
-                assertTrue(result.success)
-                assertEquals(LedgerChannel.URI, result.channel)
+                if (offline.enabled) assertFalse(result.success) // 身份已经改变，不能拿旧退款切换通道
+                else assertTrue(result.success && result.channel == LedgerChannel.URI)
             }
-            assertEquals(2, launched)
+            assertEquals(1, launched)
             assertTrue(YiMuMcpAPI.executeRefund(refund.copy(extendData = ""), config).success)
             assertEquals("income", fake.last("add_bill").str("type"))
         }
@@ -212,17 +273,24 @@ class RefundExecutorTest : CoreTestBase() {
     @Test fun strategyBIncomeWithoutLocalContextCannotEscapeTheActiveRefundGroup() = runBlocking<Unit> {
         db.externalBillDao().insert(origin)
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            fake.refundOrigin = origin
             val cfg = fake.config()
             assertTrue(YiMuMcpAPI.executeRefund(refund, cfg).success)
             val row = db.mcpWriteAuditDao().byLocalBill(refund.id).single { it.action == "add_bill" }
             assertNotEquals(origin.remoteId, row.remoteBillId)
             val edit = refund.copy(id = -1L, type = BillType.Income)
-            assertTrue(runCatching { YiMuMcpAPI.updateRemoteOnlyBill(cfg, row.remoteBillId, edit, emptyList()) }.isFailure)
-            assertTrue(runCatching { YiMuMcpAPI.deleteRemoteOnlyBill(cfg, row.remoteBillId) }.isFailure)
-            assertEquals(2, fake.calls.size)
+            val remote = args("bill_id" to row.remoteBillId, "amount" to refund.money, "type" to "income", "time" to refund.time)
+            val ref = RemoteBillRef(row.remoteBillId, emptyList(), true, remoteSnapshot = remote.bill(),
+                binding = cfg.bindingLabel(), mirrorAtRead = db.externalBillDao().find("yimu_mcp", row.remoteBillId))
+            fake.respond = { name, _ -> if (name == "query_bills") args("bills" to listOf(remote)).toString() else null }
+            assertTrue(runCatching { YiMuMcpAPI.updateRemoteOnlyBill(cfg, row.remoteBillId, edit, emptyList(), ref) }.isFailure)
+            assertTrue(runCatching { YiMuMcpAPI.deleteRemoteOnlyBill(cfg, row.remoteBillId, ref) }.isFailure)
+            assertEquals(3, fake.calls.size)
+            assertEquals(1, fake.calls.count { it.first == "query_bills" })
             assertEquals(refund.money, balance(), 0.0)
             YiMuMcpAPI.dismiss(row.writeLogId)
-            YiMuMcpAPI.deleteRemoteOnlyBill(cfg, row.remoteBillId)
+            YiMuMcpAPI.deleteRemoteOnlyBill(cfg, row.remoteBillId, ref)
             assertEquals("delete_bill", fake.calls.last().first)
         }
     }
@@ -230,6 +298,8 @@ class RefundExecutorTest : CoreTestBase() {
     @Test fun missingIncomeLogFreezesBothStepsUntilManualReview() = runBlocking<Unit> {
         db.externalBillDao().insert(origin)
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            fake.refundOrigin = origin
             val cfg = fake.config()
             fake.respond = { name, _ ->
                 if (name == "add_bill") """{"success":true,"bill_id":"R2"}""" else null
@@ -242,7 +312,7 @@ class RefundExecutorTest : CoreTestBase() {
             assertEquals(2, failed.writeIds().size)
             assertTrue(runCatching { YiMuMcpAPI.undoRefundMatch(cfg, failed.id) }.isFailure)
             assertFalse(YiMuMcpAPI.executeRefund(refund, cfg).success)
-            assertEquals(listOf("set_bill_tags", "add_bill"), fake.calls.map { it.first })
+            assertEquals(listOf("query_bills", "set_bill_tags", "add_bill"), fake.calls.map { it.first })
             McpAuditService.dismiss(review)
             assertEquals("undone", YiMuMcpAPI.refundMatches().single().status)
             assertEquals(0.0, balance(), 0.0)
@@ -253,6 +323,8 @@ class RefundExecutorTest : CoreTestBase() {
         val note = "OriginalVendorQ72"
         db.externalBillDao().insert(origin.copy(remark = note))
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            fake.refundOrigin = origin.copy(remark = note)
             val cfg = fake.config()
             for ((i, key) in listOf("write_log_id", "bill_id", "write_log_id").withIndex()) {
                 val step = if (i == 2) "set_bill_tags" else "add_bill"

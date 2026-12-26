@@ -122,7 +122,7 @@ fun DataScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             DesignChip(stringResource(R.string.data_filter_all), vm.match == null && vm.type == null, DataTags.chip("all")) {
-                vm.filterMatch(null); vm.filterType(null)
+                vm.clearFilters()
             }
             DesignChip(stringResource(R.string.data_status_unmatched), vm.match == false, DataTags.chip("unmatched")) {
                 vm.filterMatch(if (vm.match == false) null else false)

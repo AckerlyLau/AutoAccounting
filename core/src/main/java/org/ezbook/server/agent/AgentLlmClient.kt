@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
+import okhttp3.Dns
+import java.net.InetAddress
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -28,12 +30,19 @@ sealed interface AgentDelta {
 
 internal class AgentFailure(val code: String) : IOException(code)
 
+/** 本地测试端与一木一样显式走 IPv4。避免首个 IPv6 地址失败且 POST 禁止重试。 */
+internal class AgentDns(private val system: Dns = Dns.SYSTEM) : Dns {
+    override fun lookup(hostname: String) = if (hostname.equals("localhost", ignoreCase = true))
+        listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))) else system.lookup(hostname)
+}
+
 class AgentLlmClient(
     val profile: AgentProfile,
     internal val capabilities: AgentCapabilities = AgentCapabilities(),
 ) {
     private companion object {
         val http = OkHttpClient.Builder()
+            .dns(AgentDns())
             .connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(90, TimeUnit.SECONDS).retryOnConnectionFailure(false)
             .followRedirects(false).followSslRedirects(false).build()

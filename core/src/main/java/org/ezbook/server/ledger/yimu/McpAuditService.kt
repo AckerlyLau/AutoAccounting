@@ -18,28 +18,29 @@ class McpAuditService(private val client: YiMuMcpClient) {
         private const val LOCAL_REVIEW = "local-review:"
         fun requiresManualReview(writeLogId: String) = writeLogId.startsWith(LOCAL_REVIEW)
 
-        /** 仅保留可信的撤销凭证。没有可用凭证时创建本地核对入口，禁止调远端撤销。 */
-        internal suspend fun requireReview(localId: Long, action: String, trustedLogId: String? = null): String {
-            val reviewId = trustedLogId ?: (LOCAL_REVIEW + java.util.UUID.randomUUID())
-            try {
-                Db.get().mcpWriteAuditDao().insert(McpWriteAuditModel(
-                    writeLogId = reviewId, localBillId = localId, action = action,
-                    createdAt = System.currentTimeMillis(),
-                ))
-            } catch (_: Exception) {
-                throw McpException(McpException.Kind.AUDIT, "无法保存待核对凭证，请先核对一木账单")
+        internal suspend fun rowsFor(id: String, expected: McpWriteAuditModel?): List<McpWriteAuditModel> {
+            require(id.isNotBlank())
+            val rows = Db.get().mcpWriteAuditDao().forWrite(id)
+            if (expected != null) {
+                if (rows.none { it.id == expected.id && it.summary == expected.summary &&
+                        it.localBillId == expected.localBillId && it.remoteBillId == expected.remoteBillId &&
+                        it.action == expected.action && it.createdAt == expected.createdAt }) LedgerBinding.blocked()
+                return rows.filter { it.summary == expected.summary }
             }
-            return reviewId
+            if (rows.isEmpty() || rows.map { it.summary }.distinct().size > 1) LedgerBinding.blocked()
+            return rows
         }
 
         suspend fun activeWrite(localBillId: Long) = Db.get().mcpWriteAuditDao().activeForBill(localBillId)
-            .firstOrNull { it.remoteBillId.isNotBlank() && it.writeLogId.isNotBlank() && it.action != "delete_bill" }
+            .firstOrNull { it.remoteBillId.isNotBlank() && it.writeLogId.isNotBlank() && !requiresManualReview(it.writeLogId) && it.action != "delete_bill" }
 
         /** 只允许单一目标。退款收入、被冲减的原单、半完成写入和批量回执都不能按单笔处理。 */
         internal suspend fun linkedBill(id: Long, forUpdate: Boolean): McpWriteAuditModel? {
             val db = Db.get()
             val rows = db.mcpWriteAuditDao().activeForBill(id)
             val latest = rows.firstOrNull() ?: return null
+            val binding = LedgerBinding.current() ?: return null
+            if (rows.any { !it.boundTo(binding) || requiresManualReview(it.writeLogId) }) return null
             val remote = latest.remoteBillId
             if (remote.isBlank() || rows.any { it.remoteBillId != remote || it.writeLogId.isBlank() ||
                     it.action == "add_bills" || it.action == "delete_bill" || forUpdate && it.action == "add_transfer" }
@@ -49,29 +50,40 @@ class McpAuditService(private val client: YiMuMcpClient) {
         }
 
         /** 本地确认人工处理过的整条关联，不向远端发撤销。已关闭的旧凭证不能影响后来重新写入的账单。 */
-        suspend fun dismiss(writeLogId: String) = ledgerMutation.withLock {
-            require(writeLogId.isNotBlank())
+        suspend fun dismiss(writeLogId: String, expected: McpWriteAuditModel? = null) = ledgerMutation.withLock {
             val db = Db.get()
             val audit = db.mcpWriteAuditDao()
-            val localId = YiMuWrites.guardedWrite(0L) {
+            YiMuWrites.guardedWrite(0L) {
                 db.withTransaction {
-                    val row = requireNotNull(audit.find(writeLogId)) { "未找到写入记录" }
+                    val rows = rowsFor(writeLogId, expected)
+                    val row = rows.first()
+                    val localId = row.localBillId
                     val refunds = db.refundMatchDao()
-                    val matches = if (row.localBillId > 0) refunds.byLocalBill(row.localBillId) else refunds.withWrites()
-                    val related = matches.filter { it.status != "undone" && writeLogId in it.auditIds() }
-                    if (row.undone && related.isEmpty()) return@withTransaction null
-                    if (row.localBillId > 0) audit.dismissForBill(row.localBillId) else audit.markUndone(writeLogId)
+                    val matches = if (localId > 0) refunds.byLocalBill(localId) else refunds.withWrites()
+                    val active = LedgerBinding.current()
+                    val isolated = active != null && !row.boundTo(active)
+                    val related = matches.filter { it.status != "undone" && writeLogId in it.auditIds() &&
+                        (it.status == "isolated") == isolated }
+                    if (rows.all { it.undone } && related.isEmpty()) return@withTransaction
+                    // 单独核销不确定的编辑或撤销步骤，不能顺带销掉仍有效的新增凭证。
+                    val close = rows.toMutableList()
+                    if (localId > 0 && (!requiresManualReview(writeLogId) || related.isNotEmpty())) {
+                        close += audit.activeForBill(localId).filter { it.summary.substringBefore('|') == row.summary.substringBefore('|') }
+                    }
                     for (refund in related) {
-                        refund.auditIds().forEach { audit.markUndone(it) }
+                        for (id in refund.auditIds()) close += audit.forWrite(id).filter {
+                            it.localBillId == localId && it.summary == row.summary
+                        }
                         finishRefund(refund)
                     }
-                    row.localBillId
+                    for (item in close.distinctBy { it.id }) {
+                        audit.closeAudit(item.id)
+                        YiMuSyncBatch.mirrorChanged(item.remoteBillId)
+                        YiMuSyncBatch.invalidate(item.localBillId)
+                    }
                 }
             }
-            if (localId != null) {
-                YiMuSyncBatch.invalidate(localId)
-                ServerLog.i("YiMu audit dismissed localBillId=$localId")
-            }
+            ServerLog.i("YiMu audit dismissed")
         }
 
         /** 仅在用户确认已人工还原整组退款或远端确认全部撤销后调用，随当前事务一起提交。 */
@@ -83,14 +95,18 @@ class McpAuditService(private val client: YiMuMcpClient) {
                     dao.update(it.copy(refundedAmount = (it.refundedAmount - match.refundAmount).coerceAtLeast(0.0)))
                 }
             }
-            db.refundMatchDao().update(match.copy(status = "undone", updatedAt = System.currentTimeMillis()))
+            check(db.refundMatchDao().update(match.copy(status = "undone", updatedAt = System.currentTimeMillis())) == 1)
+            YiMuSyncBatch.mirrorChanged(match.targetRemoteId)
+            YiMuSyncBatch.invalidate(match.localBillId)
         }
 
         internal suspend fun remoteGone(localBillId: Long, remoteId: String) {
             val db = Db.get()
             db.withTransaction {
-                db.mcpWriteAuditDao().dismissForBill(localBillId)
-                db.mcpWriteAuditDao().dismissForRemote(remoteId)
+                val binding = LedgerBinding.current() ?: LedgerBinding.blocked()
+                val audit = db.mcpWriteAuditDao()
+                audit.activeForRemote(remoteId).filter { it.boundTo(binding) && !requiresManualReview(it.writeLogId) }
+                    .forEach { audit.closeAudit(it.id) }
                 db.externalBillDao().delete("yimu_mcp", remoteId)
             }
             YiMuSyncBatch.invalidate(localBillId)
@@ -105,26 +121,22 @@ class McpAuditService(private val client: YiMuMcpClient) {
     }
 
     suspend fun deleteRemoteBill(localBillId: Long, expectedWriteLogId: String? = null) = ledgerMutation.withLock {
+        LedgerBinding.requireCurrent(client.binding)
         val link = linkedBill(localBillId, forUpdate = false)
         if (link == null || expectedWriteLogId != null && expectedWriteLogId != link.writeLogId) {
             throw McpException(McpException.Kind.AUDIT, "关联已变更，请重新核对")
         }
-        withContext(NonCancellable) {
-            try {
-                client.deleteBill(link.remoteBillId, localBillId)
-            } catch (e: McpException) {
-                if (e.toolFailure != McpException.ToolFailure.NOT_FOUND) throw e
-            }
-            remoteGone(localBillId, link.remoteBillId)
+        try {
+            client.deleteBill(link.remoteBillId, localBillId)
+        } catch (e: McpException) {
+            if (e.toolFailure != McpException.ToolFailure.NOT_FOUND) throw e
         }
+        withContext(NonCancellable) { remoteGone(localBillId, link.remoteBillId) }
     }
 
     suspend fun undo(writeLogId: String) = undo(listOf(writeLogId))
 
     /** 传入原写入顺序。部分成功时保留已撤销标记，重试从尚未完成的步骤继续。 */
-    suspend fun undo(writeLogIds: List<String>) {
-        val dao = Db.get().mcpWriteAuditDao()
-        require(writeLogIds.all { it.isNotBlank() && dao.find(it) != null }) { "未找到可撤销的写入记录" }
-        client.undoWrites(writeLogIds)
-    }
+    suspend fun undo(writeLogIds: List<String>, expected: McpWriteAuditModel? = null) =
+        client.undoWrites(writeLogIds, expected)
 }

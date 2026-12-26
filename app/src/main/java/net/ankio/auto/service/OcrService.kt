@@ -48,10 +48,11 @@ class OcrService : ICoreService() {
 
     // OCR处理器
     private lateinit var captureContext: Context
-    private val ocrProcessor by lazy {
-        OcrProcessor().debug(PrefManager.debugMode)
+    private val processor = lazy {
+        OcrProcessor().debug { PrefManager.debugMode }
             .log { string, type -> Logger.log(LogLevel.fromAndroidLevel(type), string) }
     }
+    private val ocrProcessor by processor
     private var saveProgressView: SaveProgressView? = null
 
     private val ocrView = OcrViews()
@@ -88,7 +89,7 @@ class OcrService : ICoreService() {
         if (intent?.getStringExtra("intentType") == IntentType.OCR.name) {
             coreService.lifecycleScope.launch {
                 val manual = intent.getBooleanExtra("manual", false)
-                triggerOcr(manual)
+                triggerOcr(manual, intent.getLongExtra(RESERVATION, 0L))
             }
         }
 
@@ -101,7 +102,7 @@ class OcrService : ICoreService() {
         saveProgressView?.destroy()
         saveProgressView = null
         ocrView.destroy()
-        ocrProcessor.close()
+        if (processor.isInitialized()) ocrProcessor.close()
     }
 
     /* -------------------------------- 业务逻辑 ------------------------------- */
@@ -135,15 +136,19 @@ class OcrService : ICoreService() {
      * 所有异常和状态通过顶部横幅展示。
      */
     @MainThread
-    private suspend fun triggerOcr(manual: Boolean) {
-        if (ocrDoing || !captureLock.tryLock()) return
+    private suspend fun triggerOcr(manual: Boolean, reservation: Long = 0L) {
+        if ((!manual && !PrefManager.aiBillRecognition) || ocrDoing || !captureLock.tryLock()) {
+            SelectToSpeakService.releaseFailed(reservation)
+            return
+        }
+        var recognized = false
         ocrDoing = true
         try {
             val ctx = captureContext
             if (ctx.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) return
             if (PrefManager.landscapeDnd && DisplayUtils.isWindowLandscape(ctx)) return
             if (!(if (manual) OcrTools.requestPermission() else OcrTools.hasPermission())) return
-            OcrTools.collapseStatusBar()
+            if (manual) OcrTools.collapseStatusBar()
             val pkg = OcrTools.getTopApp()
             if (pkg == null) {
                 if (manual) ocrView.showError(ctx, ctx.getString(R.string.ocr_error_no_foreground_app))
@@ -151,7 +156,9 @@ class OcrService : ICoreService() {
             }
             if (!manual && pkg !in PrefManager.appWhiteList) return
             triggerVibration()
-            executeOcrFlow(pkg, manual)
+            previousBanner?.get()?.destroy()
+            previousBanner = java.lang.ref.WeakReference(ocrView)
+            recognized = executeOcrFlow(pkg, manual)
         } catch (e: CancellationException) {
             ocrView.destroy()
             throw e
@@ -159,23 +166,24 @@ class OcrService : ICoreService() {
             Logger.w("OCR failed")
             ocrView.destroy()
         } finally {
+            if (!recognized) SelectToSpeakService.releaseFailed(reservation)
             ocrDoing = false
             captureLock.unlock()
         }
     }
 
     // 保持在同一协程里，取包名、截图或识别被取消都经过同一个 finally。
-    private suspend fun executeOcrFlow(packageName: String, manual: Boolean) {
+    private suspend fun executeOcrFlow(packageName: String, manual: Boolean): Boolean {
         val ctx = captureContext
         try {
             val fingerprint = SelectToSpeakService.instance?.collectStructureFingerprint()
                 ?.takeIf { it.isNotBlank() } ?: SelectToSpeakService.structFp.orEmpty()
             val activity = SelectToSpeakService.topActivity.orEmpty()
             val useVision = visionEnabled(manual)
-            val data = withContext(Dispatchers.IO) { performOcrCapture(useVision) } ?: return
+            val data = withContext(Dispatchers.IO) { performOcrCapture(useVision) } ?: return false
             if (!useVision && (!AnalysisUtils.inWhitelist(data) || AnalysisUtils.inBlackList(data))) {
                 ocrView.showError(ctx, ctx.getString(R.string.ocr_error_keyword_filtered))
-                return
+                return false
             }
             ocrView.updateStatus(ctx.getString(R.string.ocr_status_ai_analyzing))
             val result = withContext(Dispatchers.IO) { send2JsEngine(data, packageName, manual) }
@@ -192,6 +200,7 @@ class OcrService : ICoreService() {
             } else {
                 ocrView.showError(ctx, ctx.getString(R.string.ocr_error_ocr_failed))
             }
+            return bill != null
         } finally {
             if (!PrefManager.ocrAccessibilityKeepAlive) {
                 runCatching { SelectToSpeakService.instance?.disableSelf() }
@@ -294,26 +303,34 @@ class OcrService : ICoreService() {
 
     companion object : IService {
         private val captureLock = Mutex()
+        private var previousBanner: java.lang.ref.WeakReference<OcrViews>? = null
+        private const val RESERVATION = "ocr_reservation"
 
         internal fun visionEnabled(manual: Boolean) = PrefManager.featureAiAvailable &&
             PrefManager.aiVisionRecognition && (manual || PrefManager.aiBillRecognition)
 
         /** 使用固定参数，避免把导出 Activity 的任意 extras 或 action 转给服务。 */
-        fun request(context: Context, manual: Boolean) {
+        fun request(context: Context, manual: Boolean, reservation: Long = 0L) {
+            if (!manual && !PrefManager.aiBillRecognition) {
+                SelectToSpeakService.releaseFailed(reservation)
+                return
+            }
             if (!PrefManager.noForegroundService) {
                 val intent = Intent(context, CoreService::class.java)
                     .putExtra("intentType", IntentType.OCR.name).putExtra("manual", manual)
+                    .putExtra(RESERVATION, reservation)
                 if (runCatching { context.startForegroundService(intent) }.getOrNull() != null) return
+                if (manual) net.ankio.auto.ui.utils.ToastUtils.warn(R.string.fgs_start_failed)
             }
             val app = context.applicationContext
             App.launch {
                 val single = OcrService()
                 single.captureContext = app
                 try {
-                    single.triggerOcr(manual)
+                    single.triggerOcr(manual, reservation)
                 } finally {
                     // 结果横幅自带退场计时。单次识别不注册保活窗口或传感器。
-                    single.ocrProcessor.close()
+                    if (single.processor.isInitialized()) single.ocrProcessor.close()
                 }
             }
         }

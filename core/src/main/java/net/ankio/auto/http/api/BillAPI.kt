@@ -16,6 +16,7 @@
 package net.ankio.auto.http.api
 
 import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.ankio.auto.ui.models.OrderGroup
@@ -24,8 +25,8 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.tools.BillExportSignal
 import org.ezbook.server.analysis.StatisticsService
+import org.ezbook.server.analysis.PeriodFigures
 import org.ezbook.server.tools.roundAmount
-import org.ezbook.server.tools.runCatchingExceptCancel
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -34,52 +35,74 @@ object BillAPI {
     private val dao get() = Db.get().billInfoDao()
     private val defaultStates = listOf(BillState.Edited.name, BillState.Synced.name, BillState.Wait2Edit.name)
 
-    /** 严格区分空结果和导出失败，避免以空数据覆盖已有导出。 */
+    /** 失败不能伪装成空列表，框架异常也不能带入导出或同步日志。 */
+    private suspend fun readBills(block: suspend () -> List<BillInfoModel>): Result<List<BillInfoModel>> =
+        withContext(Dispatchers.IO) {
+            try {
+                Result.success(block())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Result.failure(IllegalStateException("Bill query failed"))
+            }
+        }
+
     suspend fun exportList(
         state: BillState, startTime: Long, endTime: Long
-    ): Result<List<BillInfoModel>> = withContext(Dispatchers.IO) {
-        runCatchingExceptCancel {
-            require(startTime < endTime) { "state/start/end 参数无效" }
-            dao.exportByStateAndTimeRange(state, startTime, endTime)
-        }
+    ): Result<List<BillInfoModel>> = readBills {
+        require(startTime < endTime)
+        dao.exportByStateAndTimeRange(state, startTime, endTime)
+    }
+
+    /** 三种状态一起读取，避免导出过程中状态变化引起重复或漏记。 */
+    suspend fun exportDaySnapshot(start: Long, end: Long): Result<List<BillInfoModel>> = readBills {
+        require(start < end)
+        val db = Db.get()
+        db.withTransaction { db.billInfoDao().exportDaySnapshot(start, end) }
     }
 
     /** 保存和同步使用同一份金额精度，防止与 Room 回读结果产生伪差异。 */
     fun snapshot(bill: BillInfoModel): BillInfoModel =
         bill.copy(money = bill.money.roundAmount(), fee = bill.fee.roundAmount())
 
-    suspend fun put(billInfoModel: BillInfoModel): Long = coreCall(0L) {
+    suspend fun put(billInfoModel: BillInfoModel): Long = putChecked(billInfoModel) {}
+
+    /** 只在写入成功的同一事务内核验并保存关联。回调只做本地操作，抛错时账单也一起回滚。 */
+    internal suspend fun putChecked(
+        billInfoModel: BillInfoModel,
+        afterWrite: suspend (Long) -> Unit,
+    ): Long = coreCall(0L) {
         if (billInfoModel.id < 0) return@coreCall 0L
         val bill = snapshot(billInfoModel)
+        if (!bill.money.isFinite() || bill.money <= 0 || !bill.fee.isFinite()) return@coreCall 0L
         val db = Db.get()
         val id = db.withTransaction {
             val bills = db.billInfoDao()
-            if (bills.queryId(bill.id) == null) bills.insert(bill) else {
-                bills.update(bill)
-                bill.id
-            }
+            val savedId = if (bill.id == 0L) bills.insert(bill)
+            else if (bills.update(bill) == 1) bill.id else 0L
+            if (savedId > 0) afterWrite(savedId)
+            savedId
         }
-        BillExportSignal.notifyCommitted()
+        if (id > 0) BillExportSignal.notifyCommitted()
         id
     }
 
-    suspend fun remove(id: Long) = coreCall(Unit) {
-        if (id <= 0) return@coreCall
-        val db = Db.get()
-        db.withTransaction {
-            db.billInfoDao().deleteId(id)
-            db.billInfoDao().deleteGroup(id)
-        }
+    suspend fun remove(id: Long) {
+        check(removeConfirmed(id)) { "Bill deletion failed" }
     }
 
-    /** 删除远端期间用户可能重新编辑，只有弹窗确认的原版本可以被一起删除。 */
-    suspend fun removeIfCurrent(expected: BillInfoModel): Boolean = coreCall(false) {
+    suspend fun removeConfirmed(id: Long): Boolean = delete(id, null)
+
+    suspend fun removeIfCurrent(expected: BillInfoModel): Boolean = delete(expected.id, expected)
+
+    private suspend fun delete(id: Long, expected: BillInfoModel?): Boolean = coreCall(false) {
+        if (id <= 0) return@coreCall false
         val db = Db.get()
         db.withTransaction {
             val bills = db.billInfoDao()
-            if (bills.queryId(expected.id) != expected) return@withTransaction false
-            bills.deleteId(expected.id)
-            bills.deleteGroup(expected.id)
+            if (expected != null && bills.queryId(id) != expected) return@withTransaction false
+            if (bills.deleteId(id) != 1) return@withTransaction false
+            bills.deleteGroup(id)
             true
         }
     }
@@ -123,7 +146,9 @@ object BillAPI {
             .map { (date, bills) -> OrderGroup(date, bills) }
     }
 
-    suspend fun sync(): List<BillInfoModel> = coreCall(emptyList()) { dao.queryNoSync() }
+    suspend fun syncResult(): Result<List<BillInfoModel>> = readBills { dao.queryNoSync() }
+
+    suspend fun sync(): List<BillInfoModel> = syncResult().getOrThrow()
 
     /** 显式提交待编辑账单时先加入待同步队列，便于被系统限制的 URI 在前台重试。 */
     suspend fun queueForSync(expected: BillInfoModel): Boolean =
@@ -160,7 +185,12 @@ object BillAPI {
 
     suspend fun getMonthlyStats(year: Int, month: Int): Map<String, Double>? = coreCall(null) {
         val (start, end) = monthBounds(year, month)
-        mapOf("income" to dao.getMonthlyIncome(start, end), "expense" to dao.getMonthlyExpense(start, end))
+        val totals = PeriodFigures.load(start, end - 1)
+        buildMap {
+            put("income", totals.income)
+            put("expense", totals.expense)
+            if (totals.missingRateCount > 0) put("missingRateCount", totals.missingRateCount.toDouble())
+        }
     }
 
     suspend fun summary(startTime: Long, endTime: Long, period: String): Map<String, Any?>? =

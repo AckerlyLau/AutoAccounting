@@ -8,6 +8,16 @@ import org.ezbook.server.ledger.mcp.McpException
 internal object YiMuConnection {
     private var current: Pair<YiMuMcpConfig, YiMuMcpClient>? = null
 
+    @Synchronized fun resetForTest() {
+        current = null
+        YiMuSelfWrites.reset()
+        YiMuReviewPipeline.onPending = null
+    }
+
+    @Synchronized fun install(config: YiMuMcpConfig, client: YiMuMcpClient) {
+        current = config to client
+    }
+
     private fun YiMuMcpConfig.sameConnection(other: YiMuMcpConfig) =
         endpoint == other.endpoint && token == other.token && loopbackOnly == other.loopbackOnly
 

@@ -1410,7 +1410,7 @@
     <string name="agent_more">Load more</string>
     <string name="restore_archive_failed">Unable to restore. Check the archive and recovery code.</string>
     <string name="backup_key_show">View recovery code for this device</string>
-    <string name="backup_key_info">New backups are encrypted. Keep the code separately in a safe place before uninstalling or changing phones. Set up passwords, tokens and API keys again on the new device.</string>
+    <string name="backup_key_info">Encryption is optional. Save the recovery code separately for encrypted backups. Credentials must be entered again after a restore.</string>
     <string name="backup_key_import">Enter recovery code from another device</string>
     <string name="backup_key_import_info">Used for the next decryption only. Enter 32 characters or leave blank to use the local code.</string>
     <string name="bill_positive_amount">Amount must be greater than zero</string>
@@ -1419,4 +1419,17 @@
     <string name="reapply_failed">Could not reapply asset mappings</string>
     <string name="share_logs_failed">Could not share logs</string>
     <string name="data_upload_failed">Could not upload data</string>
+    <string name="backup_encrypt">Encrypt new backups</string>
+    <string name="restore_password_error">Wrong recovery code. Check the code on the original device.</string>
+    <string name="backup_copy_code">Copy recovery code</string>
+    <string name="yimu_confirm_binding">Confirm the saved YiMu connection</string>
+    <string name="yimu_binding_note">Verify and bind the saved connection after setup, upgrade or switching. Switching clears the previous mirror and sync progress. Check previous links in the audit page.</string>
+    <string name="yimu_binding_ok">YiMu connection verified and bound</string>
+    <string name="bill_queue_failed">Could not read the sync queue. Try again.</string>
+    <string name="bill_save_failed">Save failed. Try again.</string>
+    <string name="fgs_start_failed">Foreground service blocked. Open the app to check permissions.</string>
+    <string name="rates_missing">Bills with missing exchange rates are excluded from totals</string>
+    <string name="log_level_fatal">Fatal</string>
+    <string name="yimu_refund_reselect">The YiMu connection or expense changed. Choose the original expense again or unlink it.</string>
+    <string name="yimu_refund_pending_check">Refund pending. Check the original expense and reselect it if it changed.</string>
 </resources>

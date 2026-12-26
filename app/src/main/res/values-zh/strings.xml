@@ -1374,7 +1374,7 @@
     <string name="agent_more">加载更多</string>
     <string name="restore_archive_failed">无法恢复，请检查备份文件和恢复码。</string>
     <string name="backup_key_show">查看本机备份恢复码</string>
-    <string name="backup_key_info">新备份已加密。卸载或换机前，请将恢复码单独保存在安全位置。令牌、密码及 API 密钥需在新设备重新配置。</string>
+    <string name="backup_key_info">加密为可选项。请单独保管加密备份的恢复码。恢复备份后需重新输入各服务的凭据。</string>
     <string name="backup_key_import">输入原设备恢复码</string>
     <string name="backup_key_import_info">仅用于下一次解密。恢复码为 32 位，留空使用本机恢复码。</string>
     <string name="bill_positive_amount">请输入大于零的金额</string>
@@ -1383,4 +1383,17 @@
     <string name="reapply_failed">重新应用资产映射失败</string>
     <string name="share_logs_failed">分享日志失败</string>
     <string name="data_upload_failed">上传数据失败</string>
+    <string name="backup_encrypt">加密新备份</string>
+    <string name="restore_password_error">恢复码不正确，请核对原设备的恢复码。</string>
+    <string name="backup_copy_code">复制恢复码</string>
+    <string name="yimu_confirm_binding">确认绑定当前一木连接</string>
+    <string name="yimu_binding_note">初次配置、升级或切换连接后请确认绑定。将先验证已保存的连接，切换时清除旧镜像和同步进度。请到审计页核对旧关联。</string>
+    <string name="yimu_binding_ok">已验证并绑定一木连接</string>
+    <string name="bill_queue_failed">读取待同步队列失败，请重试</string>
+    <string name="bill_save_failed">保存失败，请重试</string>
+    <string name="fgs_start_failed">系统拒绝启动前台服务，请打开应用检查权限。</string>
+    <string name="rates_missing">部分账单缺少汇率，未计入合计</string>
+    <string name="log_level_fatal">致命</string>
+    <string name="yimu_refund_reselect">一木连接或原消费已变更，请重新选择原消费或解除关联。</string>
+    <string name="yimu_refund_pending_check">退款待同步，请核对原消费。如有变更，请重新选择。</string>
 </resources>

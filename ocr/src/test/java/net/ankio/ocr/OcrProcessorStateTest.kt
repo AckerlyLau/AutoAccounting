@@ -10,6 +10,17 @@ import org.junit.Assert.*
 /** OcrProcessor 状态管理测试（不依赖 native PaddleOCR 引擎）。 */
 class OcrProcessorStateTest {
 
+    @Test fun installedProviderTracksLiveDebugSetting() {
+        var enabled = true
+        OcrProcessor().debug { enabled }.use { processor ->
+            assertTrue(processor.debugEnabled)
+            enabled = false
+            assertFalse(processor.debugEnabled)
+            enabled = true
+            assertTrue(processor.debugEnabled)
+        }
+    }
+
     @Test fun debugDefaultIsFalse() {
         val processor = OcrProcessor()
         assertEquals(false, processor.debugEnabled)

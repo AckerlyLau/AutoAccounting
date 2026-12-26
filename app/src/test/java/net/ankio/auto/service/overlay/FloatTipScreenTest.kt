@@ -38,6 +38,8 @@ import java.util.Locale
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class FloatTipScreenTest {
+    private val originalLocale = Locale.getDefault()
+    @org.junit.After fun resetLocale() = Locale.setDefault(originalLocale)
     @get:Rule val compose = createComposeRule()
 
     private fun bill() = BillInfoModel().apply {

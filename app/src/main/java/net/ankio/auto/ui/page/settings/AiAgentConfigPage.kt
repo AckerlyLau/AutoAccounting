@@ -24,8 +24,8 @@ internal object AgentSettings {
     )
 
     suspend fun client(): AgentLlmClient = with(PrefManager) {
-        val options = AgentOptions(agentUseCustomModel, agentApiProvider, agentApiUri, agentApiKey,
-            agentApiModel, agentTemperature, agentThinkingEnabled, agentToolMode)
+        val options = synchronized(PrefManager) { AgentOptions(agentUseCustomModel, agentApiProvider, agentApiUri, agentApiKey,
+            agentApiModel, agentTemperature, agentThinkingEnabled, agentToolMode) }
         AgentLlmClient(AgentProfileResolver.resolve(options), cache)
     }
 }

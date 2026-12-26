@@ -5,6 +5,32 @@ import org.ezbook.server.db.model.RefundMatchModel
 
 @Dao
 interface RefundMatchDao {
+    /**
+     * 换绑时与 isolateAll 同事务调用。旧版手选可能只给退款单留了原单编号，
+     * 也覆盖之后可能被重新编辑的已同步退款。已有记录由 isolateAll 隔离，
+     * 不能把已撤销的历史当作本次选择。
+     */
+    @Query("""
+        INSERT INTO refund_match (
+            localBillId, targetRemoteId, matchType, confidence, reason, strategy, status,
+            refundAmount, writeLogIdsJson, errorMessage, createdAt, updatedAt
+        )
+        SELECT b.id, b.extendData, '', 0, '', '', 'isolated', b.money, '[]', '', :now, :now
+        FROM BillInfoModel b
+        WHERE b.type='IncomeRefund' AND TRIM(b.extendData, char(9,10,11,12,13,32))!=''
+          AND NOT EXISTS (
+              SELECT 1 FROM refund_match r WHERE r.localBillId=b.id
+                  AND r.targetRemoteId=b.extendData AND r.status!='undone'
+          )
+    """)
+    suspend fun isolateSelections(now: Long)
+
+    @Query("UPDATE refund_match SET status='isolated' WHERE status NOT IN ('undone','isolated')")
+    suspend fun isolateAll(): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM refund_match)")
+    suspend fun hasAny(): Boolean
+
     @Insert
     suspend fun insert(row: RefundMatchModel): Long
 
@@ -22,7 +48,7 @@ interface RefundMatchDao {
             ((:localId>0 AND localBillId=:localId) OR (:remoteId!='' AND
                (targetRemoteId=:remoteId OR localBillId IN (
                    SELECT a.localBillId FROM mcp_write_audit a
-                   WHERE a.undone=0 AND a.localBillId>0 AND a.remoteBillId=:remoteId
+                   WHERE a.undone=0 AND a.localBillId>0 AND a.remoteBillId=:remoteId AND $ACTIVE_BINDING
                ))))
             AND (status IN ('confirmed','applied') OR (status='failed' AND writeLogIdsJson!='[]')))
     """)
@@ -61,7 +87,7 @@ interface RefundMatchDao {
 
     @Query("""
         SELECT EXISTS(SELECT 1 FROM refund_match WHERE targetRemoteId=:id AND
-            writeLogIdsJson!='[]' AND (updatedAt>=:since OR status IN ('failed','confirmed')))
+            status!='isolated' AND writeLogIdsJson!='[]' AND (updatedAt>=:since OR status IN ('failed','confirmed')))
     """)
     suspend fun preserveSnapshot(id: String, since: Long): Boolean
 

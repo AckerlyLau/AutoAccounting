@@ -38,9 +38,9 @@ interface AssetRepository {
 
     object Default : AssetRepository {
         override suspend fun list() = AssetsAPI.list()
-        override suspend fun save(asset: AssetsModel) { AssetsAPI.save(asset) }
-        override suspend fun updateOrder(rows: List<AssetsModel>) { check(AssetsAPI.updateSort(rows)) }
-        override suspend fun delete(id: Long) { AssetsAPI.delete(id) }
+        override suspend fun save(asset: AssetsModel) { check(AssetsAPI.save(asset, keepOrder = true) > 0) }
+        override suspend fun updateOrder(rows: List<AssetsModel>) { check(AssetsAPI.swapOrder(rows.first().id, rows.last().id)) }
+        override suspend fun delete(id: Long) { check(AssetsAPI.delete(id) == id) }
     }
 }
 
@@ -69,10 +69,14 @@ class AssetViewModel(
     var pendingDelete by mutableStateOf<AssetsModel?>(null); private set
 
     private val writes = Mutex()
+    private var loading: kotlinx.coroutines.Job? = null
 
     fun reload() {
-        viewModelScope.launch {
-            items = arrangeAssets(runCatchingExceptCancel { writes.withLock { repo.list() } }.getOrDefault(emptyList()), type)
+        loading?.cancel()
+        loading = viewModelScope.launch {
+            runCatchingExceptCancel { writes.withLock { repo.list() } }
+                .onSuccess { items = arrangeAssets(it, type) }
+                .onFailure { notify(R.string.update_error) }
             loaded = true
         }
     }
@@ -99,7 +103,9 @@ class AssetViewModel(
         val changed = listOf(b.withOrder(a.sort), a.withOrder(b.sort))
         items = items.toMutableList().apply { set(left, changed[0]); set(right, changed[1]) }
         viewModelScope.launch {
-            runCatchingExceptCancel { writes.withLock { repo.updateOrder(changed) } }.onFailure { reload() }
+            runCatchingExceptCancel { writes.withLock { repo.updateOrder(changed) } }
+                .onSuccess { if (a.sort == b.sort) reload() }
+                .onFailure { reload(); notify(R.string.update_error) }
         }
     }
 
@@ -109,8 +115,9 @@ class AssetViewModel(
         val a = pendingDelete ?: return
         pendingDelete = null
         viewModelScope.launch {
-            writes.withLock { repo.delete(a.id) }
-            notify(R.string.delete_asset_success)
+            runCatchingExceptCancel { writes.withLock { repo.delete(a.id) } }
+                .onSuccess { notify(R.string.delete_asset_success) }
+                .onFailure { notify(R.string.update_error) }
             reload()
         }
     }

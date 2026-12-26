@@ -97,7 +97,7 @@ class DryRunEvaluator(
     private data class Destination(val book: String?, val category: String?)
 
     /** 旧数据中的脚本可能与编辑器元数据不一致。试跑使用脚本实际返回值，不能仅用它判断是否命中。 */
-    private suspend fun matches(rules: List<RuleRow>, samples: List<Sample>): Map<RuleRow, Map<Int, Destination>> {
+    private suspend fun matches(rules: List<RuleRow>, samples: List<Sample>, shared: String): Map<RuleRow, Map<Int, Destination>> {
         if (rules.isEmpty() || samples.isEmpty()) return emptyMap()
         val fmt = SimpleDateFormat("HH:mm", Locale.ROOT)
         val inputs = samples.map { (b, mirror) ->
@@ -107,7 +107,7 @@ class DryRunEvaluator(
             }
             listOf(b.money, b.type.name, clean(b.shopName), clean(b.shopItem), fmt.format(b.time), b.ruleName)
         }
-        val common = SettingUtils.jsCommon().ifBlank {
+        val common = shared.ifBlank {
             """var common={isTimeInRange:function(a,b,t){
                 function minutes(x){var p=x.split(':');return +p[0]*60 + +p[1];}
                 var l=minutes(a),r=minutes(b),v=minutes(t);
@@ -116,16 +116,21 @@ class DryRunEvaluator(
         }
         val result = mutableMapOf<RuleRow, Map<Int, Destination>>()
         for (chunk in rules.chunked(64)) {
-            val functions = chunk.joinToString(",") { "function(money,type,shopName,shopItem,time,ruleName){\n${it.js}\n}" }
+            val scripts = json.toJson(chunk.map { it.js })
             val code = """
                 (function(){
                     $common
                     var samples = JSON.parse(data);
-                    return JSON.stringify([$functions].map(function(f){
-                        var hit=[];
+                    return JSON.stringify($scripts.map(function(script){
+                        var hit=[], f;
+                        try {
+                            f = new Function("common","money","type","shopName","shopItem","time","ruleName",script);
+                        } catch (_) { return hit; }
                         samples.forEach(function(args,i){
-                            var dest = f.apply(null,args);
-                            if (dest) hit.push([i, dest.book, dest.category]);
+                            try {
+                                var dest = f.apply(null,[typeof common === 'undefined' ? {} : common].concat(args));
+                                if (dest) hit.push([i, dest.book, dest.category]);
+                            } catch (_) { /* 存量规则报错只影响本次命中。新提案另行强制检查。 */ }
                         });
                         return hit;
                     }));
@@ -179,7 +184,7 @@ class DryRunEvaluator(
         val categories = db.categoryMapDao().loadWithoutLimit().filter { it.mapName.isNotEmpty() }
             .sortedByDescending { it.id }.map { RuleRow(RuleTable.CATEGORY, it.id, it.name, it.mapName) }
         val catalog = db.catalog()
-        val matches = matches(rules, samples)
+        val matches = matches(rules, samples, SettingUtils.jsCommon())
         samples.mapIndexed { i, (bill) ->
             val result = resolve(bill, i, rules, categories, matches, mutableSetOf(), catalog)
             result.category.takeIf { result.matched }
@@ -187,12 +192,13 @@ class DryRunEvaluator(
     }
 
     internal suspend fun compare(
-        db: AppDatabase, catalog: Catalog, rows: List<RuleRow>, changes: List<Mutation>,
+        db: AppDatabase, stateAtApproval: RuleState, changes: List<Mutation>,
     ): Preview = withContext(Dispatchers.Default) {
+        val (rows, catalog, common) = stateAtApproval
         val time = now()
         val samples = db.samples(days.coerceIn(30, 90), time)
         val candidates = (rows + changes.mapNotNull { it.after }).distinct()
-        val matches = matches(candidates.filter { it.table == RuleTable.RULE && it.enabled }, samples)
+        val matches = matches(candidates.filter { it.table == RuleTable.RULE && it.enabled }, samples, common)
         // 新提案由 RuleChangeValidator 严格校验。对既有手动映射按记账引擎的语义计算，
         // 包括合法的内联标志和前瞻。没有资产变更时无需在历史账户上执行正则。
         val compareAssets = changes.any { it.type.table == RuleTable.ASSET }
@@ -258,7 +264,14 @@ class DryRunEvaluator(
         // 全局映射会因其它规则被删除、禁用或调序而生效，不能只在处理该映射的那一步检查。
         val final = before
         val proposed = changes.filter { it.type == ChangeType.UPSERT_CATEGORY_MAP }.map { it.key }.toSet()
+        val reordered = changes.filter { it.type == ChangeType.REORDER_CATEGORY_RULE }.associateBy { it.key }
         final.forEachIndexed { i, result ->
+            val type = samples[i].bill.type
+            val newWinner = result.winners.firstOrNull { it.first == RuleTable.RULE && it !in initial[i].winners }
+            if (newWinner != null && newWinner in reordered && type in setOf(BillType.Expend, BillType.Income)) {
+                val target = CategoryRuleSpec.parse(state.getValue(newWinner).element).category
+                if (target !in catalog.paths(result.book, type.name)) invalid("rule_requires_update")
+            }
             val mapping = result.mapping ?: return@forEachIndexed
             val changed = mapping.key in proposed
             val previous = initial[i]

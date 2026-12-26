@@ -124,7 +124,10 @@ abstract class BaseSheetDialog(context: Context) : LifecycleOwner, DefaultLifecy
             Logger.w("无法显示对话框：宿主生命周期已销毁")
             return
         }
-        (ctx as? Activity)?.let {
+        val activity = hostLifecycleOwner as? Activity ?: generateSequence<android.content.Context>(ctx) {
+            (it as? android.content.ContextWrapper)?.baseContext?.takeUnless { base -> base === it }
+        }.filterIsInstance<Activity>().firstOrNull()
+        activity?.let {
             if (it.isFinishing || it.isDestroyed) {
                 Logger.w("无法显示对话框：Activity 未运行")
                 return

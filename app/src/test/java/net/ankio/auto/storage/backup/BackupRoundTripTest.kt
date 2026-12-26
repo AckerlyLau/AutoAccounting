@@ -36,12 +36,18 @@ class BackupRoundTripTest : AppServerTestBase() {
 
     @Test fun recognitionRetentionParticipatesInSettingsBackup() = runBlocking<Unit> {
         PrefManager.localBillCacheDays = 7
+        check(app.getSharedPreferences("it", 0).edit().commit())
         PrefManager.syncAllToBackend()
         val out = File(app.cacheDir, "retention.pk")
         drive { BackupFileManager(app).packData(out.absolutePath) }
+        val extracted = app.cacheDir.resolve("retention-check")
+        ZipUtils.unzip(out.path, extracted.path)
+        val stored = extracted.resolve(PreferencesSnapshot.SNAPSHOT_PREFS_PATH).resolve("it.xml")
+        assertTrue(stored.readText().contains(Setting.LOCAL_BILL_CACHE_DAYS))
         db.settingDao().set(Setting.LOCAL_BILL_CACHE_DAYS, "30")
         drive { BackupFileManager(app).unpackData(out) }
-        assertEquals("7", setting(Setting.LOCAL_BILL_CACHE_DAYS))
+        assertNull(setting(Setting.LOCAL_BILL_CACHE_DAYS))
+        assertEquals(7, PrefManager.localBillCacheDays)
     }
 
     @Test fun packThenRestoreBringsDatabaseBack() = runBlocking {
@@ -183,7 +189,8 @@ class BackupRoundTripTest : AppServerTestBase() {
         drive { PrefManager.syncAllToBackend() }
         val out = File(app.cacheDir, "secure.pk")
         drive { BackupFileManager(app).packData(out.absolutePath) }
-        assertEquals("private-api", setting(Setting.API_KEY))
+        assertNull(setting(Setting.API_KEY))
+        assertEquals("private-api", PrefManager.apiKey)
         for (key in listOf(Setting.TOKEN, Setting.WEBDAV_PASSWORD, Setting.BILL_EXPORT_TOKEN,
             Setting.YIMU_MCP_TOKEN, Setting.AGENT_API_KEY)) assertEquals(null, setting(key))
         val target = app.cacheDir.resolve("opened")
@@ -197,6 +204,7 @@ class BackupRoundTripTest : AppServerTestBase() {
     @Test fun backupNeedsTheSeparateRecoveryCodeAndFailurePreservesLiveData() {
         val out = File(app.cacheDir, "portable.pk")
         val manager = BackupFileManager(app)
+        PrefManager.backupEncrypt = true
         val key = BackupKey.current()
         drive {
             db.settingDao().set("marker", "old")
@@ -206,12 +214,11 @@ class BackupRoundTripTest : AppServerTestBase() {
         net.lingala.zip4j.ZipFile(out).use { zip ->
             assertTrue(zip.fileHeaders.filterNot { it.isDirectory }.all { it.isEncrypted })
         }
-        assertTrue(BackupKey.useOnce("a".repeat(32)))
-        assertTrue(runCatching { drive { manager.unpackData(out) } }.isFailure)
+        val failure = runCatching { drive { manager.unpackData(out, "a".repeat(32)) } }.exceptionOrNull()
+        assertEquals(app.getString(net.ankio.auto.R.string.restore_password_error), failure?.message)
         assertEquals("live", setting("marker"))
         assertEquals(key, BackupKey.current())
-        assertTrue(BackupKey.useOnce(key))
-        drive { manager.unpackData(out) }
+        drive { manager.unpackData(out, key) }
         assertEquals("old", setting("marker"))
     }
 
@@ -266,5 +273,124 @@ class BackupRoundTripTest : AppServerTestBase() {
         output.walk().filter { it.isFile }.forEach {
             assertFalse(it.readBytes().toString(Charsets.ISO_8859_1).contains(value))
         }
+    }
+
+    @Test fun defaultArchiveIsPortableAndRestoreInvalidatesCredentials() {
+        val manager = BackupFileManager(app)
+        val archive = app.cacheDir.resolve("portable-default.pk")
+        assertFalse(PrefManager.backupEncrypt)
+        PrefManager.apiUri = "https://a.invalid"
+        PrefManager.apiKey = "private-model-key"
+        drive { manager.packData(archive.path) }
+        net.lingala.zip4j.ZipFile(archive).use { assertFalse(it.isEncrypted) }
+        PrefManager.agentApiKey = "private-assistant-key"
+        PrefManager.billExportToken = "private-export"
+        PrefManager.webdavPassword = "private-dav"
+        PrefManager.yimuMcpToken = "private-yimu"
+        drive { manager.unpackData(archive) }
+        assertTrue(listOf(PrefManager.apiKey, PrefManager.agentApiKey, PrefManager.billExportToken,
+            PrefManager.webdavPassword, PrefManager.yimuMcpToken).all(String::isEmpty))
+    }
+
+    @Test fun incompatibleManifestAndUnwritablePreferencesNeverReplaceTheLiveDatabase() {
+        val manager = BackupFileManager(app)
+        val archive = app.cacheDir.resolve("source.pk")
+        val unpacked = app.cacheDir.resolve("unpacked")
+        drive { manager.packData(archive.path) }
+        ZipUtils.unzip(archive.path, unpacked.path)
+        val index = unpacked.resolve("auto.index")
+        val original = index.readText()
+        val id = drive { BillAPI.put(BillInfoModel(money = 327.0)) }
+        fun reject(manifest: String) {
+            index.writeText(manifest)
+            ZipUtils.zipAll(unpacked, archive.path, excludeRootDir = true)
+            val error = runCatching { drive { manager.unpackData(archive) } }.exceptionOrNull()
+            assertTrue(error is RestoreBackupException)
+            assertEquals(327.0, drive { BillAPI.get(id) }!!.money, 0.0)
+            assertTrue(archive.isFile)
+        }
+        reject("""{"version":999}""")
+        reject("""{"version":203,"packageName":"other"}""")
+        reject("""{"version":203,"backupType":"bad"}""")
+        reject("""{"version":203.5}""")
+        val shared = File(app.applicationInfo.dataDir, "shared_prefs").apply { mkdirs() }
+        unpacked.resolve(PreferencesSnapshot.SNAPSHOT_PREFS_PATH).mkdirs()
+        check(shared.setWritable(false, false))
+        try { reject(original) } finally { check(shared.setWritable(true, true)) }
+    }
+
+    @Test fun failedPreferenceInstallRollsBackBothDirectoriesAndDatabase() {
+        val archive = app.cacheDir.resolve("snapshot.db")
+        val local = app.cacheDir.resolve("local")
+        val snapshot = app.cacheDir.resolve("candidate")
+        val workspace = app.cacheDir.resolve("staging").apply { mkdirs() }
+        fun File.write(path: String, value: String) = resolve(path).apply {
+            parentFile!!.mkdirs()
+            writeText(value)
+        }
+        val live = local.write("shared_prefs/settings.xml", "old")
+        val kv = local.write("files/mmkv/settings", "original")
+        snapshot.write("data_dir/shared_prefs/settings.xml", "new")
+        snapshot.write("data_dir/files/mmkv/settings", "replacement")
+        val replacement = PreferencesSnapshot.stage(snapshot, local, workspace)
+        workspace.resolve("old-mmkv").mkdir()
+        workspace.resolve("old-mmkv/occupied").writeText("occupied")
+        drive {
+            // 回滚需要真实的 SQLite 文件，不能让 close() 丢弃内存数据库。
+            Db.init(app)
+            check(net.ankio.auto.http.api.DatabaseAPI.export(archive))
+            val id = BillAPI.put(BillInfoModel(money = 11.25))
+            var attempted = false
+            val ok = net.ankio.auto.http.api.DatabaseAPI.import(archive) {
+                attempted = true
+                replacement.install()
+            }
+            assertTrue(attempted)
+            assertFalse(ok)
+            assertEquals(11.25, BillAPI.get(id)!!.money, 0.0)
+        }
+        assertEquals("old", live.readText())
+        assertEquals("original", kv.readText())
+    }
+
+    @Test fun strictRetentionOnlyDeletesOwnedBackups() {
+        assertTrue(isBackup("backup_4.0-custom(203)_1700000000000.pk"))
+        listOf("other.pk", "backup_4(203)_999.pk", "backup_4(203)_0000000000.pk",
+            "backup_x(203)_1700000000000.pk.tmp", "backup_4(203)_1700000000000.pk/").forEach {
+            assertFalse(isBackup(it))
+        }
+        assertTrue(validWebDAVUrl("http://127.0.0.1/dav"))
+        assertTrue(validWebDAVUrl("http://[::1]:8080/dav"))
+        assertTrue(validWebDAVUrl("http://172.31.2.1/dav"))
+        assertFalse(validWebDAVUrl("http://172.32.2.1/dav"))
+        assertFalse(validWebDAVUrl("http://public.invalid/dav"))
+        assertFalse(validWebDAVUrl("https://user:pwd@public.invalid/dav"))
+        val removed = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var uploaded = ""
+        license.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                when (request.method) {
+                    "PUT" -> uploaded = path.substringAfterLast("/")
+                    "DELETE" -> removed.add(path.substringAfterLast("/"))
+                    "PROPFIND" -> {
+                        val rows = listOf(uploaded, "other.pk", "backup_4(203)_999.pk",
+                            "backup_4(203)_1500000000000.pk").joinToString("") {
+                            "<d:response><d:href>/dav/AutoAccounting/$it</d:href></d:response>"
+                        }
+                        return MockResponse().setResponseCode(207)
+                            .setBody("""<d:multistatus xmlns:d="DAV:">$rows</d:multistatus>""")
+                    }
+                }
+                return MockResponse().setResponseCode(201)
+            }
+        }
+        PrefManager.webdavUrl = license.url("/dav").toString()
+        PrefManager.webdavUser = "tester"
+        PrefManager.webdavPassword = "example-secret"
+        PrefManager.backupKeepCount = 1
+        assertTrue(drive { BackupManager(app).createWebDAVBackup() } is BackupResult.Success)
+        assertEquals(listOf("backup_4(203)_1500000000000.pk"), removed.toList())
+        assertEquals(uploaded, drive { WebDAVManager().listLatest() }.getOrThrow())
     }
 }

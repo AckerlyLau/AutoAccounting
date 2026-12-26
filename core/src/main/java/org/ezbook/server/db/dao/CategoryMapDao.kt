@@ -44,5 +44,5 @@ interface CategoryMapDao {
     suspend fun query(name: String): CategoryMapModel?
 
     @Query("DELETE FROM CategoryMapModel WHERE id = :id")
-    suspend fun delete(id: Long)
+    suspend fun delete(id: Long): Int
 }

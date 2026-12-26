@@ -72,12 +72,16 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag(tag).performScrollTo().performClick()
     }
 
-    private fun sendProposal() {
+    private fun proposalResponse(): MockResponse {
         val args = """{"summary":"映射测试","operations":[
             {"type":"UPSERT_ASSET_MAP","name":"银联","mapName":"现金"},
             {"type":"UPSERT_ASSET_MAP","name":"离线卡","mapName":"现金"}]}"""
         val call = """{"id":"t1","type":"function","function":{"name":"propose_rule_changes","arguments":${Gson().toJson(args)}}}"""
-        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"reasoning_content":"仅测试推理块","tool_calls":[$call]}}]}"""))
+        return MockResponse().setBody("""{"choices":[{"message":{"reasoning_content":"仅测试推理块","tool_calls":[$call]}}]}""")
+    }
+
+    private fun sendProposal(enqueue: Boolean = true) {
+        if (enqueue) license.enqueue(proposalResponse())
         compose.field("agent:input").performTextInput("帮我调一下")
         compose.onNodeWithTag("agent:send").performClick()
         waitUntil { exists("agent:apply") }
@@ -109,8 +113,8 @@ class AgentChatPageTest : AppServerTestBase() {
                 compose.onAllNodesWithText("本地缓存").fetchSemanticsNodes().isNotEmpty() && exists("agent:send")
             }
             compose.onNodeWithText("本地缓存").assertExists()
-            assertTrue(license.takeRequest().body.readUtf8().contains(app.getString(resource)))
-            assertTrue(license.takeRequest().body.readUtf8().contains("local_cache"))
+            assertTrue(requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8().contains(app.getString(resource)))
+            assertTrue(requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8().contains("local_cache"))
             compose.onNodeWithTag("agent:clear").performClick()
         }
     }
@@ -199,15 +203,53 @@ class AgentChatPageTest : AppServerTestBase() {
         assertTrue(runBlocking { db.assetsMapDao().list().isEmpty() })
     }
 
-    @Test fun stopCancelsUnresponsiveConnectionAndAllowsAnotherMessage() {
-        license.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
-        open()
-        compose.field("agent:input").performTextInput("取消这个请求")
-        compose.onNodeWithTag("agent:send").performClick()
-        waitUntil { license.requestCount == 1 }
-        compose.onNodeWithTag("agent:stop").performClick()
-        waitUntil { exists("agent:send") }
-        sendProposal()
+    @Test fun stopCancelsUnresponsiveConnectionAndAllowsAnotherMessage() = cancelAndResend(false)
+
+    @Test fun laterRequestDispatchedBeforeCancelledRequestReturns() = cancelAndResend(true)
+
+    private fun cancelAndResend(reverse: Boolean) {
+        // The server listens only on 127.0.0.1. Exercise hostname resolution and classify
+        // requests by the latest user turn, even when the first call is still in dispatch.
+        PrefManager.agentApiUri = "http://localhost:${license.port}/v1"
+        PrefManager.agentApiKey = "test-agent-key"
+        val arrived = java.util.concurrent.CountDownLatch(1)
+        val second = java.util.concurrent.CountDownLatch(1)
+        val completed = java.util.concurrent.CountDownLatch(1)
+        val events = java.util.concurrent.CopyOnWriteArrayList<String>()
+        license.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val body = com.google.gson.JsonParser.parseString(request.body.clone().readUtf8()).asJsonObject
+                val user = body.getAsJsonArray("messages").last { it.asJsonObject["role"].asString == "user" }
+                return when (user.asJsonObject["content"].asString) {
+                    "取消这个请求" -> {
+                        arrived.countDown()
+                        if (reverse) check(second.await(8, java.util.concurrent.TimeUnit.SECONDS))
+                        events.add("first")
+                        completed.countDown()
+                        MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
+                    }
+                    "帮我调一下" -> {
+                        events.add("second")
+                        second.countDown()
+                        proposalResponse()
+                    }
+                    else -> MockResponse().setResponseCode(400)
+                }
+            }
+        }
+        try {
+            open()
+            compose.field("agent:input").performTextInput("取消这个请求")
+            compose.onNodeWithTag("agent:send").performClick()
+            waitUntil { arrived.count == 0L && (reverse || completed.count == 0L) }
+            compose.onNodeWithTag("agent:stop").performClick()
+            waitUntil { exists("agent:send") }
+            sendProposal(enqueue = false)
+            waitUntil { completed.count == 0L }
+            assertEquals(if (reverse) listOf("second", "first") else listOf("first", "second"), events.toList())
+        } finally {
+            second.countDown()
+        }
     }
 
     @Test fun configMasksKeyAndProbeDoesNotCopyCredentialsToDatabaseOrDiagnostics() {

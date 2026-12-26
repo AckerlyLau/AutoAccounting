@@ -27,14 +27,30 @@ internal object BackupGate {
     }
 }
 
-private val suffix = Regex("""_(\d+)\.pk$""")
-internal val backupOrder = compareBy<String> {
-    suffix.find(it)?.groupValues?.get(1)?.toLongOrNull()
-}.thenBy { it }
+private val backupFile = Regex("""backup_[A-Za-z0-9._-]+\(\d+\)_(\d{10,16})\.pk""")
+private fun backupTime(name: String) =
+    backupFile.matchEntire(name)?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
+
+internal fun isBackup(name: String) = backupTime(name) != null
+internal val backupOrder = compareBy<String>(::backupTime).thenBy { it }
 
 internal fun validWebDAVUrl(raw: String): Boolean {
     val url = raw.trim()
-    if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return false
     val parsed = url.toHttpUrlOrNull() ?: return false
-    return parsed.username.isEmpty() && parsed.password.isEmpty() && parsed.query == null && parsed.fragment == null
+    if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty() ||
+        parsed.query != null || parsed.fragment != null) return false
+    if (parsed.isHttps) return url.startsWith("https://", true)
+    if (!url.startsWith("http://", true)) return false
+    val host = parsed.host
+    if (host == "localhost" || host == "::1") return true
+    // Literal addresses only. Never grant a cleartext exception based on a DNS answer.
+    if (':' in host) return host.substringBefore(':').toIntOrNull(16) in 0xfc00..0xfdff
+    val parts = host.split('.')
+    if (parts.size != 4) return false
+    val octets = parts.map { part ->
+        part.toIntOrNull()?.takeIf { it in 0..255 && it.toString() == part } ?: return false
+    }
+    return octets[0] == 127 || octets[0] == 10 ||
+        (octets[0] == 192 && octets[1] == 168) ||
+        (octets[0] == 172 && octets[1] in 16..31)
 }

@@ -61,47 +61,85 @@ object PreferencesSnapshot {
      * - 仅含 shared_prefs 或旧版 settings.xml：恢复 XML 并清空现有 files/mmkv，
      *   让重启后的 PrefManager 重新执行一次性 XML → MMKV 迁移，避免因已有迁移标记导致静默丢配置。
      */
-    fun restore(backupDir: File, dataDir: File): RestoreResult {
-        val targetPrefsDir = File(dataDir, "shared_prefs")
-        val targetMmkvDir = File(dataDir, "files/mmkv")
-        val snapshotPrefsDir = File(backupDir, SNAPSHOT_PREFS_PATH)
-        val snapshotMmkvDir = File(backupDir, SNAPSHOT_MMKV_PATH)
+    internal fun stage(backupDir: File, dataDir: File, workspace: File): Replacement {
+        val prefs = backupDir.resolve(SNAPSHOT_PREFS_PATH)
+        val kv = backupDir.resolve(SNAPSHOT_MMKV_PATH)
+        val legacy = backupDir.resolve(LEGACY_SETTINGS_FILE)
+        require(!prefs.exists() || prefs.isDirectory)
+        require(!kv.exists() || kv.isDirectory)
+        require(!legacy.exists() || legacy.isFile)
+        val result = when {
+            prefs.isDirectory || kv.isDirectory -> RestoreResult.Snapshot
+            legacy.isFile -> RestoreResult.Legacy
+            else -> RestoreResult.Nothing
+        }
+        val moves = mutableListOf<Pair<File, File>>()
+        fun target(path: String): File {
+            val live = dataDir.resolve(path)
+            val parent = requireNotNull(live.parentFile)
+            check((parent.isDirectory || parent.mkdirs()) && parent.canWrite())
+            check(!live.exists() || live.isDirectory && live.canRead() && live.canWrite())
+            check(!java.nio.file.Files.isSymbolicLink(live.toPath()))
+            val candidate = workspace.resolve("new-${live.name}")
+            moves += live to candidate
+            return candidate
+        }
+        if (prefs.isDirectory || result == RestoreResult.Legacy) {
+            val candidate = target("shared_prefs")
+            val current = dataDir.resolve("shared_prefs")
+            if (current.exists()) current.copyRecursively(candidate) else check(candidate.mkdir())
+            if (result == RestoreResult.Legacy) legacy.copyTo(candidate.resolve(legacy.name), true)
+            else prefs.copyRecursively(candidate, overwrite = true)
+            deleteBackupXmlFiles(candidate)
+        }
+        if (result != RestoreResult.Nothing) {
+            val candidate = target("files/mmkv")
+            if (kv.isDirectory) kv.copyRecursively(candidate)
+        }
+        return Replacement(result, moves)
+    }
 
-        if (snapshotMmkvDir.exists()) {
-            if (snapshotPrefsDir.exists()) {
-                restoreSharedPrefs(snapshotPrefsDir, targetPrefsDir)
+    internal class Replacement(
+        val result: RestoreResult,
+        private val moves: List<Pair<File, File>>,
+    ) {
+        private val installed = mutableListOf<Pair<File, File>>()
+
+        fun install() {
+            try {
+                for ((live, next) in moves) {
+                    val old = next.resolveSibling("old-${live.name}")
+                    if (live.exists()) check(live.renameTo(old))
+                    installed += live to old
+                    if (next.exists()) check(next.renameTo(live))
+                }
+            } catch (e: Throwable) {
+                rollback()
+                throw e
             }
-            clearDir(targetMmkvDir)
-            targetMmkvDir.mkdirs()
-            snapshotMmkvDir.copyRecursively(targetMmkvDir, overwrite = true)
-            return RestoreResult.Snapshot
         }
 
-        if (snapshotPrefsDir.exists()) {
-            restoreSharedPrefs(snapshotPrefsDir, targetPrefsDir)
-            // 清空现有 MMKV（含 _mmkv_migrated_v1 标记），重启后自动从恢复的 settings.xml 重迁
-            clearDir(targetMmkvDir)
-            return RestoreResult.Snapshot
+        fun rollback() {
+            for ((live, old) in installed.asReversed()) {
+                if (live.exists()) check(live.deleteRecursively())
+                if (old.exists()) check(old.renameTo(live))
+            }
+            installed.clear()
         }
-
-        val legacy = File(backupDir, LEGACY_SETTINGS_FILE)
-        if (!legacy.exists()) return RestoreResult.Nothing
-        targetPrefsDir.mkdirs()
-        deleteBackupXmlFiles(targetPrefsDir)
-        legacy.copyTo(File(targetPrefsDir, LEGACY_SETTINGS_FILE), overwrite = true)
-        legacy.delete()
-        clearDir(targetMmkvDir)
-        return RestoreResult.Legacy
     }
 
-    private fun restoreSharedPrefs(srcDir: File, dstDir: File) {
-        dstDir.mkdirs()
-        deleteBackupXmlFiles(dstDir)
-        srcDir.copyRecursively(dstDir, overwrite = true)
-        deleteBackupXmlFiles(dstDir)
+    fun restore(backupDir: File, dataDir: File): RestoreResult {
+        val workspace = java.nio.file.Files.createTempDirectory(dataDir.toPath(), "prefs-").toFile()
+        try {
+            val replacement = stage(backupDir, dataDir, workspace)
+            replacement.install()
+            if (replacement.result == RestoreResult.Legacy) backupDir.resolve(LEGACY_SETTINGS_FILE).delete()
+            return replacement.result
+        } finally {
+            workspace.deleteRecursively()
+        }
     }
 
-    /** 清理 *.xml.bak，防止 Android SharedPreferencesImpl 启动时误用旧备份回滚覆盖 settings.xml */
     private fun deleteBackupXmlFiles(prefsDir: File) {
         prefsDir.listFiles()?.forEach { file ->
             if (file.isFile && file.name.endsWith(".xml.bak")) {
@@ -110,9 +148,4 @@ object PreferencesSnapshot {
         }
     }
 
-    private fun clearDir(dir: File) {
-        if (dir.exists()) {
-            check(dir.deleteRecursively())
-        }
-    }
 }

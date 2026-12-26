@@ -39,10 +39,10 @@ class AgentLoop(
         val turns = mutableListOf<Turn>()
         val initial = AgentPrivacy(profile.key, tools.config().token)
         history.takeLast(6).forEach { (user, answer) ->
-            turns.add(Turn("user", initial.redact(user).take(2000)))
-            turns.add(Turn("assistant", initial.redact(answer).take(3000)))
+            turns.add(Turn("user", initial.conversation(user).take(2000)))
+            turns.add(Turn("assistant", initial.conversation(answer).take(3000)))
         }
-        turns.add(Turn("user", initial.redact(question).take(8000)))
+        turns.add(Turn("user", initial.conversation(question).take(8000)))
         var used = 0
         for (step in 1..maxSteps) {
             val reply = ModelReply(profile.thinking)
@@ -123,7 +123,7 @@ class AgentLoop(
                 }
                 results.add(result.content)
             }
-            if (native) turns += Turn("assistant", privacy.redact(text), historyCalls, results, privacy.redact(reply.thought.toString()))
+            if (native) turns += Turn("assistant", privacy.conversation(text), historyCalls, results, privacy.conversation(reply.thought.toString()))
             else {
                 val call = historyCalls.single()
                 turns += Turn("assistant", obj("action" to "tool", "name" to call.name,

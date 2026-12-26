@@ -1,44 +1,61 @@
 package net.ankio.auto.service
 
-import org.ezbook.server.tools.MD5HashTable
-
-/**
- * 数据入口去重：用事件身份而非纯文本识别「同一事件的重复投递」。
- *
- * - 通知：系统通知 key + 应用设置的 when（同一事件更新/重发时保持不变），
- *   两笔文本完全相同但时间不同的真实交易会被保留。
- * - 短信：按正文（去空白）识别，短信广播与短信应用通知两条路径共享，
- *   银行短信正文通常含余额/卡尾号，真实的两笔交易正文不同。
- */
+/** Same-channel reposts use the source identity. Only one peer may consume a cross-channel match. */
 class IntakeDedup(
-    noticeTtlMs: Long = 10 * 60_000L,
-    smsTtlMs: Long = 2 * 60_000L,
-    clock: () -> Long = { System.currentTimeMillis() }
+    private val noticeTtlMs: Long = 10 * 60_000L,
+    private val smsTtlMs: Long = 2 * 60_000L,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    private val notices = MD5HashTable(noticeTtlMs, clock)
-    private val sms = MD5HashTable(smsTtlMs, clock)
+    internal class Ticket(val at: Long, val ttl: Long, val body: String?, val broadcast: Boolean) {
+        var paired = false
+    }
 
-    /** 首次出现返回 true（并记录），重复返回 false */
+    private val seen = linkedMapOf<String, Ticket>()
+
+    internal fun sms(body: String, sender: String, sim: Int, timestamp: Long) =
+        reserve("sms|$sender|$sim|$timestamp|${smsKey(body)}", body, true,
+            if (timestamp > 0) smsTtlMs else minOf(smsTtlMs, CROSS_MS))
+
+    internal fun notice(pkg: String, id: String?, at: Long, title: String, text: String, sms: Boolean) =
+        reserve(noticeKey(pkg, id, at, title, text), text.takeIf { sms }, false, noticeTtlMs)
+
+    fun firstNotice(pkg: String, sbnKey: String?, whenMs: Long, title: String, text: String) =
+        notice(pkg, sbnKey, whenMs, title, text, false) != null
+
+    fun firstSms(body: String) = sms(body, "", -1, 0L) != null
+
     @Synchronized
-    fun firstNotice(pkg: String, sbnKey: String?, whenMs: Long, title: String, text: String): Boolean =
-        firstSeen(notices, noticeKey(pkg, sbnKey, whenMs, title, text))
+    private fun reserve(source: String, text: String?, broadcast: Boolean, ttl: Long): Ticket? {
+        val now = clock()
+        seen.entries.removeAll { (_, v) -> now - v.at !in 0 until v.ttl }
+        val key = digest(source)
+        if (seen.containsKey(key)) return null
+        val body = text?.let { digest(smsKey(it)) }
+        val match = if (body == null) null else seen.values.firstOrNull {
+            !it.paired && it.body == body && it.broadcast != broadcast && now - it.at < CROSS_MS
+        }
+        if (seen.size >= 1024) seen.remove(seen.keys.first())
+        if (match != null) {
+            match.paired = true
+            seen[key] = match
+            return null
+        }
+        return Ticket(now, ttl, body, broadcast).also { seen[key] = it }
+    }
 
     @Synchronized
-    fun firstSms(body: String): Boolean = firstSeen(sms, smsKey(body))
-
-    private fun firstSeen(table: MD5HashTable, key: String): Boolean {
-        if (table.contains(key)) return false
-        table.put(key)
-        return true
+    internal fun release(ticket: Ticket) {
+        seen.entries.removeAll { it.value === ticket }
     }
 
     companion object {
-        /** 进程内共享实例：通知监听与短信广播共用 */
+        private const val CROSS_MS = 5_000L
         val shared = IntakeDedup()
 
+        private fun digest(s: String) = java.util.Base64.getEncoder().encodeToString(
+            java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()))
         internal fun noticeKey(pkg: String, sbnKey: String?, whenMs: Long, title: String, text: String) =
             "n|$pkg|${sbnKey.orEmpty()}|$whenMs|$title|$text"
-
         internal fun smsKey(body: String) = "s|" + body.replace(Regex("\\s+"), "")
     }
 }

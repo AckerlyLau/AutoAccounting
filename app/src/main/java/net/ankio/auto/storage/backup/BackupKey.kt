@@ -11,7 +11,7 @@ import java.security.SecureRandom
 internal object BackupKey {
     const val ARCHIVE_TAG = "autoaccounting-pk-aes-1"
     private val format = Regex("[A-Za-z0-9_-]{32}")
-    private var nextImport: String? = null
+    fun valid(input: String) = input.isBlank() || format.matches(input.trim())
 
     @Synchronized
     fun current(): String {
@@ -19,7 +19,7 @@ internal object BackupKey {
         if (store.baseFile.exists()) {
             val value = store.readFully().decodeToString()
             check(format.matches(value))
-            return value.also(LogPrivacy::protect)
+            return value.also { LogPrivacy.protect("archive", it) }
         }
         val random = ByteArray(24).also(SecureRandom()::nextBytes)
         val key = Base64.encodeToString(random, Base64.NO_WRAP or Base64.URL_SAFE)
@@ -31,17 +31,7 @@ internal object BackupKey {
             store.failWrite(stream)
             throw e
         }
-        return key.also(LogPrivacy::protect)
+        return key.also { LogPrivacy.protect("archive", it) }
     }
 
-    @Synchronized
-    fun useOnce(input: String): Boolean {
-        val key = input.trim()
-        if (key.isNotEmpty() && !format.matches(key)) return false
-        nextImport = key.takeIf { it.isNotEmpty() }?.also(LogPrivacy::protect)
-        return true
-    }
-
-    @Synchronized
-    fun takeImport(): String? = nextImport.also { nextImport = null }
 }

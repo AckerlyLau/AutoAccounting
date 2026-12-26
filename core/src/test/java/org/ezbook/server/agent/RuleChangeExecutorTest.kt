@@ -17,6 +17,7 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.engine.RuleGenerator
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
+import org.ezbook.server.ledger.yimu.seedBinding
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
@@ -553,10 +554,13 @@ class RuleChangeExecutorTest : CoreTestBase() {
             "日常", "餐饮").build()
         val id = db.categoryRuleDao().insert(CategoryRuleModel().apply { js = old; element = data; sort = 9 })
         val reorder = obj("type" to "REORDER_CATEGORY_RULE", "id" to id, "sort" to 0)
-        val error = runCatching { validated(reorder) }.exceptionOrNull()
-        assertEquals("rule_requires_update", (error as RuleValidationError).field)
+        // 没有方向冲突时可以原样排序，不能在排序中重写条件。
+        val sorted = executor.apply(validated(reorder), setOf(1))
+        assertEquals(0, db.categoryRuleDao().loadEnabled().single().sort)
+        assertEquals(old, db.categoryRuleDao().loadEnabled().single().js)
+        executor.rollback(sorted.auditId)
         assertEquals(9, db.categoryRuleDao().loadEnabled().single().sort)
-        assertTrue(executor.history().isEmpty())
+        assertTrue(executor.history().single().undone)
         executor.apply(validated(obj("type" to "UPDATE_CATEGORY_RULE", "id" to id)), setOf(1))
         val checked = db.categoryRuleDao().loadEnabled().single()
         executor.apply(validated(reorder), setOf(1))
@@ -564,6 +568,23 @@ class RuleChangeExecutorTest : CoreTestBase() {
         assertEquals(0, moved.sort)
         assertEquals(checked.js, moved.js)
         assertEquals(checked.element, moved.element)
+    }
+
+    @Test fun promotingAnUnguardedRuleThatNowWinsOnIncomeStillRequiresAnUpdate() = runBlocking {
+        seedBill(direction = BillType.Income)
+        val income = createRule(category = "工资").apply {
+            addProperty("billType", "Income")
+            addProperty("sort", 1)
+        }
+        executor.apply(validated(income), setOf(1))
+        val (old, data) = CategoryRuleSpec(listOf(CategoryRuleCompiler.text("shopName", false, "咖啡", "咖啡")),
+            "日常", "餐饮").build()
+        val id = db.categoryRuleDao().insert(CategoryRuleModel().apply { js = old; element = data; sort = 9 })
+        val error = runCatching {
+            validated(obj("type" to "REORDER_CATEGORY_RULE", "id" to id, "sort" to 0))
+        }.exceptionOrNull()
+        assertEquals("rule_requires_update", (error as RuleValidationError).field)
+        assertEquals(9, db.categoryRuleDao().loadEnabled().last().sort)
     }
 
     @Test fun trialUsesTheActualLegacyScriptResultBeforeDisabling() = runBlocking {
@@ -638,13 +659,14 @@ class RuleChangeExecutorTest : CoreTestBase() {
     )
 
     @Test fun correctionsSkipChangedEvidenceEvenIfBothMirrorAndRemoteHaveRefreshed() = runBlocking {
-        val id = db.externalBillDao().insert(mirror())
-        val op = createRule().apply {
-            getAsJsonArray("conditions").add(obj("type" to "moneyRange", "minAmount" to 10, "maxAmount" to 10))
-        }
-        val applied = executor.apply(validated(op), setOf(1))
-        assertEquals(1, applied.corrections.size)
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            val id = db.externalBillDao().insert(mirror())
+            val op = createRule().apply {
+                getAsJsonArray("conditions").add(obj("type" to "moneyRange", "minAmount" to 10, "maxAmount" to 10))
+            }
+            val applied = executor.apply(validated(op), setOf(1))
+            assertEquals(1, applied.corrections.size)
             for (changed in listOf(mirror().copy(money = 905.0), mirror().copy(remark = "出租车"))) {
                 fake.respond = { name, _ -> if (name == "query_bills") {
                     """{"bills":[{"bill_id":"R","type":"expense","book":"日常","time":$time,"category":"原分类","amount":${changed.money},"remark":"${changed.remark}"}]}"""
@@ -660,15 +682,16 @@ class RuleChangeExecutorTest : CoreTestBase() {
     }
 
     @Test fun correctionsSkipChangedRecognitionContext() = runBlocking {
-        val localId = seedBill()
-        db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = localId, remoteBillId = "R",
-            action = "add_bill", writeLogId = "L"))
-        db.externalBillDao().insert(mirror().copy(remark = ""))
-        val applied = executor.apply(validated(createRule()), setOf(1))
-        assertEquals(1, applied.corrections.size)
-        val local = requireNotNull(db.billInfoDao().queryId(localId))
-        db.billInfoDao().update(local.copy(shopName = "出租车"))
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            val localId = seedBill()
+            db.mcpWriteAuditDao().insert(McpWriteAuditModel(summary = fake.config().bindingLabel() + "|", localBillId = localId, remoteBillId = "R",
+                action = "add_bill", writeLogId = "L"))
+            db.externalBillDao().insert(mirror().copy(remark = ""))
+            val applied = executor.apply(validated(createRule()), setOf(1))
+            assertEquals(1, applied.corrections.size)
+            val local = requireNotNull(db.billInfoDao().queryId(localId))
+            db.billInfoDao().update(local.copy(shopName = "出租车"))
             fake.respond = { name, _ -> if (name == "query_bills") {
                 """{"bills":[{"bill_id":"R","type":"expense","book":"日常","time":$time,"category":"原分类","amount":10}]}"""
             } else null }
@@ -679,12 +702,13 @@ class RuleChangeExecutorTest : CoreTestBase() {
     }
 
     @Test fun correctionRequiresSeparateActionAndUsesExistingMcpAuditAndUndo() = runBlocking {
-        db.externalBillDao().insert(mirror())
-        db.externalBillDao().insert(mirror(time - 8 * DAY, "old"))
-        val applied = executor.apply(validated(createRule()), setOf(1))
-        assertEquals(1, applied.corrections.size)
-        assertTrue(db.mcpWriteAuditDao().list().isEmpty())
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            db.externalBillDao().insert(mirror())
+            db.externalBillDao().insert(mirror(time - 8 * DAY, "old"))
+            val applied = executor.apply(validated(createRule()), setOf(1))
+            assertEquals(1, applied.corrections.size)
+            assertTrue(db.mcpWriteAuditDao().list().isEmpty())
             fake.respond = { name, _ -> if (name == "query_bills") {
                 """{"bills":[{"bill_id":"R","type":"expense","book":"日常","time":$time,"category":"原分类","amount":10,"remark":"咖啡"}]}"""
             } else null }
@@ -733,10 +757,11 @@ class RuleChangeExecutorTest : CoreTestBase() {
     }
 
     @Test fun partialHistoryFailureRetainsOnlyUnfinishedTargetsForRetry() = runBlocking {
-        for (i in 1..3) db.externalBillDao().insert(mirror(time - i, "R$i"))
-        val applied = executor.apply(validated(createRule()), setOf(1))
-        assertEquals(3, applied.corrections.size)
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
+            for (i in 1..3) db.externalBillDao().insert(mirror(time - i, "R$i"))
+            val applied = executor.apply(validated(createRule()), setOf(1))
+            assertEquals(3, applied.corrections.size)
             var writes = 0
             fake.respond = { name, _ ->
                 when {

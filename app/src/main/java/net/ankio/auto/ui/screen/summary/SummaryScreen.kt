@@ -49,6 +49,7 @@ fun SummaryScreen(viewModel: SummaryViewModel, onBack: () -> Unit, showWeb: Bool
             }
             PeriodMenuButton(viewModel.start, viewModel.end, onSelected = { s, e, l -> viewModel.setRange(s, e, l) })
         }
+        if (viewModel.missingRates) ThemeText(stringResource(R.string.rates_missing), AnkioTheme.textStyles.body2, colors.onSurfaceVariant)
         ThemeText(viewModel.label, AnkioTheme.textStyles.body2, colors.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp).testTag(SummaryTags.LABEL))
         if (viewModel.loading) ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())

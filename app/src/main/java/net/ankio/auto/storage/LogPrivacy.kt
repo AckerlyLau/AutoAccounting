@@ -1,36 +1,43 @@
 package net.ankio.auto.storage
 
 import org.ezbook.server.log.containsSensitiveText
+import org.ezbook.server.log.credentialForms
+import org.ezbook.server.log.redactSensitiveFields
 import java.util.Collections
 import java.util.IdentityHashMap
 
 /** 日志线程无需读取偏好或打开 MMKV。只对受信的诊断保留完整异常栈。 */
 internal object LogPrivacy {
-    private val secrets = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private val sensitive = Regex(
-        """(?i)\b(?:authorization|bearer|[\w-]*(?:token|password|api[\s_-]*key)|remark|shopName|shopItem|accountName\w*|account|body|sms|raw[_-]?text|merchant|rawAccountName\w*|shop_item|shop_name|account_name\w*)\b\s*["']?\s*[:= ]|https?://\S+[@?]|(?:备注|商户|密码|账户|短信正文)[：:]"""
-    )
+    private val secrets = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
+    private val privateUrl = Regex("""(?i)https?://\S*[@?]\S*""")
+    private val encoded = Regex("""\S+""")
 
-    fun protect(secret: String) {
-        if (secret.isNotBlank()) secrets.add(secret)
-    }
+    fun clearForTest() = secrets.clear()
 
-    // 一条正文可能跨行或经过多次序列化。仅逐行处理会留下后续行或密钥片段。
-    private fun isSensitive(text: String) = containsSensitiveText(text) { field ->
-        sensitive.containsMatchIn(field) || secrets.any { key ->
-            if (key.length >= 3) field.contains(key) else field.indices.any { index ->
-                field.startsWith(key, index) &&
-                    field.getOrNull(index - 1)?.isLetterOrDigit() != true &&
-                    field.getOrNull(index + key.length)?.isLetterOrDigit() != true
-            }
+    fun protect(slot: String, secret: String) {
+        if (secret.isBlank()) secrets.remove(slot) else if (secrets[slot]?.firstOrNull() != secret) {
+            secrets[slot] = credentialForms(secret)
         }
     }
 
-    fun clean(text: String): String = if (isSensitive(text)) "***" else text
+    fun clean(text: String): String {
+        // 登记值可能跨过字段分隔符。用同一快照合并遮蔽范围后再检查 URL 和表单编码。
+        val registered = secrets.values.flatten()
+        val fields = redactSensitiveFields(text, diagnostics = true, registered = registered)
+        fun sensitive(value: String): Boolean = privateUrl.containsMatchIn(value) ||
+            registered.any { secret ->
+                if (secret.length >= 6) secret in value
+                else Regex("""(?<![\p{L}\p{N}])${Regex.escape(secret)}(?![\p{L}\p{N}])""").containsMatchIn(value)
+            }
+        val safe = privateUrl.replace(encoded.replace(fields) { match ->
+            if (match.value.none { it == '%' || it == '\\' || it == '+' }) return@replace match.value
+            if (containsSensitiveText(match.value, ::sensitive)) "***" else match.value
+        }, "***")
+        if (safe != text && ('\n' in text || '\r' in text)) return safe.lineSequence().first() + " ***"
+        return if (containsSensitiveText(safe, ::sensitive)) "***" else safe
+    }
 
     fun trace(error: Throwable): String {
-        val stack = error.stackTraceToString()
-        if (!isSensitive(stack)) return stack
         // 遇到敏感异常时只从 Throwable 的结构化字段重建，不把正文中的换行当作栈帧。
         val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
         return buildString {

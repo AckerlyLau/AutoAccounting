@@ -67,9 +67,9 @@ class AssetsTransferSummaryTest : CoreTestBase() {
     @Test fun transferPairingAndMerge() = runBlocking {
         set(Setting.AUTO_TRANSFER_RECOGNITION, "true")
         set(Setting.AUTO_TRANSFER_TIME_THRESHOLD, "120")
-        val out = BillInfoModel(type = BillType.Expend, money = 500.0, time = 100_000, accountNameFrom = "招商银行储蓄卡(1234)", cateName = "其他", state = BillState.Wait2Edit)
+        val out = BillInfoModel(type = BillType.Expend, money = 500.0, time = 100_000, channel = "银行", accountNameFrom = "招商银行储蓄卡(1234)", cateName = "其他", state = BillState.Wait2Edit)
         out.id = db.billInfoDao().insert(out)
-        val income = BillInfoModel(type = BillType.Income, money = 500.0, time = 160_000, accountNameFrom = "微信零钱", cateName = "其他")
+        val income = BillInfoModel(type = BillType.Income, money = 500.0, time = 160_000, channel = "微信", accountNameFrom = "微信零钱", cateName = "其他")
         income.id = db.billInfoDao().insert(income)
         val partner = TransferRecognizer.recognize(income)!!
         assertEquals(out.id, partner.id)
@@ -107,15 +107,24 @@ class AssetsTransferSummaryTest : CoreTestBase() {
     }
 
     @Test fun memoryCacheExpiryAndPop() {
-        val c = MemoryCache()
-        c.put("a", 1, durationSeconds = 60)
-        assertEquals(1, c.get("a"))
-        assertEquals(1, c.pop("a"))
-        assertNull(c.get("a"))
-        c.put("b", 2, durationSeconds = 0)
-        Thread.sleep(5)
-        assertNull(c.get("b"))
-        c.put("c", 3); c.remove("c"); assertNull(c.get("c"))
-        c.put("d", 4); c.clear(); assertNull(c.get("d"))
+        // 旧 MemoryCache 已从生产代码移除，改测实际识别去重表的命中、过期和过期清理。
+        var clock = 0L
+        val cache = MD5HashTable(ttlMs = 60) { clock }
+        cache.put("a")
+        assertTrue(cache.contains("a"))
+        clock = 60
+        assertTrue(cache.contains("a"))
+        cache.put("b")
+        clock = 61
+        assertTrue(!cache.contains("a"))
+        assertTrue(cache.contains("b"))
+        clock = 0
+        assertTrue(!cache.contains("a")) // 已过期项不会因时钟回拨复活
+        clock = 121
+        repeat(100) { cache.put("c$it") }
+        clock = 60
+        assertTrue(!cache.contains("b"))
+        cache.put("b")
+        assertTrue(cache.contains("b"))
     }
 }

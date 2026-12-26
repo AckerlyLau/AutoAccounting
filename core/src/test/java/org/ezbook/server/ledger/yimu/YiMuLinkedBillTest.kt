@@ -36,6 +36,11 @@ class YiMuLinkedBillTest : CoreTestBase() {
         row: BillInfoModel = bill, settings: YiMuMcpConfig = config(),
     ) = YiMuAdapter { settings }.syncBill(row, LedgerSyncOptions(featureAssetManage = true)) { error("unexpected URI") }
 
+    // 不确定的写入必须先人工核销。每个独立反例均应真正抵达模拟服务。
+    private suspend fun resolvePending() {
+        db.mcpWriteAuditDao().unresolved().forEach { YiMuMcpAPI.dismiss(it) }
+    }
+
     private suspend fun mirror() = db.externalBillDao().find("yimu_mcp", "R1")
     private suspend fun receipt() = YiMuMcpAPI.activeWrite(bill.id)
 
@@ -73,7 +78,7 @@ class YiMuLinkedBillTest : CoreTestBase() {
         sync()
         sync(edited)
         nextToolResponse = """{"data":{"success":false,"message":"原账单已删除"}}"""
-        val result = sync(edited)
+        val result = sync(edited.copy(money = 35.0))
         assertFalse(result.success)
         assertTrue(result.remoteMissing)
         assertNull(receipt())
@@ -178,9 +183,10 @@ class YiMuLinkedBillTest : CoreTestBase() {
         assertEquals(2, calls.count { it.first == "set_bill_tags" })
         assertEquals("丙", last("set_bill_tags").items("add").single().asString)
         assertEquals("甲", last("set_bill_tags").items("remove").single().asString)
-        YiMuMcpAPI.undo(config(), listOf("L2", "L4", "L5"))
+        assertEquals(1, calls.count { it.first == "update_bill" }) // 重试只有标签变化
+        YiMuMcpAPI.undo(config(), listOf("L2", "L4"))
         val restored = mirror()!!
-        assertEquals(initial.copy(syncedAt = restored.syncedAt), restored)
+        assertEquals(initial.copy(syncedAt = restored.syncedAt, remark = "", account = "").withFingerprint(), restored)
     }
 
     @Test fun explicitNegativeReceiptsCannotMarkUpdatedOrDelete() = scenario {
@@ -189,6 +195,7 @@ class YiMuLinkedBillTest : CoreTestBase() {
         assertFalse(sync(edited).success)
         nextToolResponse = """{"bill_id":"other","write_log_id":"wrong"}"""
         assertTrue(runCatching { YiMuMcpAPI.deleteRemoteBill(config(), bill.id) }.isFailure)
+        resolvePending()
         nextToolResponse = """{"deleted":0,"write_log_id":"deny"}"""
         assertTrue(runCatching { YiMuMcpAPI.deleteRemoteBill(config(), bill.id) }.isFailure)
         assertEquals("L1", receipt()!!.writeLogId)
@@ -216,8 +223,10 @@ class YiMuLinkedBillTest : CoreTestBase() {
             nextToolResponse = data.toString()
             val result = sync(edited)
             assertFalse(result.remoteMissing || result.success)
+            resolvePending()
             nextToolResponse = data.toString()
             assertTrue(runCatching { YiMuMcpAPI.deleteRemoteBill(config(), bill.id) }.isFailure)
+            resolvePending()
             assertEquals("L1", receipt()!!.writeLogId)
             assertEquals(bill.money, mirror()!!.money, 0.0)
         }
@@ -232,7 +241,8 @@ class YiMuLinkedBillTest : CoreTestBase() {
         }
         for (messages in listOf(listOf(missing, denied), listOf(denied, missing))) {
             val parts = messages.map { args("text" to it) }
-            assertEquals(ToolFailure.OTHER, classify(args("isError" to true, "content" to parts)))
+            val expected = if (messages.first() == missing) ToolFailure.NOT_FOUND else ToolFailure.OTHER
+            assertEquals(expected, classify(args("isError" to true, "content" to parts)))
         }
         for (data in listOf(denied, args("message" to denied, "reason" to "access revoked"))) {
             assertEquals(ToolFailure.OTHER, classify(args("success" to false, "message" to missing, "data" to data)))
@@ -240,7 +250,7 @@ class YiMuLinkedBillTest : CoreTestBase() {
         val plain = args("text" to missing)
         val conflict = args("text" to args("success" to false, "message" to denied).toString())
         val absent = args("success" to false, "message" to missing)
-        assertEquals(ToolFailure.OTHER, classify(args("structuredContent" to absent, "content" to listOf(conflict))))
+        assertEquals(ToolFailure.NOT_FOUND, classify(args("structuredContent" to absent, "content" to listOf(conflict))))
         assertEquals(ToolFailure.NOT_FOUND, classify(args("structuredContent" to absent, "content" to listOf(plain))))
     }
 
@@ -256,8 +266,10 @@ class YiMuLinkedBillTest : CoreTestBase() {
             nextToolResponse = item.toString()
             val result = sync(edited)
             assertFalse(result.success || result.remoteMissing)
+            resolvePending()
             nextToolResponse = item.toString()
             assertTrue(runCatching { YiMuMcpAPI.deleteRemoteBill(config(), bill.id) }.isFailure)
+            resolvePending()
             assertEquals("L1", receipt()!!.writeLogId)
             assertEquals(bill.money, mirror()!!.money, 0.0)
             assertNull(db.mcpWriteAuditDao().find("bad"))
@@ -276,8 +288,10 @@ class YiMuLinkedBillTest : CoreTestBase() {
                 nextToolResponse = item.toString()
                 val result = sync(edited)
                 assertFalse(result.success || result.remoteMissing)
+                resolvePending()
                 nextToolResponse = item.toString()
                 assertTrue(runCatching { YiMuMcpAPI.deleteRemoteBill(config(), bill.id) }.isFailure)
+                resolvePending()
                 assertEquals("L1", receipt()!!.writeLogId)
                 assertEquals(bill.money, mirror()!!.money, 0.0)
             }
@@ -292,12 +306,14 @@ class YiMuLinkedBillTest : CoreTestBase() {
             ambiguous.addProperty("jsonrpc", "2.0")
             ambiguous.addProperty("id", 2)
             val error = runCatching { McpJsonRpc.result(ambiguous, 2, verify) }.exceptionOrNull() as McpException
-            assertEquals(ToolFailure.TARGET_MISMATCH, error.toolFailure)
+            // 有 structuredContent 时不再让展示用 content 改变业务结论。
+            val expected = if (ambiguous.has("result")) ToolFailure.NOT_FOUND else ToolFailure.TARGET_MISMATCH
+            assertEquals(expected, error.toolFailure)
         }
         nextToolResponse = args("status" to "success", "write_log_id" to "updated").toString()
         assertTrue(sync(edited.copy(tags = bill.tags)).success)
         nextToolResponse = args("status" to "failed", "message" to "原账单已删除").toString()
-        assertTrue(sync(edited).remoteMissing)
+        assertTrue(sync(edited.copy(money = 36.0)).remoteMissing)
         assertNull(receipt())
     }
 
@@ -318,6 +334,7 @@ class YiMuLinkedBillTest : CoreTestBase() {
             assertEquals("update_bill", receipt()!!.action)
             assertEquals(edited.money, mirror()!!.money, 0.0)
             assertEquals(listOf("甲","乙"), mirror()!!.tagNames())
+            resolvePending()
         }
         respond = null
         assertTrue(sync(edited).success)
@@ -338,6 +355,7 @@ class YiMuLinkedBillTest : CoreTestBase() {
             assertEquals("update_bill", receipt()!!.action)
             assertEquals(edited.money, mirror()!!.money, 0.0)
             assertEquals(listOf("甲","乙"), mirror()!!.tagNames())
+            resolvePending()
         }
         respond = null
         assertTrue(sync(edited).success)
@@ -380,6 +398,7 @@ class YiMuLinkedBillTest : CoreTestBase() {
             assertTrue(runCatching { client.undoWrite("L1") }.isFailure)
             assertEquals("L1", receipt()!!.writeLogId)
             assertNotNull(mirror())
+            resolvePending()
         }
         client.undoWrite("L1")
         assertNull(receipt())
@@ -431,10 +450,10 @@ class YiMuLinkedBillTest : CoreTestBase() {
     }
 
     @Test fun refusalClassifierUsesErrorTextOnlyAndDiscardsRawResponse() {
-        for ((text, expected) in listOf("账单不存在","找不到记录","账单已删除","bill not found","deleted","no such bill",
+        for ((text, expected) in listOf("账单不存在","账单已删除","bill not found","no such bill",
             "无法修改：原账单已删除", "原账单已被手动删除", "the bill has been deleted", "找不到该账单")
             .map { it to ToolFailure.NOT_FOUND } + listOf("账单已编辑","modified","changed","edited").map { it to ToolFailure.MODIFIED } +
-            listOf("permission denied" to ToolFailure.OTHER,"method not found" to ToolFailure.OTHER)) {
+            listOf("permission denied","method not found","not found","找不到记录","deleted").map { it to ToolFailure.OTHER }) {
             val response = args("isError" to true, "content" to listOf(args("text" to text)), "remark" to "confidential-marker")
             val error = runCatching { McpJsonRpc.toolData(response) }.exceptionOrNull() as McpException
             assertEquals(McpException.Kind.TOOL, error.kind)
@@ -470,9 +489,9 @@ class YiMuLinkedBillTest : CoreTestBase() {
             assertFalse(text.contains(piece))
         }
         assertNull(AuditSnapshot.open(row.beforeJson, "other", row.remoteBillId, true))
-        assertEquals("old-private", AuditSnapshot.open(row.beforeJson, "L2", row.remoteBillId, true)!!.str("remark"))
+        assertFalse(AuditSnapshot.open(row.beforeJson, "L2", row.remoteBillId, true)!!.has("remark"))
         assertEquals("legacy", AuditSnapshot.open("""{"remark":"legacy"}""", "old", "old", true)!!.str("remark"))
         YiMuMcpAPI.undo(config(), "L2")
-        assertEquals("old-private", mirror()!!.remark)
+        assertEquals("", mirror()!!.remark)
     }
 }

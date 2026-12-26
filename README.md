@@ -1,7 +1,7 @@
 # AutoAccounting · 独立自用定制版（Android 15+ / 一木记账优化）
 
 > [!NOTE]
-> 本仓库是从开源项目 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting) Fork 而来的**独立自用分支（`custom`）**，现已脱离上游主线代码同步，**仅保留对上游云规则库（QuickJS 规则引擎）的兼容**。<br />
+> 本仓库是从开源项目 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting) Fork 而来的**独立自用版本（默认主分支 `master`，由原 `custom` 定制分支晋升）**，现已脱离上游主线代码同步，**仅保留对上游云规则库（QuickJS 规则引擎）的兼容**。<br />
 > 项目重点针对 **Android 15+ 高版本非 Root 机型** 与 **一木记账** 使用场景进行长期精简、隐私加固与深度功能定制。
 
 <p align="center">
@@ -50,7 +50,7 @@
 
 - 前往本仓库 [Releases](https://github.com/AckerlyLau/AutoAccounting/releases) 下载 `arm64-v8a` 正式签名 APK（要求 Android 15+）。
 - 后续同一分支发布的正式 Release 均使用同一签名证书，可直接覆盖安装保留本地数据与权限。
-- 备份兼容：支持应用内 `.pk`（v203，新版默认 AES 加密并配独立本机恢复码，本机无感恢复，换机前请在「数据管理 → 查看本机备份恢复码」单独留存；同时兼容恢复旧版未加密 v203 备份）/ Room DB v23（无损自动迁移旧 v21 / v22 备份）；一木 MCP 令牌、导出 Token 等本机凭据严格隔离，不纳入备份。
+- 备份兼容：支持应用内 `.pk`（v203，默认不加密以防换机忘码丢数据，且本机凭据已彻底排除；如需加密可在「数据管理」主动开启加密并复制保存恢复码，完整兼容旧版未加密 v203 与历史加密备份）/ Room DB v23（无损自动迁移旧 v21 / v22 备份）；一木 MCP 令牌、AI 密钥、导出 Token 等本机凭据严格按来源隔离在设备端，不纳入备份。
 
 ## 🛠️ 本地编译
 
@@ -58,7 +58,7 @@
 
 ```bash
 git submodule update --init --recursive
-./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest
+./gradlew :core:testDebugUnitTest :ocr:testDebugUnitTest :tap:testDebugUnitTest :app:testDebugUnitTest :test:test
 ./gradlew :app:assembleRelease
 ```
 

@@ -3,6 +3,7 @@ package net.ankio.auto.http.api
 import kotlinx.coroutines.runBlocking
 import org.ezbook.server.testing.CoreTestBase
 import org.ezbook.server.constant.*
+import org.ezbook.server.tools.BillExportSignal
 import org.ezbook.server.db.model.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -97,11 +98,75 @@ class BillOperationsTest : CoreTestBase() {
     @Test fun pendingBillsAreReplacedPerType() = runBlocking<Unit> {
         val key = "setting_hash_bill"
         fun item(remote: String) = BookBillModel().apply { remoteId = remote; remoteBookId = "b" }
-        BookBillAPI.put(arrayListOf(item("r1"), item("r2")), "m", key)
-        assertEquals(2, BookBillAPI.list(key).size)
+        db.bookBillDao().put(arrayListOf(item("r1"), item("r2")), key)
+        SettingAPI.set(key, "m")
+        assertEquals(2, db.bookBillDao().list(key).size)
         assertEquals("m", SettingAPI.get(key, ""))
-        BookBillAPI.put(arrayListOf(item("r3")), "n", key)
-        assertEquals("r3", BookBillAPI.list(key).single().remoteId)
+        db.bookBillDao().put(arrayListOf(item("r3")), key)
+        SettingAPI.set(key, "n")
+        assertEquals("r3", db.bookBillDao().list(key).single().remoteId)
         assertEquals("n", SettingAPI.get(key, ""))
+    }
+    @Test fun deletedRowsAreNotRecreatedAndInvalidAmountsNeverCommit() = runBlocking<Unit> {
+        for (amount in listOf(0.0, -1.0, 0.004, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertEquals(0L, BillAPI.put(BillInfoModel(money = amount)))
+        }
+        val id = BillAPI.put(BillInfoModel(money = 0.005))
+        val stale = BillAPI.get(id)!!
+        assertEquals(0.01, stale.money, 0.0)
+        assertTrue(BillAPI.removeConfirmed(id))
+        assertFalse(BillAPI.removeConfirmed(id))
+        assertEquals(0L, BillAPI.put(stale))
+        assertNull(BillAPI.get(id))
+    }
+
+    @Test fun ungroupRequiresIndependentReceiptAndDaySnapshotIsHalfOpen() = runBlocking<Unit> {
+        suspend fun put(time: Long, state: BillState, parent: Long = -1) =
+            BillAPI.put(BillInfoModel(time = time, state = state, groupId = parent, money = 1.0))
+        val parent = put(10, BillState.Synced)
+        val child = put(10, BillState.Synced, parent)
+        val edited = put(11, BillState.Edited)
+        val confirmed = put(12, BillState.Synced, parent)
+        put(12, BillState.Synced, parent)
+        put(13, BillState.Wait2Edit)
+        db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = confirmed, action = "add_bill",
+            remoteBillId = "r", writeLogId = "w"))
+        BillAPI.unGroup(child)
+        BillAPI.unGroup(confirmed)
+        BillAPI.unGroup(edited)
+        assertEquals(BillState.Wait2Edit, BillAPI.get(child)!!.state)
+        assertEquals(BillState.Synced, BillAPI.get(confirmed)!!.state)
+        assertEquals(listOf(edited), BillAPI.syncResult().getOrThrow().map { it.id })
+        assertEquals(listOf(parent, child, edited, confirmed), BillAPI.exportDaySnapshot(10, 13).getOrThrow().map { it.id })
+        assertTrue(BillAPI.exportDaySnapshot(13, 10).isFailure)
+    }
+
+    @Test fun sqlFailuresAreDistinguishableFromAnEmptyQueueOrSuccessfulDelete() = runBlocking<Unit> {
+        val id = BillAPI.put(BillInfoModel(money = 1.0))
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER reject_remove BEFORE DELETE ON BillInfoModel BEGIN SELECT RAISE(ABORT,'synthetic'); END")
+        assertFalse(BillAPI.removeConfirmed(id))
+        assertTrue(runCatching { BillAPI.remove(id) }.isFailure)
+        assertNotNull(BillAPI.get(id))
+        sql.execSQL("ALTER TABLE BillInfoModel RENAME TO OfflineBillInfoModel")
+        assertTrue(runCatching { BillAPI.sync() }.isFailure)
+        assertTrue(BillAPI.syncResult().isFailure)
+        assertTrue(BillAPI.exportDaySnapshot(0, 1).isFailure)
+        assertFalse(BillAPI.removeConfirmed(id))
+    }
+
+    @Test fun schedulerFailureCannotTurnACommittedSaveIntoASecondInsert() = runBlocking<Unit> {
+        BillExportSignal.register { error("private-export-trigger") }
+        try {
+            val id = BillAPI.put(BillInfoModel(money = 12.0, state = BillState.Edited))
+            assertTrue(id > 0L)
+            assertTrue(BillAPI.confirmSync(BillAPI.get(id)!!))
+            assertEquals(id, BillAPI.range(0L, Long.MAX_VALUE).single().id)
+            assertEquals(BillState.Synced, BillAPI.get(id)?.state)
+            assertFalse(org.robolectric.shadows.ShadowLog.getLogsForTag("BillExportSignal")
+                .any { it.msg.contains("private-export-trigger") })
+        } finally {
+            BillExportSignal.register(null)
+        }
     }
 }

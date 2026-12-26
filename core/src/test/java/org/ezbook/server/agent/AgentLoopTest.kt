@@ -20,6 +20,7 @@ import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
+import org.ezbook.server.ledger.yimu.seedBinding
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
@@ -64,7 +65,7 @@ class AgentLoopTest : CoreTestBase() {
 
     @Test fun profileUsesAccountingDefaultsOverridesAndIndependentGemini() = runBlocking {
         db.settingDao().set(Setting.API_PROVIDER, "DeepSeek")
-        db.settingDao().set(Setting.API_KEY, "fast")
+        org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "fast" }
         val default = AgentProfileResolver.resolve()
         assertEquals("fast", default.key)
         assertEquals("https://api.deepseek.com/v1/chat/completions", default.url().toString())
@@ -79,7 +80,7 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals(key, independent.key)
         assertTrue(independent.url().encodedPath.startsWith("/v1beta/models/gemini"))
         assertFalse(independent.toString().contains("mock-credential"))
-        assertEquals("fast", db.settingDao().query(Setting.API_KEY)!!.value)
+        assertNull(db.settingDao().query(Setting.API_KEY))
         assertEquals(0.2, independent.temperature, 0.0)
         assertNotEquals(independent.cacheId(), shared.cacheId())
     }
@@ -231,7 +232,8 @@ class AgentLoopTest : CoreTestBase() {
                 assertEquals(responses.map { it.first }, events.filterIsInstance<AgentEvent.ToolRunning>().map { it.name })
                 val plan = events.filterIsInstance<AgentEvent.PlanReady>().single().plan
                 val history = List(4) { next() }.last().toString()
-                assertTrue("misclassifiedCandidates" in history && "咖啡" in history)
+                assertTrue("misclassifiedCandidates" in history && "其他" in history)
+                assertFalse("咖啡" in history) // 纯镜像的备注不能代替本地识别商户
                 assertFalse("secret-id" in history)
                 assertTrue(db.ruleRows().isEmpty())
                 assertTrue(executor.history().all { it.undone })
@@ -302,9 +304,10 @@ class AgentLoopTest : CoreTestBase() {
     @Test fun middlePageMetadataCannotHideLinkedBillsFromTheModel() = runBlocking {
         val at = System.currentTimeMillis()
         val id = db.billInfoDao().insert(BillInfoModel(time = at, money = 10.0, state = BillState.Synced))
-        db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = id, action = "add_bill",
-            remoteBillId = "row-2", writeLogId = "receipt"))
         FakeYiMuMcpServer().use { mcp ->
+            mcp.config().seedBinding()
+            db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = id, action = "add_bill",
+                summary = mcp.config().bindingLabel() + "|", remoteBillId = "row-2", writeLogId = "receipt"))
             mcp.respond = { _, args ->
                 val offset = args["offset"].asInt
                 val row = obj("bill_id" to "row-$offset", "type" to "expense", "amount" to 10, "time" to at)
@@ -359,29 +362,29 @@ class AgentLoopTest : CoreTestBase() {
             ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { socket ->
                 val ready = CompletableDeferred<Unit>()
                 val peer = async(Dispatchers.IO) {
-                    socket.soTimeout = 4000
-                    socket.accept().use { connection ->
-                        connection.soTimeout = 4000
+                    socket.soTimeout = 10000
+                    // MCP 禁止复用空闲回环连接。每一步都接受新的 socket，最终正文挂起时验证对端关闭。
+                    fun step(status: Int, body: String, more: Int = 0) = socket.accept().use { connection ->
+                        connection.soTimeout = 10000
                         val input = connection.getInputStream().bufferedReader()
                         val output = connection.getOutputStream()
-                        fun step(status: Int, body: String, more: Int = 0) {
-                            var size = 0
-                            while (true) {
-                                val line = input.readLine() ?: error("early close")
-                                if (line.isEmpty()) break
-                                if (line.startsWith("Content-Length:", true)) size = line.substringAfter(":").trim().toInt()
-                            }
-                            repeat(size) { check(input.read() >= 0) }
-                            output.write(("HTTP/1.1 $status OK\r\nContent-Type: application/json\r\n" +
-                                "Content-Length: ${body.length + more}\r\n\r\n$body").toByteArray())
-                            output.flush()
+                        var size = 0
+                        while (true) {
+                            val line = input.readLine() ?: error("early close")
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Content-Length:", true)) size = line.substringAfter(":").trim().toInt()
                         }
-                        step(200, """{"jsonrpc":"2.0","id":1,"result":{}}""")
-                        step(202, "")
-                        step(200, "{", more = 300)
+                        repeat(size) { check(input.read() >= 0) }
+                        output.write(("HTTP/1.1 $status OK\r\nContent-Type: application/json\r\n" +
+                            "Content-Length: ${body.length + more}\r\n\r\n$body").toByteArray())
+                        output.flush()
+                        if (more == 0) return@use true
                         ready.complete(Unit)
                         try { input.read() == -1 } catch (_: SocketException) { true }
                     }
+                    step(200, """{"jsonrpc":"2.0","id":1,"result":{}}""")
+                    step(202, "")
+                    step(200, "{", more = 300)
                 }
                 val tools = AgentToolRegistry(db) {
                     YiMuMcpConfig("http://127.0.0.1:${socket.localPort}/mcp", "mock-ledger", enabled = true)

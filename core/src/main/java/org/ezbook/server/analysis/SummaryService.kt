@@ -16,7 +16,7 @@
 package org.ezbook.server.analysis
 
 import com.google.gson.Gson
-import org.ezbook.server.db.Db
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillSummaryModel
 import org.ezbook.server.db.model.CategoryStatsModel
 import org.ezbook.server.db.model.ShopStatsModel
@@ -28,14 +28,15 @@ import java.util.*
 
 // 统计页和 AI 的区间都包含结束毫秒。月卡单独使用下月月初作为开区间上界。
 internal class SummaryPeriod(start: Long, end: Long, zone: ZoneId = ZoneId.systemDefault()) {
+    init { require(start <= end) }
     private val first = Instant.ofEpochMilli(start).atZone(zone)
     private val last = Instant.ofEpochMilli(end).atZone(zone)
     val days = (ChronoUnit.DAYS.between(first.toLocalDate(), last.toLocalDate()) + 1).coerceAtLeast(1)
-    val previousEnd = start - 1
+    val previousEnd = Math.subtractExact(start, 1L)
     val previousStart = if (first == first.toLocalDate().atStartOfDay(zone) &&
         last.plusNanos(1_000_000) == last.toLocalDate().plusDays(1).atStartOfDay(zone)) {
         first.toLocalDate().minusDays(days).atStartOfDay(zone).toInstant().toEpochMilli()
-    } else previousEnd - (end - start)
+    } else Math.subtractExact(previousEnd, Math.subtractExact(end, start))
 }
 
 /**
@@ -55,17 +56,22 @@ object SummaryService {
         val expenseCategories: List<CategoryStatsModel>,
         val incomeCategories: List<CategoryStatsModel>,
         val shops: List<ShopStatsModel>,
-        val bills: List<BillSummaryModel>
+        val bills: List<BillSummaryModel>,
+        val grossExpense: Double,
+        val refund: Double,
+        val missingRateCount: Int,
+        val baseCurrency: String,
     )
 
     /**
      * 获取周期数据
      */
-    suspend fun getPeriodData(startTime: Long, endTime: Long): PeriodData {
-        val dao = Db.get().billInfoDao()
+    suspend fun getPeriodData(startTime: Long, endTime: Long): PeriodData =
+        periodData(PeriodFigures.load(startTime, endTime))
 
-        val income = dao.sumIncomeWithFee(startTime, endTime)
-        val expense = dao.sumExpenseWithFee(startTime, endTime)
+    private fun periodData(figures: PeriodFigures): PeriodData {
+        val income = figures.income
+        val expense = figures.expense
         val netIncome = income - expense
         val savingsRate = if (income > 0) (netIncome / income) * 100 else 0.0
         val expenseIncomeRatio = if (income > 0) (expense / income) * 100 else 0.0
@@ -75,10 +81,14 @@ object SummaryService {
             expense = expense,
             savingsRate = savingsRate,
             expenseIncomeRatio = expenseIncomeRatio,
-            expenseCategories = dao.getExpenseCategoryStatsForAI(startTime, endTime).take(50),
-            incomeCategories = dao.getIncomeCategoryStatsForAI(startTime, endTime).take(50),
-            shops = dao.getExpenseShopStats(startTime, endTime).take(20),
-            bills = dao.getBillSamples(startTime, endTime, 1000)
+            expenseCategories = figures.categories(BillType.Expend).take(50),
+            incomeCategories = figures.categories(BillType.Income).take(50),
+            shops = figures.shops(),
+            bills = figures.bills.take(1000),
+            grossExpense = figures.grossExpense,
+            refund = figures.refund,
+            missingRateCount = figures.missingRateCount,
+            baseCurrency = figures.base,
         )
     }
 
@@ -89,8 +99,8 @@ object SummaryService {
         val period = SummaryPeriod(startTime, endTime)
 
         val current = getPeriodData(startTime, endTime)
-        if (current.income == 0.0 && current.expense == 0.0) return ""
-        val last = getPeriodData(period.previousStart, period.previousEnd)
+        if (current.income == 0.0 && current.grossExpense == 0.0 && current.refund == 0.0 && current.missingRateCount == 0) return ""
+        val last = periodData(PeriodFigures.load(period.previousStart, period.previousEnd, current.baseCurrency))
 
         return buildFinancialJson(periodName, startTime, endTime, current, last)
     }
@@ -105,15 +115,6 @@ object SummaryService {
         current: PeriodData,
         last: PeriodData
     ): String {
-        if (current.income == 0.0 && current.expense == 0.0) {
-            return gson.toJson(
-                mapOf(
-                    "period" to periodName,
-                    "basicStats" to mapOf("hasIncome" to false)
-                )
-            )
-        }
-
         val periodDays = SummaryPeriod(startTime, endTime).days
         val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
 
@@ -134,6 +135,10 @@ object SummaryService {
                 "basicStats" to mapOf(
                     "totalIncome" to current.income,
                     "totalExpense" to current.expense,
+                    "grossExpense" to current.grossExpense,
+                    "refund" to current.refund,
+                    "baseCurrency" to current.baseCurrency,
+                    "missingRateCount" to current.missingRateCount,
                     "savingsRate" to current.savingsRate,
                     "expenseIncomeRatio" to current.expenseIncomeRatio,
                     "hasIncome" to (current.income > 0),
@@ -144,7 +149,7 @@ object SummaryService {
                     mapOf(
                         "category" to it.cateName,
                         "amount" to it.amount,
-                        "percentage" to if (current.expense > 0) (it.amount / current.expense) * 100 else 0.0,
+                        "percentage" to if (current.grossExpense > 0) (it.amount / current.grossExpense) * 100 else 0.0,
                         "count" to it.count,
                         "avgPerDay" to it.amount / periodDays
                     )
@@ -162,6 +167,7 @@ object SummaryService {
                     "lastPeriod" to mapOf(
                         "totalIncome" to last.income,
                         "totalExpense" to last.expense,
+                        "missingRateCount" to last.missingRateCount,
                         "savingsRate" to last.savingsRate,
                         "expenseIncomeRatio" to last.expenseIncomeRatio
                     ),

@@ -20,6 +20,9 @@ import net.ankio.ai.AiEnv
 import net.ankio.ai.providers.BaseAIProvider
 import org.ezbook.server.platform.CoreProcess
 import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.log.ServerLog
+import org.ezbook.server.tools.runCatchingExceptCancel
+import kotlinx.coroutines.CancellationException
 
 /**
  * AI 管理器（核心门面）。
@@ -28,17 +31,36 @@ import org.ezbook.server.settings.SettingUtils
  * 子模块（[net.ankio.ai.AiManager]）；这里保留同名单例与旧 API，
  * 把 [SettingUtils] 的设置存储适配为 [AiConfigSource] 注入。
  */
-class AiManager(source: AiConfigSource = SettingAiConfigSource) {
-    private val delegate = net.ankio.ai.AiManager(source)
+class AiManager(private val source: AiConfigSource? = null) {
+    private val delegate = net.ankio.ai.AiManager(source ?: Snapshot("", "", "", ""))
+
+    /** 提供商会分多次读取配置。一次请求从同一个不可变快照取端点和与之匹配的凭据。 */
+    private suspend fun requestManager(provider: String? = null): net.ankio.ai.AiManager {
+        if (source != null) return delegate
+        val name = provider ?: SettingUtils.apiProvider()
+        val uri = SettingUtils.apiUri("")
+        val model = SettingUtils.apiModel("")
+        val key = SettingUtils.boundApiKey(name, uri)
+        return net.ankio.ai.AiManager(Snapshot(name, uri, model, key))
+    }
+
+    private fun safe(error: Throwable): Throwable {
+        if (error is CancellationException) throw error
+        val code = HTTP.find(error.message.orEmpty())?.groupValues?.get(1)
+        val kind = error.javaClass.simpleName.takeIf { it.matches(Regex("[A-Za-z0-9_]{1,80}")) } ?: "Exception"
+        ServerLog.w("AI request failed type=$kind" + if (code != null) " httpCode=$code" else "")
+        return IllegalStateException("AI request failed")
+    }
 
     /** 获取所有可用的AI提供者名称 */
     fun getProviderNames(): List<String> = delegate.getProviderNames()
 
     /** 获取指定名称的AI提供者实例 */
-    fun getProvider(providerName: String): BaseAIProvider = delegate.getProvider(providerName)
+    suspend fun getProvider(providerName: String): BaseAIProvider = requestManager(providerName).getProvider(providerName)
 
     suspend fun getAvailableModels(providerName: String): List<String> =
-        delegate.getAvailableModels(providerName)
+        runCatchingExceptCancel { requestManager(providerName).getAvailableModels(providerName) }
+            .getOrElse { throw safe(it) }
 
     suspend fun getProviderInfo(providerName: String): HashMap<String, String> =
         delegate.getProviderInfo(providerName)
@@ -52,7 +74,9 @@ class AiManager(source: AiConfigSource = SettingAiConfigSource) {
         user: String,
         provider: BaseAIProvider? = null,
         image: String = ""
-    ): Result<String> = delegate.request(system, user, provider, image)
+    ): Result<String> = runCatchingExceptCancel {
+        (if (provider == null) requestManager() else delegate).request(system, user, provider, image).getOrThrow()
+    }.fold({ Result.success(it) }, { Result.failure(safe(it)) })
 
     /** 发送流式请求到当前AI服务 */
     suspend fun requestStream(
@@ -61,9 +85,14 @@ class AiManager(source: AiConfigSource = SettingAiConfigSource) {
         provider: BaseAIProvider? = null,
         image: String = "",
         onChunk: (String) -> Unit
-    ) = delegate.requestStream(system, user, provider, image, onChunk)
+    ) {
+        runCatchingExceptCancel {
+            (if (provider == null) requestManager() else delegate).requestStream(system, user, provider, image, onChunk)
+        }.getOrElse { throw safe(it) }
+    }
 
     companion object {
+        private val HTTP = Regex("""^(?:HTTP |Request failed: |Failed to get models: )([45]\d{2})\b""")
         @Volatile
         private var instance: AiManager? = null
 
@@ -80,11 +109,12 @@ class AiManager(source: AiConfigSource = SettingAiConfigSource) {
     }
 }
 
-/** [AiConfigSource] 的 SettingUtils 实现：把核心设置存储映射给 :ai 模块。 */
-private object SettingAiConfigSource : AiConfigSource {
-    override suspend fun providerName(): String = SettingUtils.apiProvider()
-    override suspend fun apiKey(): String = SettingUtils.apiKey("")
-    override suspend fun apiUri(fallback: String): String = SettingUtils.apiUri(fallback)
-    override suspend fun apiModel(fallback: String): String = SettingUtils.apiModel(fallback)
-    override suspend fun thinkingOff(): Boolean = true
+private class Snapshot(
+    private val provider: String, private val uri: String, private val model: String, private val key: String,
+) : AiConfigSource {
+    override suspend fun providerName() = provider
+    override suspend fun apiKey() = key
+    override suspend fun apiUri(fallback: String) = uri.ifBlank { fallback }
+    override suspend fun apiModel(fallback: String) = model.ifBlank { fallback }
+    override suspend fun thinkingOff() = true
 }

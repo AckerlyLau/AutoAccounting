@@ -43,6 +43,11 @@ class AssetMapPage : ComposePage() {
             initializer { AssetMapViewModel(AssetMapRepository.Default) { ToastUtils.info(it) } }
         })
         model = vm
+        androidx.compose.runtime.DisposableEffect(vm) {
+            onDispose {
+                if (vm.dirty) App.launch { vm.applyChanges() }
+            }
+        }
         AssetMapScreen(vm, onBack = ::navigateUp, onEdit = { item ->
             val dialog = BaseSheetDialog.create<AssetsMapDialog>(requireContext())
             item?.let { dialog.setAssetsMapModel(it) }

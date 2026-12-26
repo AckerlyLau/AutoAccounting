@@ -48,6 +48,14 @@ class YiMuFileImporterTest : CoreTestBase() {
         assertEquals(1, db.externalBillDao().count())
     }
 
+    @Test fun detectsTsvHeaderAfterAPrefaceAndCompactChineseDateTime() = runBlocking {
+        val text = "一木导出说明\n".repeat(29) + "账单ID\t日期\t金额\t收支类型\nA\t2026年7月1日08:02:00\t3.5\t支出\n"
+        assertEquals(ImportStats(1, 0, 0), YiMuFileImporter.importFile(text.byteInputStream()))
+        val row = db.externalBillDao().list().single()
+        assertEquals(3.5, row.money, 0.0)
+        assertEquals("2026-07-01 08:02", minute(row.time))
+    }
+
     private fun xlsx(date1904: Boolean = false, split: Boolean = false, extraCells: String = ""): ByteArray {
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { zip ->

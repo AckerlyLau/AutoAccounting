@@ -24,13 +24,20 @@ import org.ezbook.server.db.model.AssetsModel
 
 @Dao
 interface AssetsDao {
+    @Query("SELECT id, sort FROM AssetsModel WHERE type=(SELECT type FROM AssetsModel WHERE id=:firstId) ORDER BY sort ASC, id DESC")
+    suspend fun sortRows(firstId: Long): List<SortRow>
+
+    @Transaction
+    suspend fun swapOrder(firstId: Long, secondId: Long): Boolean =
+        sortRows(firstId).swapRows(firstId, secondId, ::updateSort)
+
 
     //根据条件查询
-    @Query("SELECT * FROM AssetsModel ORDER BY id DESC ")
+    @Query("SELECT * FROM AssetsModel ORDER BY sort ASC, id DESC ")
     suspend fun load(): List<AssetsModel>
 
     //根据条件查询
-    @Query("SELECT * FROM AssetsModel WHERE type = :type ORDER BY id DESC")
+    @Query("SELECT * FROM AssetsModel WHERE type = :type ORDER BY sort ASC, id DESC")
     suspend fun load(type: String): List<AssetsModel>
 
 
@@ -71,10 +78,10 @@ interface AssetsDao {
      * @return 资产ID
      */
     @Transaction
-    suspend fun save(assets: AssetsModel): Long {
+    suspend fun save(assets: AssetsModel, keepOrder: Boolean = false): Long {
         return if (assets.id > 0) {
-            update(assets)
-            assets.id
+            if (keepOrder) assets.sort = getById(assets.id)?.sort ?: return 0L
+            if (update(assets) == 1) assets.id else 0L
         } else {
             insert(assets)
         }

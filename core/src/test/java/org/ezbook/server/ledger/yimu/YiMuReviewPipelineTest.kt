@@ -21,9 +21,10 @@ class YiMuReviewPipelineTest : CoreTestBase() {
 
     @Test fun threeIndependentSelfWriteGuardsIncludingMinuteRounding() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
             val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config())) { error("self write") }
             db.externalBillDao().insert(remote.copy(origin = "self_written"))
-            db.mcpWriteAuditDao().insert(McpWriteAuditModel(action = "add_bill", remoteBillId = "audit", writeLogId = "log"))
+            db.mcpWriteAuditDao().insert(McpWriteAuditModel(summary = fake.config().bindingLabel() + "|", action = "add_bill", remoteBillId = "audit", writeLogId = "log"))
             YiMuSelfWrites.remember(local.copy(time = time + 32_000), null)
             for (id in listOf("E", "audit", "uri")) {
                 assertNull(pipe.process(remote.copy(remoteId = id)))
@@ -36,13 +37,14 @@ class YiMuReviewPipelineTest : CoreTestBase() {
     @Test fun collisionNeverDeletesAutomaticallyAndRefusalKeepsReview() = runBlocking<Unit> {
         db.billInfoDao().insert(local.copy(id = 43, time = time + 180_000, remark = "短信"))
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
             val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config()), "auto_apply") { ReviewSuggestion() }
             val row = pipe.process(remote)!!
             assertEquals("duplicate_suspected", row.reviewState)
             assertTrue(row.suggestedPatchJson.contains("43"))
             assertTrue(fake.calls.isEmpty())
             assertEquals("none", pipe.process(remote.copy(remoteId = "wrong", account = "另一张卡"))?.reviewState)
-            fake.nextToolResponse = """{"success":false}"""
+            fake.nextToolResponse = """{"success":false,"message":"不允许删除该账单"}"""
             assertTrue(runCatching { pipe.resolveDuplicateDeleteRemote(row.id) }.isFailure)
             assertEquals(row.id, YiMuMcpAPI.pendingReviews().single().id)
             YiMuMcpAPI.deleteDuplicateRemote(fake.config(), row.id)
@@ -53,6 +55,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
 
     @Test fun diffOnlyApprovalPreservesExistingTagsAndIgnoreSurvivesRepull() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
             val client = YiMuMcpClient(fake.config())
             val pipe = YiMuReviewPipeline(client) {
                 ReviewSuggestion("交通", account = "钱包", tags = listOf("旧", "新"))
@@ -74,6 +77,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
 
     @Test fun popupNoDifferenceLowConfidenceAndAutomaticWrites() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
             val client = YiMuMcpClient(fake.config())
             var notices = 0
             YiMuReviewPipeline.onPending = { notices++ }
@@ -98,6 +102,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
 
     @Test fun invalidDateDoesNotAdvanceCursorOrLoseCorrectedHistory() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
             val puller = YiMuBillPuller(YiMuMcpClient(fake.config()), now = { time })
             fun data(date: String) = """{"bills":[{"id":"old","type":"expense","amount":5,"time":"$date"}]}"""
             fake.nextToolResponse = data("invalid")
@@ -112,6 +117,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
     @Test fun realCategoryMappingAndPullCursorAreIdempotentUnderConcurrency() = runBlocking<Unit> {
         db.categoryMapDao().insert(CategoryMapModel().apply { name = "餐饮"; mapName = "早餐" })
         FakeYiMuMcpServer().use { fake ->
+            fake.config().seedBinding()
             fake.respond = { _, _ -> """{"bills":[{"id":"one","type":"expense","amount":21,"time":"2026-06-02 00:02","category":"餐饮"}]}""" }
             val puller = YiMuBillPuller(YiMuMcpClient(fake.config()), now = { time })
             val results = List(2) { async { puller.pullAndReview() } }.awaitAll()

@@ -65,7 +65,7 @@ internal data class RuleRow(
     }
 
     suspend fun insert(db: AppDatabase): Long = when (table) {
-        RuleTable.RULE -> db.categoryRuleDao().insert(CategoryRuleModel().also {
+        RuleTable.RULE -> db.categoryRuleDao().insertExact(CategoryRuleModel().also {
             it.id = id.coerceAtLeast(0); it.enabled = enabled; it.sort = sort
             it.creator = creator; it.js = js; it.element = element
         })
@@ -91,6 +91,15 @@ internal suspend fun AppDatabase.ruleRows() = buildList {
     }
 }
 
+/** 变更的只读依赖。历史样本只是评估依据，不把有新账单入队当成配置冲突。 */
+internal data class RuleState(val rows: List<RuleRow>, val catalog: Catalog, val common: String, val binding: String?) {
+    fun matches(current: RuleState) = rows == current.rows && common == current.common &&
+        binding == current.binding && catalog.sameDirectory(current.catalog)
+}
+
+internal suspend fun AppDatabase.ruleState() = RuleState(ruleRows(), catalog(), SettingUtils.jsCommon(),
+    org.ezbook.server.ledger.yimu.LedgerBinding.current())
+
 internal data class Catalog(
     val books: Map<String, String>,
     val categories: Map<String, Map<String, List<String>>>,
@@ -100,6 +109,11 @@ internal data class Catalog(
     private val source: Map<Pair<String, BillType>, List<CategoryModel>>,
 ) {
     val assets = assetRows.map { it.name }.toSet()
+
+    // Room 目录实体没有值相等语义。比较影响规则的字段，不序列化图标等大字段。
+    fun sameDirectory(other: Catalog) = books == other.books && books.keys.toList() == other.books.keys.toList() &&
+        categories == other.categories && defaultName == other.defaultName &&
+        assetRows.map { it.name to it.extras } == other.assetRows.map { it.name to it.extras }
 
     fun effectiveBook(name: String) = resolveBookName(name, books.keys, defaultName)
 
@@ -180,7 +194,9 @@ class RuleChangePlan internal constructor(
     val summary: String, val changes: List<PlannedChange>, val corrections: List<HistoryCorrection>,
     internal val mutations: List<Mutation>,
 )
-class AppliedChanges internal constructor(val auditId: Long, val corrections: List<HistoryCorrection>)
+class AppliedChanges internal constructor(
+    val auditId: Long, val corrections: List<HistoryCorrection>, internal val binding: String? = null,
+)
 
 class RuleValidationError(val field: String, val candidates: List<String> = emptyList()) :
     IllegalArgumentException("Invalid rule change: $field")

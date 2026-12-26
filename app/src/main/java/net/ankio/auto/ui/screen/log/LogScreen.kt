@@ -97,6 +97,7 @@ fun LogScreen(
                 stringResource(R.string.log_level_info) to LogLevel.INFO,
                 stringResource(R.string.log_level_warn) to LogLevel.WARN,
                 stringResource(R.string.log_level_error) to LogLevel.ERROR,
+                stringResource(R.string.log_level_fatal) to LogLevel.FATAL,
             )
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 levels.forEach { (label, lv) ->

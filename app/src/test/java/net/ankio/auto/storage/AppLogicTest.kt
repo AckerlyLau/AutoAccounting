@@ -78,7 +78,7 @@ class AppLogicTest {
     }
 
     @Test fun webdavUploadCleanupLatestAndDownload() = runBlocking<Unit> {
-        val files = Collections.synchronizedSet(sortedSetOf("2026-10-01.pk", "2026-10-02.pk", "2026-10-03.pk", "note.txt"))
+        val files = Collections.synchronizedSet(sortedSetOf("backup_4.0(203)_1700000000001.pk", "backup_4.0(203)_1700000000002.pk", "backup_4.0(203)_1700000000003.pk", "note.txt"))
         val methods = Collections.synchronizedList(mutableListOf<String>())
         val server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
@@ -107,20 +107,20 @@ class AppLogicTest {
             PrefManager.backupKeepCount = 2
             val dav = WebDAVManager()
             val local = File(app.cacheDir, "b.pk").apply { writeText("data") }
-            assertTrue(dav.upload(local, "2026-10-04.pk").isSuccess)
-            // 只保留最新 2 个 .pk，其他类型文件不动
-            assertEquals(sortedSetOf("2026-10-03.pk", "2026-10-04.pk", "note.txt"), files.toSortedSet())
+            assertTrue(dav.upload(local, "backup_4.0(203)_1700000000004.pk").isSuccess)
+            // 只保留最新 2 个应用备份，其他类型文件不动
+            assertEquals(sortedSetOf("backup_4.0(203)_1700000000003.pk", "backup_4.0(203)_1700000000004.pk", "note.txt"), files.toSortedSet())
             assertTrue(methods.all { it.endsWith("Basic") })
-            assertEquals("2026-10-04.pk", dav.listLatest().getOrThrow())
+            assertEquals("backup_4.0(203)_1700000000004.pk", dav.listLatest().getOrThrow())
             val out = File(app.cacheDir, "dl.pk")
-            assertTrue(dav.download("2026-10-04.pk", out).isSuccess)
-            assertEquals("content-of-2026-10-04.pk", out.readText())
+            assertTrue(dav.download("backup_4.0(203)_1700000000004.pk", out).isSuccess)
+            assertEquals("content-of-backup_4.0(203)_1700000000004.pk", out.readText())
 
             files.clear()
-            files += listOf("backup_4.0.9-custom_99.pk", "backup_4.0.8-custom_9.pk")
-            val latest = "backup_4.0.10-custom_100.pk"
+            files += listOf("backup_4.0.9-custom(203)_1700000000099.pk", "backup_4.0.8-custom(203)_1700000000009.pk")
+            val latest = "backup_4.0.10-custom(203)_1700000000100.pk"
             assertTrue(dav.upload(local, latest).isSuccess)
-            assertEquals(setOf(latest, "backup_4.0.9-custom_99.pk"), files.toSet())
+            assertEquals(setOf(latest, "backup_4.0.9-custom(203)_1700000000099.pk"), files.toSet())
             assertEquals(latest, dav.listLatest().getOrThrow())
         } finally {
             server.shutdown()

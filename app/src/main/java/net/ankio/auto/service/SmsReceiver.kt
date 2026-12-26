@@ -75,7 +75,9 @@ class SmsReceiver : BroadcastReceiver() {
             Logger.d("SMS skipped: blacklist matched")
             return
         }
-        if (!IntakeDedup.shared.firstSms(messageBody)) return
+        val sim = intent.getIntExtra("subscription", intent.getIntExtra("slot", -1))
+        val ticket = IntakeDedup.shared.sms(messageBody, sender.orEmpty(), sim,
+            messages.firstOrNull()?.timestampMillis ?: 0L) ?: return
         val json = JsonObject().apply {
             addProperty("sender", sender)
             addProperty("body", messageBody)
@@ -97,11 +99,14 @@ class SmsReceiver : BroadcastReceiver() {
                 delay(8_000L)
                 finishBroadcast()
             }
+            var success = false
             try {
                 val result =
                     JsAPI.analysis(DataType.DATA, Gson().toJson(json), "com.android.phone")
+                success = result.data?.billInfoModel != null
                 Logger.d("SMS analysis result: billId=${result.data?.billInfoModel?.id}")
             } finally {
+                if (!success) IntakeDedup.shared.release(ticket)
                 guard.cancel()
                 finishBroadcast()
             }

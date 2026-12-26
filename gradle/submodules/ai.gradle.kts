@@ -13,12 +13,21 @@ plugins {
 
 // 上游 AiEnv.kt 将响应正文和异常直接转发给 Logcat，且不提供日志开关。
 // 仅在宿主构建里提供同接口的无日志实现，所有 provider 仍使用子模块的原始代码。
-tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-    exclude("**/net/ankio/ai/AiEnv.kt")
+val hostAiDir = layout.buildDirectory.dir("generated/source/hostAi")
+val hostAiSources = tasks.register<Sync>("prepareHostAiSources") {
+    from(layout.projectDirectory.dir("src/main/java")) {
+        exclude("**/net/ankio/ai/AiEnv.kt")
+    }
+    into(hostAiDir)
 }
 
+tasks.named("preBuild") { dependsOn(hostAiSources) }
+
 android {
-    sourceSets.getByName("main").java.srcDir(rootProject.file("gradle/submodules/ai-host"))
+    sourceSets.getByName("main").java.setSrcDirs(listOf(
+        hostAiDir,
+        rootProject.file("gradle/submodules/ai-host")
+    ))
     namespace = "net.ankio.ai.lib"
     compileSdk {
         version = release(37) {

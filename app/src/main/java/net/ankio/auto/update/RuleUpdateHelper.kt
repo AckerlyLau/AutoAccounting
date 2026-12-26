@@ -24,9 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.ankio.auto.R
-import net.ankio.auto.http.api.CategoryMapAPI
 import net.ankio.auto.http.api.RuleManageAPI
-import net.ankio.auto.http.api.SettingAPI
 import net.ankio.auto.http.license.RuleAPI
 import net.ankio.auto.storage.CacheManager
 import net.ankio.auto.storage.Logger
@@ -39,8 +37,6 @@ import net.ankio.auto.utils.CoroutineUtils.launchOnMain
 import net.ankio.auto.utils.CoroutineUtils.withMain
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.DataType
-import org.ezbook.server.constant.Setting
-import org.ezbook.server.db.model.CategoryMapModel
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.io.File
@@ -138,8 +134,7 @@ object RuleUpdateHelper {
                         zipDir.resolve("home/runner/work/AutoRule/AutoRule/dist")
                     }
 
-                    updateRulesFromDist(distDir, loading, context)
-                    updateCategoriesFromDist(distDir, loading, context)
+                    applyPack(distDir, updateModel.version)
 
                     PrefManager.ruleVersion = updateModel.version
                     PrefManager.ruleUpdate = updateModel.date
@@ -157,86 +152,47 @@ object RuleUpdateHelper {
         }
     }
 
-    /** 从 dist 目录写入规则到数据库 */
-    private suspend fun updateRulesFromDist(
-        distDir: File,
-        loading: LoadingUtils?,
-        context: Context
-    ) {
-        val rulesFile = distDir.resolve("rules.json")
-        val rulesArray = Gson().fromJson(rulesFile.readText(), JsonArray::class.java)
-
-        SettingAPI.set(Setting.JS_COMMON, distDir.resolve("common.js").readText())
-        SettingAPI.set(Setting.JS_CATEGORY, distDir.resolve("category.js").readText())
-
-        rulesArray.forEach { json ->
-            val jsonObj = json.asJsonObject
-            val ruleType = jsonObj.get("ruleType").asString
-            val ruleName = jsonObj.get("ruleName").asString
-            val ruleChineseName = jsonObj.get("ruleChineseName").asString
-            val ruleApp = jsonObj.get("ruleApp").asString
-            val jsPath = jsonObj.get("path").asString
-
-            val ruleModel = RuleModel().apply {
-                name = ruleChineseName
-                systemRuleName = ruleName
-                app = ruleApp
-                type = when (ruleType) {
+    internal suspend fun applyPack(dist: File, version: String) {
+        require(version.isNotBlank())
+        val gson = Gson()
+        fun read(path: String): String {
+            val file = dist.resolve(path)
+            require(file.isFile && file.canonicalFile == file.absoluteFile)
+            return file.readText().also { require(it.isNotBlank()) }
+        }
+        fun array(path: String) = gson.fromJson(read(path), JsonArray::class.java)
+            .also { require(it.size() > 0) }
+        fun text(value: com.google.gson.JsonElement) = value.asJsonPrimitive.run {
+            require(isString && asString.isNotBlank() && asString == asString.trim())
+            asString
+        }
+        val categories = array("category.json").map(::text)
+        require(categories.distinct().size == categories.size)
+        val scripts = mutableSetOf("common.js", "category.js")
+        val auto = PrefManager.autoRecordBill
+        val rules = array("rules.json").map { item ->
+            val row = item.asJsonObject
+            val path = text(row["path"]).removePrefix("./")
+            require(path.endsWith(".js") && scripts.add(path) && '\\' !in path)
+            require(path.split('/').none { it.isBlank() || it == "." || it == ".." })
+            RuleModel().apply {
+                name = text(row["ruleChineseName"])
+                systemRuleName = text(row["ruleName"])
+                app = text(row["ruleApp"])
+                type = when (text(row["ruleType"])) {
                     "app", "helper" -> DataType.DATA.name
                     "notice" -> DataType.NOTICE.name
                     "ocr" -> DataType.OCR.name
-                    else -> ""
+                    else -> error("Unsupported rule type")
                 }
-                js = distDir.resolve(jsPath).readText()
+                js = read(path)
                 creator = "system"
                 updateAt = System.currentTimeMillis()
+                autoRecord = auto
             }
-
-            RuleManageAPI.system(ruleModel.name)?.let { sysRule ->
-                ruleModel.id = sysRule.id
-                ruleModel.enabled = sysRule.enabled
-            }
-            // 规则更新遵循全局开关策略：自动标记由 autoRecordBill 决定
-            ruleModel.autoRecord = PrefManager.autoRecordBill
-
-            loading?.setText(
-                context.getString(
-                    if (ruleModel.id == 0) R.string.add_rule else R.string.update_rule,
-                    ruleModel.name
-                )
-            )
-            RuleManageAPI.put(ruleModel)
         }
-
-        loading?.setText(context.getString(R.string.delete_rule))
-        RuleManageAPI.deleteSystemRule()
+        require(rules.distinctBy { it.name }.size == rules.size)
+        require(rules.distinctBy { it.systemRuleName }.size == rules.size)
+        RuleManageAPI.applyRulePack(rules, read("common.js"), read("category.js"), categories, version)
     }
-
-    /** 从 dist 目录同步分类映射 */
-    private suspend fun updateCategoriesFromDist(
-        distDir: File,
-        loading: LoadingUtils?,
-        context: Context
-    ) {
-        val dbCategories = CategoryMapAPI.list(1, 0)
-        val distCategories =
-            Gson().fromJson(distDir.resolve("category.json").readText(), JsonArray::class.java)
-
-        distCategories.forEach { json ->
-            val name = json.asString
-            if (dbCategories.none { it.name == name }) {
-                CategoryMapAPI.put(CategoryMapModel().apply {
-                    this.name = name; this.mapName = name
-                })
-                loading?.setText(context.getString(R.string.add_category_map, name))
-            }
-        }
-
-        dbCategories.forEach { dbCategory ->
-            if (distCategories.none { it.asString == dbCategory.name }) {
-                CategoryMapAPI.remove(dbCategory.id)
-                loading?.setText(context.getString(R.string.delete_category_map, dbCategory.name))
-            }
-        }
-    }
-} 
+}

@@ -109,6 +109,8 @@ object BillEditorLogic {
         val elements = mutableListOf<Map<String, Any>>()
         if (shopName.isNotEmpty()) elements += CategoryRuleCompiler.text("shopName", false, shopName, "商家包含【$shopName】")
         if (shopItem.isNotEmpty()) elements += CategoryRuleCompiler.text("shopItem", false, shopItem, "商品包含【$shopItem】")
+        val income = b.type == BillType.Income || b.type == BillType.IncomeRefund
+        elements += CategoryRuleCompiler.billType(income, if (income) "收入" else "支出")
         val spec = CategoryRuleSpec(elements, b.bookName, b.cateName)
         val (script, json) = CategoryRuleCompiler.compile(spec, includeRemark = false)
         return CategoryRuleModel().apply {

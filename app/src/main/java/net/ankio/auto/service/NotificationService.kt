@@ -112,32 +112,26 @@ class NotificationService : NotificationListenerService() {
         // 只有确定接收的通知才占用与 SmsReceiver 共用的正文指纹。
         val sms = pkg in smsPackages
         if (sms && text.isBlank()) return
-        val first = if (sms) IntakeDedup.shared.firstSms(text)
-        else IntakeDedup.shared.firstNotice(pkg, sbnKey, whenMs, title, text)
-        if (!first) return
-
+        val ticket = IntakeDedup.shared.notice(pkg, sbnKey, whenMs, title, text, sms) ?: return
         YiMuSentinelCoordinator.shared.onPaymentNotification(pkg, content)
-        if (sms) {
-            val json = JsonObject().apply {
-                addProperty("sender", "")
-                addProperty("body", text)
-                addProperty("t", System.currentTimeMillis())
-            }
-            App.launch {
-                val result = JsAPI.analysis(DataType.DATA, Gson().toJson(json), "com.android.phone")
-                Logger.d("SMS analysis result: billId=${result.data?.billInfoModel?.id}")
-            }
-        } else {
-            val json = JsonObject()
-            json.addProperty("title", title)
-            json.addProperty("text", text)
-            json.addProperty("t", System.currentTimeMillis())
-            App.launch {
-                val result = JsAPI.analysis(DataType.NOTICE, Gson().toJson(json), pkg)
-                Logger.d("Notice analysis result: pkg=$pkg, billId=${result.data?.billInfoModel?.id}")
+        App.launch {
+            var success = false
+            try {
+                val json = JsonObject().apply {
+                    addProperty(if (sms) "sender" else "title", if (sms) "" else title)
+                    addProperty(if (sms) "body" else "text", text)
+                    addProperty("t", System.currentTimeMillis())
+                }
+                val result = JsAPI.analysis(if (sms) DataType.DATA else DataType.NOTICE,
+                    Gson().toJson(json), if (sms) "com.android.phone" else pkg)
+                val id = result.data?.billInfoModel?.id
+                success = id != null
+                if (sms) Logger.d("SMS analysis result: billId=$id")
+                else Logger.d("Notice analysis result: pkg=$pkg, billId=$id")
+            } finally {
+                if (!success) IntakeDedup.shared.release(ticket)
             }
         }
-
     }
 
     companion object : IService {

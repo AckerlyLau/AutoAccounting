@@ -8,6 +8,7 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.LogModel
 import org.ezbook.server.runtime.CoreRuntime
+import org.ezbook.server.testing.checkRuleScript
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -25,7 +26,8 @@ class DatabaseApiTest {
 
     @Before fun init() {
         Db.init(app)
-        CoreRuntime.init(app)
+        // 文件恢复用例主动关闭并重新打开活库。与 CoreTestBase 相同，避免异步恢复队列争用旧文件。
+        CoreRuntime.init(app, resumePending = false)
     }
 
     @After fun close() = Db.get().close()
@@ -154,6 +156,56 @@ class DatabaseApiTest {
             assertFalse(DatabaseAPI.import(temp))
             Db.cleanupResidualBackups(app)
             assertFalse(temp.exists())
+        }
+    }
+    @Test fun preferenceFailureAndCancellationRestoreLiveDatabaseBeforeReturning() = runBlocking<Unit> {
+        SettingAPI.set("owner", "backup")
+        assertTrue(DatabaseAPI.export(exported))
+        SettingAPI.set("owner", "live")
+        val liveId = BillAPI.put(BillInfoModel(money = 15.0))
+        var calls = 0
+        val backup = app.getDatabasePath("autoAccount.db.backup")
+        assertFalse(DatabaseAPI.import(exported) {
+            calls++
+            assertTrue(backup.isFile)
+            error("preference failure")
+        })
+        assertEquals(1, calls)
+        assertFalse(backup.exists())
+        assertEquals("live", SettingAPI.get("owner", ""))
+        assertEquals(15.0, BillAPI.get(liveId)!!.money, 0.0)
+        val cancelled = runCatching {
+            DatabaseAPI.import(exported) { calls++; throw kotlinx.coroutines.CancellationException() }
+        }.exceptionOrNull()
+        assertTrue(cancelled is kotlinx.coroutines.CancellationException)
+        assertEquals("live", SettingAPI.get("owner", ""))
+        assertTrue(DatabaseAPI.import(exported) { calls++; assertTrue(backup.isFile) })
+        assertEquals(3, calls)
+        assertEquals("backup", SettingAPI.get("owner", ""))
+        assertFalse(backup.exists())
+        exported.writeText("invalid")
+        assertFalse(DatabaseAPI.import(exported) { calls++ })
+        assertEquals(3, calls)
+    }
+
+    @Test fun openingAnExistingDatabasePurgesLegacyProviderCredentials() = runBlocking<Unit> {
+        val key = org.ezbook.server.constant.Setting.API_KEY
+        Db.get().openHelper.writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO SettingModel (`key`, value) VALUES (?, ?)", arrayOf(key, "fixture")
+        )
+        assertNotNull(Db.get().settingDao().query(key))
+        Db.get().close()
+        Db.init(app)
+        assertNull(Db.get().settingDao().query(key))
+    }
+
+    @Test fun productionDatabaseRejectsCompilerOverride() {
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                RuleManageAPI.setRuleCompilerForTest(::checkRuleScript)
+            }
+        } finally {
+            RuleManageAPI.setRuleCompilerForTest(null)
         }
     }
 }

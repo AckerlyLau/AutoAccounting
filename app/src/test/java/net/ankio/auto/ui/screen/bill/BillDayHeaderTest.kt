@@ -26,10 +26,17 @@ class BillDayHeaderTest {
             b(BillType.Income, 10.0), b(BillType.IncomeRefund, 0.005),
             b(BillType.Transfer, 500.0), b(BillType.Expend, 99.0, notCount = true),
         )
-        assertEquals(BigDecimal("-22.00"), BillDayHeader.net(bills))   // -32 +10 +0.005 = -21.995 → HALF_UP -22.00
+        assertEquals(BigDecimal("-21.99"), BillDayHeader.net(bills)) // 与入库及月报一致，每笔先舍入到分
         assertEquals("-¥32.00", BillDayHeader.format(BillDayHeader.net(listOf(b(BillType.Expend, 28.0), b(BillType.Expend, 4.0)))))
         assertEquals("+¥8,888.00", BillDayHeader.format(BillDayHeader.net(listOf(b(BillType.Income, 8888.0)))))
         assertEquals("¥0.00", BillDayHeader.format(BillDayHeader.net(listOf(b(BillType.Transfer, 1.0)))))
+    }
+
+    @Test fun currencyMustMatchCurrentBase() {
+        val foreign = b(BillType.Income, 50.0).copy(currency = """{"code":"EUR","baseCurrency":"USD","rate":1.25}""")
+        assertEquals(BigDecimal("62.50"), BillDayHeader.net(listOf(foreign), "USD"))
+        assertEquals(BigDecimal("0.00"), BillDayHeader.net(listOf(foreign), "CNY"))
+        assertEquals("+€62.50", BillDayHeader.format(BigDecimal("62.5"), "€"))
     }
 
     @Test fun netIgnoresDebtFlowsAndNonFiniteRows() {

@@ -58,16 +58,20 @@ class BillSelectorState(
     var bills by mutableStateOf<List<BookBillModel>>(emptyList()); private set
     var selected by mutableStateOf(initial.toList()); private set
 
-    /** 加载后剔除已不存在的选中 id */
+    /** 只打开选择器不会重新授权旧 ID。 */
+    var interacted = false
+        private set
+
     suspend fun refresh() {
         loading = true
-        bills = runCatching { load() }.getOrDefault(emptyList()).sortedByDescending { it.remoteId == recommendedId }
+        bills = org.ezbook.server.tools.runCatchingExceptCancel { load() }.getOrDefault(emptyList()).sortedByDescending { it.remoteId == recommendedId }
         val ids = bills.map { it.remoteId }.toSet()
         selected = selected.filter { it in ids }
         loading = false
     }
 
     fun toggle(id: String) {
+        interacted = true
         selected = when {
             id in selected -> selected - id
             multiple -> selected + id

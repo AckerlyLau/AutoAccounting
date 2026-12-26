@@ -21,11 +21,12 @@ object AiAPI {
     /** 每次预览独立解析表单，尤其不能把旧厂商的密钥带到另一地址。 */
     private suspend fun preview(provider: String?, key: String?, uri: String?, model: String?): AiManager {
         if (provider == null && key == null && uri == null && model == null) return manager
-        val name = provider?.takeIf { it.isNotBlank() } ?: SettingUtils.apiProvider()
-        val sameProvider = name == SettingUtils.apiProvider()
-        val address = uri ?: if (sameProvider) SettingUtils.apiUri("") else ""
-        val token = key ?: if (sameProvider && (uri == null || uri == SettingUtils.apiUri("")))
-            SettingUtils.apiKey("") else ""
+        val current = SettingUtils.apiProvider()
+        val name = provider?.takeIf { it.isNotBlank() } ?: current
+        val sameProvider = name == current
+        val savedUri = if (sameProvider) SettingUtils.apiUri("") else ""
+        val address = uri ?: savedUri
+        val token = key ?: if (sameProvider && address == savedUri) SettingUtils.boundApiKey(name, address) else ""
         val selection = model ?: if (sameProvider) SettingUtils.apiModel("") else ""
         return AiManager(object : AiConfigSource {
             override suspend fun providerName() = name

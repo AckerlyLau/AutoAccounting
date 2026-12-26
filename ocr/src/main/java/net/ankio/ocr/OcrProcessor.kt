@@ -45,7 +45,9 @@ open class OcrProcessor : Closeable {
     private lateinit var appCtx: Context
 
     @androidx.annotation.VisibleForTesting
-    internal var debugEnabled: Boolean = false
+    internal val debugEnabled get() = debugProvider()
+
+    private var debugProvider: () -> Boolean = { false }
 
     /**
      * 可选日志出口：`(message, androidLogLevel)`。
@@ -123,12 +125,14 @@ open class OcrProcessor : Closeable {
      * @param enabled 为 `true` 时将带框图保存为 PNG 至应用缓存目录。
      */
     fun debug(enabled: Boolean) = apply {
-        this.debugEnabled = enabled
+        debugProvider = { enabled }
     }
 
     /**
      * 将内部诊断信息转发到你的日志实现；等级请使用 [android.util.Log] 常量（如 [Log.DEBUG]）。
      */
+    fun debug(provider: () -> Boolean) = apply { debugProvider = provider }
+
     fun log(sink: (message: String, androidLogLevel: Int) -> Unit) = apply {
         this.logSink = sink
     }
@@ -146,7 +150,7 @@ open class OcrProcessor : Closeable {
         FileOutputStream(file).use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
-        emit("Debug image saved: ${file.absolutePath}", Log.DEBUG)
+        if (!debugEnabled) file.delete()
         cleanupOldImages(dir, maxCount = 100)
     }
 
@@ -175,28 +179,21 @@ open class OcrProcessor : Closeable {
 
         val drawMode = if (debugEnabled) DrawModel.Box else DrawModel.None
         return try {
-            val result = withContext(Dispatchers.Default) {
-                engine.use { it.detectBitmap(bitmap, drawMode) }
-            } ?: run {
-                emit("OCR detectBitmap returned null", Log.ERROR)
-                return ""
-            }
-
-            emit(
-                "OCR done, inferenceTime=${result.inferenceTime}ms, textLines=${result.textLines.size}",
-                Log.DEBUG
-            )
-
-            val overlay = result.drawBitmap
-            if (debugEnabled) {
-                val toSave = overlay ?: bitmap
-                saveDebugImage(toSave)
-                if (overlay != null && overlay !== bitmap) {
-                    overlay.recycle()
+            withContext(Dispatchers.Default) {
+                val result = engine.use { it.detectBitmap(bitmap, drawMode) } ?: return@withContext ""
+                val overlay = result.drawBitmap
+                try {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (debugEnabled && drawMode == DrawModel.Box) saveDebugImage(overlay ?: bitmap)
+                            else if (!debugEnabled) File(appCtx.cacheDir, "images_ocr").deleteRecursively()
+                        }.onFailure { emit("OCR debug image unavailable", Log.WARN) }
+                    }
+                    result.text
+                } finally {
+                    if (overlay != null && overlay !== bitmap) overlay.recycle()
                 }
             }
-
-            result.text
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

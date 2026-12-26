@@ -1,34 +1,16 @@
-# 数据库相关
+# Room 数据层
 
-数据库使用安卓Room实现，不同模式下数据库存储路径不同：
+当前 `custom` 基线为 `5fa200eb`。数据库位于应用私有目录，运行时通过 `context.getDatabasePath("autoAccount.db")` 定位。备份内部名为 `auto.db`。
 
-- 在无障碍模式下，数据库存储于`自动记账App`的私有数据目录：
-  `/data/data/net.ankio.auto.helper/database/`。
-- 在Xposed模式下，数据库存储于`安卓系统`的私有数据目录：`/data/data/andriod/database/`，如果是`Debug`
-  版本（从AS直接运行），则存储于`自动记账App`的私有数据目录。
+## 调用边界
 
-> [!IMPORTANT]
->
-如果你修改了数据库结构，请务必编写迁移代码，详细参考[迁移 Room 数据库](https://developer.android.com/training/data-storage/room/migrating-db-versions?hl=zh-cn)
+- 应用启动时由 `CoreRuntime.init` 初始化进程内数据库。核心在挂起函数里使用 `Db.get()` 取得当前实例，宿主通过 `net.ankio.auto.http.api` 门面访问。恢复会替换数据库实例，避免长期保存 DAO。
+- 需要一起提交的数据在短事务中修改。网络请求、鉴权、解压和规则包解析在事务外完成。
+- `BillInfoModel` 保存本地账单及识别上下文。`external_bill` 保存外部账单镜像。`mcp_write_audit` 保存写入凭证，`rule_change_audit` 保存规则和映射变更快照。同步与缓存清理必须保留未处理的账单及仍需核对的凭证。
+- `SettingModel` 仅同步核心需要的设置。设备凭据由宿主提供，禁止把 API Key 或授权头写入设置、诊断日志或备份。
 
-# 数据库调用
+## 迁移和恢复
 
-> [!IMPORTANT]
-> 在`Server`模块的`Route`中，可以直接调用Dao方法，默认运行在`IO`线程；
-> 在其他模块中调用，请在`Model`类中进行封装（API调用）后再进行调用；
+当前为 Room v23。修改实体结构时请添加并注册迁移，导出 `core/schemas/org.ezbook.server.db.AppDatabase/` 中的新版本，使用旧版数据库验证迁移。请保留历史快照。
 
-```kotlin
-// 直接调用，仅限于Server模块
-Db.get().xxDao().xxMethod()
-//封装调用，在其他模块中调用
-xxModel.list()
-```
-
-# 数据库模型
-
-- `AppDataModel`: 存储获取到的App数据、通知
-- `AssetsModel`: 存储资产信息
-- `BillInfoModel`: 存储识别到的账单信息
-- `LogModel`: 存储日志信息
-- `SettingModel`: 存储设置信息
-- `RuleModel`: 存储规则信息，包括用户规则（暂未开放）和云规则
+`Db.export` 在独立快照上移除日志和设备凭据。`Db.import` 先在暂存文件上校验及迁移，再替换当前库。偏好安装回调执行时原库仍保留，若安装失败，调用方回滚偏好，核心恢复原库。回归用例应包含 v21 → v22 → v23、v22 → v23、v203 备份恢复和文件库回滚。

@@ -75,20 +75,20 @@ class SamsungBackTapDetectionService(
             if (v1 == 400) {
                 mFlatIndex = 0
             }
-            if (SensorEventProcessor.az.checkIfNotFull()) {
+            if (mSensorEventProcessor.az.checkIfNotFull()) {
                 return
             }
-            if (SensorEventProcessor.rightCount >= 24) {
+            if (mSensorEventProcessor.rightCount >= 24) {
                 val flatRatio = mIsFlat.sum().toFloat() / 400.0f
-                SensorEventProcessor.rightCount = 0
-                SensorEventProcessor.hasMajorPeak = false
-                if (SensorEventProcessor.nMinorPeaks >= 2 || lastT - SensorEventProcessor.lastWindowEnd <= 120000000L) {
+                mSensorEventProcessor.rightCount = 0
+                mSensorEventProcessor.hasMajorPeak = false
+                if (mSensorEventProcessor.nMinorPeaks >= 2 || lastT - mSensorEventProcessor.lastWindowEnd <= 120000000L) {
                     // No-op
                 } else if (flatRatio <= 0.5f) {
                     processSingleTap()
                 }
-                SensorEventProcessor.nMinorPeaks = 0
-                SensorEventProcessor.lastWindowEnd = lastT
+                mSensorEventProcessor.nMinorPeaks = 0
+                mSensorEventProcessor.lastWindowEnd = lastT
             }
         }
     }
@@ -176,18 +176,18 @@ class SamsungBackTapDetectionService(
         var v = 0
         while (v < 0x30) {
             val v1 = v + 0x160
-            val f3: Float = SensorEventProcessor.az.getValueAt(v1)
-            val f4: Float = SensorEventProcessor.ay.getValueAt(v1)
-            val f5: Float = SensorEventProcessor.ax.getValueAt(v1)
+            val f3: Float = mSensorEventProcessor.az.getValueAt(v1)
+            val f4: Float = mSensorEventProcessor.ay.getValueAt(v1)
+            val f5: Float = mSensorEventProcessor.ax.getValueAt(v1)
             mInput[v][0] = f3
             mInput[v + 0x30][0] = f4
             mInput[v + 0x60][0] = f5
             val arr_f = mInput[v + 0x90]
-            arr_f[0] = SensorEventProcessor.gz.getValueAt(v1)
+            arr_f[0] = mSensorEventProcessor.gz.getValueAt(v1)
             val arr_f1 = mInput[v + 0xC0]
-            arr_f1[0] = SensorEventProcessor.gy.getValueAt(v1)
+            arr_f1[0] = mSensorEventProcessor.gy.getValueAt(v1)
             val arr_f2 = mInput[v + 0xF0]
-            arr_f2[0] = SensorEventProcessor.gx.getValueAt(v1)
+            arr_f2[0] = mSensorEventProcessor.gx.getValueAt(v1)
             f1 = f1.toDouble().coerceAtLeast(sqrt((f3 * f3).toDouble())).toFloat()
             f2 = f2.toDouble().coerceAtLeast(sqrt((f4 * f4).toDouble())).toFloat()
             f = f.toDouble().coerceAtLeast(sqrt((f5 * f5).toDouble())).toFloat()
@@ -205,7 +205,7 @@ class SamsungBackTapDetectionService(
             }
             when (v3) {
                 0 -> {
-                    _tBackTapTimestamps.add(SensorEventProcessor.timestamp)
+                    _tBackTapTimestamps.add(mSensorEventProcessor.timestamp)
                     return
                 }
             }
@@ -215,8 +215,8 @@ class SamsungBackTapDetectionService(
 
     /** 与 Columbus [TapRT.debugPipelineSummary] 对应，供 [TapBackDetector] 节流日志使用。 */
     fun debugPipelineSummary(): String =
-        "samsung rightCount=${SensorEventProcessor.rightCount} backQ=${_tBackTapTimestamps.size} " +
-                "flatIdx=$mFlatIndex minorPeaks=${SensorEventProcessor.nMinorPeaks}"
+        "samsung rightCount=${mSensorEventProcessor.rightCount} backQ=${_tBackTapTimestamps.size} " +
+                "flatIdx=$mFlatIndex minorPeaks=${mSensorEventProcessor.nMinorPeaks}"
 
     override fun reset(justClearFv: Boolean) {
         mSensorEventProcessor.reset()

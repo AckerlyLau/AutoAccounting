@@ -31,7 +31,7 @@ import java.io.File
 @Config(sdk = [35], application = TestApp::class)
 class RuleUpdateHelperTest : AppServerTestBase() {
 
-    private fun buildZip(token: String?): ByteArray {
+    private fun buildZip(token: String?, customize: (File) -> Unit = {}): ByteArray {
         val dist = File(app.cacheDir, "src-dist").apply { deleteRecursively(); mkdirs() }
         dist.resolve("common.js").writeText("var common=1;")
         dist.resolve("category.js").writeText("var cat=1;")
@@ -42,6 +42,7 @@ class RuleUpdateHelperTest : AppServerTestBase() {
         dist.resolve("wx.js").writeText("return 'wx';")
         dist.resolve("ali.js").writeText("return 'ali';")
         dist.resolve("category.json").writeText("""["餐饮","交通"]""")
+        customize(dist)
         val zip = File(app.cacheDir, "out.zip").apply { delete() }
         ZipUtils.zipAll(dist, zip.absolutePath, token, excludeRootDir = true)
         return zip.readBytes()
@@ -84,7 +85,7 @@ class RuleUpdateHelperTest : AppServerTestBase() {
         val job = kotlinx.coroutines.GlobalScope.async(kotlinx.coroutines.Dispatchers.IO) {
             RuleUpdateHelper.updateRule(activity, UpdateModel("log", "2026-10-16", "v1.2.0"))
         }
-        while (!job.isCompleted) { ShadowLooper.idleMainLooper(); Thread.sleep(20) }
+        drive { kotlinx.coroutines.withTimeout(10_000) { job.join() } }
         job.await()
 
         assertEquals("v1.2.0", PrefManager.ruleVersion)
@@ -100,7 +101,63 @@ class RuleUpdateHelperTest : AppServerTestBase() {
         assertFalse(rules.getValue("ali_pay").autoRecord)
         assertEquals(DataType.DATA.name, rules.getValue("ali_pay").type)
         assertEquals("var common=1;", db.settingDao().query(Setting.JS_COMMON)?.value)
-        assertEquals(listOf("交通", "餐饮"), db.categoryMapDao().loadWithoutLimit().map { it.name }.sorted())
+        assertEquals(listOf("交通", "过期", "餐饮"), db.categoryMapDao().loadWithoutLimit().map { it.name }.sorted())
+    }
+
+    @Test fun malformedCommonRejectsTheWholeDownload() = installCloudPack("common.js")
+
+    @Test fun malformedCategoryRejectsTheWholeDownload() = installCloudPack("category.js")
+
+    @Test fun malformedItemRejectsTheWholeDownload() = installCloudPack("ali.js")
+
+    @Test fun validPackWithTrailingCommentAdvancesBothVersions() = installCloudPack()
+
+    @Test fun downloadedPackRollsBackWhenAMappingWriteFails() = installCloudPack(abort = true)
+
+    private fun installCloudPack(invalid: String? = null, abort: Boolean = false) {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        PrefManager.token = "rule-test-zip"
+        fun download(version: String, date: String, customize: (File) -> Unit): Boolean {
+            serve(version, buildZip(PrefManager.token, customize))
+            return drive { RuleUpdateHelper.updateRule(activity.get(), UpdateModel("test", date, version)) }
+        }
+        fun scripts(dist: File, value: Int) {
+            dist.resolve("common.js").writeText("var common=$value; // no trailing newline")
+            dist.resolve("category.js").writeText("var category={get:function(){return {category:'food'};}};")
+            dist.resolve("wx.js").writeText("var wx_pay={get:function(){return {money:$value};}}; // end")
+            dist.resolve("ali.js").writeText("var ali_pay={get:function(){return {money:$value};}};")
+        }
+        try {
+            assertTrue(download("v1.4.0", "2026-10-16") { scripts(it, 41) })
+            if (abort) db.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER reject_category BEFORE INSERT ON CategoryMapModel BEGIN SELECT RAISE(ABORT,'test'); END")
+            val applied = download("v1.5.0", "2026-10-17") { dist ->
+                scripts(dist, 42)
+                dist.resolve("category.json").writeText("""["交通","购物"]""")
+                invalid?.let { dist.resolve(it).writeText("const incomplete = ; // invalid-marker") }
+            }
+            val expected = invalid == null && !abort
+            assertEquals(expected, applied)
+            val version = if (expected) "v1.5.0" else "v1.4.0"
+            val value = if (expected) 42 else 41
+            assertEquals(version, PrefManager.ruleVersion)
+            assertEquals(if (expected) "2026-10-17" else "2026-10-16", PrefManager.ruleUpdate)
+            drive {
+                PrefManager.drainForTest()
+                assertEquals(version, db.settingDao().query(Setting.RULE_VERSION)?.value)
+                assertEquals("var common=$value; // no trailing newline", db.settingDao().query(Setting.JS_COMMON)?.value)
+                assertEquals("var category={get:function(){return {category:'food'};}};",
+                    db.settingDao().query(Setting.JS_CATEGORY)?.value)
+                val rows = db.ruleDao().loadAllSystem()
+                assertEquals(2, rows.size)
+                assertTrue(rows.all { "money:$value" in it.js })
+                assertEquals(if (expected) setOf("交通", "购物") else setOf("餐饮", "交通"),
+                    db.categoryMapDao().loadWithoutLimit().map { it.name }.toSet())
+                assertFalse("invalid-marker" in net.ankio.auto.storage.Logger.packageLogs(app).readText())
+            }
+        } finally {
+            activity.pause().stop().destroy()
+        }
     }
 
     @Test fun failedDownloadKeepsVersion() = runBlocking {
@@ -112,7 +169,7 @@ class RuleUpdateHelperTest : AppServerTestBase() {
         val job = kotlinx.coroutines.GlobalScope.async(kotlinx.coroutines.Dispatchers.IO) {
             RuleUpdateHelper.updateRule(activity, UpdateModel("log", "d", "v2.0.0"))
         }
-        while (!job.isCompleted) { ShadowLooper.idleMainLooper(); Thread.sleep(20) }
+        drive { kotlinx.coroutines.withTimeout(10_000) { job.join() } }
         assertEquals("v1.0.0", PrefManager.ruleVersion)
     }
 
@@ -133,5 +190,50 @@ class RuleUpdateHelperTest : AppServerTestBase() {
         } finally {
             activity.pause().stop().destroy()
         }
+    }
+
+    @Test fun replacementDeletesRecentObsoleteRulesAndOnlyUnchangedManagedMaps() = drive {
+        buildZip(null)
+        val dist = File(app.cacheDir, "src-dist")
+        val dao = db.categoryMapDao()
+        dao.insert(CategoryMapModel().apply { name = "餐饮"; mapName = "餐饮" })
+        dao.insert(CategoryMapModel().apply { name = "个人"; mapName = "自定" })
+        db.ruleDao().insert(RuleModel().apply {
+            creator = "system"; app = "demo"; name = "旧"; type = "NOTICE"
+            systemRuleName = "removed"; updateAt = System.currentTimeMillis()
+        })
+        RuleUpdateHelper.applyPack(dist, "v1")
+        assertFalse(db.ruleDao().loadAllSystem().any { it.systemRuleName == "removed" })
+        dist.resolve("category.json").writeText("""["购物"]""")
+        RuleUpdateHelper.applyPack(dist, "v2")
+        assertEquals("自定", dao.query("个人")?.mapName)
+        assertEquals("餐饮", dao.query("餐饮")?.mapName)
+        assertNull(dao.query("交通"))
+    }
+
+    @Test fun incompleteOrInvalidRulePackAndSqlAbortNeverCommitPartially() = drive {
+        buildZip(null)
+        val dist = File(app.cacheDir, "src-dist")
+        val index = dist.resolve("rules.json")
+        val valid = index.readText()
+        suspend fun reject() {
+            assertTrue(runCatching { RuleUpdateHelper.applyPack(dist, "v2") }.isFailure)
+            assertTrue(db.ruleDao().loadAllSystem().isEmpty())
+            assertNull(db.settingDao().query(Setting.JS_COMMON))
+            assertNull(db.settingDao().query(Setting.RULE_VERSION))
+            assertTrue(db.categoryMapDao().loadWithoutLimit().isEmpty())
+        }
+        for (invalid in listOf("[]", valid.replace("ali.js", "../ali.js"),
+            valid.replace("ali.js", "wx.js"), valid.replace("ali_pay", "wx_pay"))) {
+            index.writeText(invalid)
+            reject()
+        }
+        index.writeText(valid)
+        dist.resolve("category.json").delete()
+        reject()
+        dist.resolve("category.json").writeText("""["餐饮"]""")
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER no_rule BEFORE INSERT ON RuleModel BEGIN SELECT RAISE(ABORT,'test'); END")
+        reject()
     }
 }

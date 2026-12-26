@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 class FloatingWindowTriggerActivity : ComponentActivity() {
 
     companion object {
+        const val ACTION_OCR = "net.ankio.auto.action.OCR_SHORTCUT"
         private const val WINDOW_SIZE = 1
         private const val INTENT_TYPE_KEY = "intentType"
     }
@@ -45,7 +46,7 @@ class FloatingWindowTriggerActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent) {
         try {
-            if (runCatching { intent.getStringExtra(INTENT_TYPE_KEY) }.getOrNull() == IntentType.OCR.name &&
+            if (intent.action == ACTION_OCR && runCatching { intent.getStringExtra(INTENT_TYPE_KEY) }.getOrNull() == IntentType.OCR.name &&
                 intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
                 OcrService.request(this, manual = true)
             }

@@ -59,11 +59,36 @@ class AiViewModel : ViewModel() {
     var isLoading by mutableStateOf(false)
         private set
 
+    private var revision = 0
+
+    private fun request(block: suspend () -> Unit) {
+        if (isLoading) return
+        isLoading = true
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                testResult = AiTestResult.Failed("Connection failed")
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
     init {
         refreshProviders()
     }
 
     fun updateProvider(value: String) {
+        revision++
+        if (provider != value) {
+            token = ""
+            apiUri = ""
+            models = emptyList()
+            createKeyUri = ""
+        }
         provider = value
         model = ""
         tokenErrorResId = null
@@ -71,20 +96,27 @@ class AiViewModel : ViewModel() {
     }
 
     fun updateToken(value: String) {
+        revision++
         token = value
         tokenErrorResId = null
     }
 
     fun updateApiUri(value: String) {
+        revision++
+        if (PrefManager.origin(apiUri) != PrefManager.origin(value)) token = ""
         apiUri = value
     }
 
     fun updateModel(value: String) {
+        revision++
         model = value
     }
 
     private suspend fun loadProviderInfo(providerName: String) {
-        runCatching { AiAPI.getInfo(providerName) }.onSuccess { info ->
+        val generation = revision
+        val info = AiAPI.getInfo(providerName)
+        if (provider != providerName || generation != revision) return
+        run {
             val r = resolveFormValues(savedConfig(), providerName, info)
             apiUri = r.apiUri
             model = r.model
@@ -99,42 +131,39 @@ class AiViewModel : ViewModel() {
     }
 
     fun refreshProviders() {
-        viewModelScope.launch {
-            isLoading = true
-            try {
-                val providers = AiAPI.getProviders()
-                providerList = providers
+        request {
+            val generation = revision
+            val providers = AiAPI.getProviders()
+            providerList = providers
+            if (generation != revision) return@request
 
-                val selectedProvider = when {
-                    provider.isNotBlank() && providers.contains(provider) -> provider
-                    providers.isNotEmpty() -> providers.first()
-                    else -> ""
-                }
+            val selectedProvider = when {
+                provider.isNotBlank() && providers.contains(provider) -> provider
+                providers.isNotEmpty() -> providers.first()
+                else -> ""
+            }
 
-                if (provider != selectedProvider) {
-                    provider = selectedProvider
-                }
+            if (provider != selectedProvider) {
+                provider = selectedProvider
+            }
 
-                if (selectedProvider.isNotEmpty()) {
-                    loadProviderInfo(selectedProvider)
-                }
-            } finally {
-                isLoading = false
+            if (selectedProvider.isNotEmpty()) {
+                loadProviderInfo(selectedProvider)
             }
         }
     }
 
     fun fetchModels() {
         // 令牌可为空：本地 OpenAI 兼容服务无需密钥
-        viewModelScope.launch {
-            isLoading = true
+        request {
+            val generation = revision
             tokenErrorResId = null
-            models = AiAPI.getModels(
+            val loaded = AiAPI.getModels(
                 provider = provider,
                 apiKey = token,
                 apiUri = apiUri
             )
-            isLoading = false
+            if (generation == revision) models = loaded
         }
     }
 
@@ -167,8 +196,7 @@ class AiViewModel : ViewModel() {
             testResult = AiTestResult.NoConfig
             return
         }
-        viewModelScope.launch {
-            isLoading = true
+        request {
             testResult = null
             val draft = AiSavedConfig(provider, token, apiUri, model)
             val result = AiAPI.request(
@@ -180,8 +208,7 @@ class AiViewModel : ViewModel() {
                 model = model,
                 image = image
             )
-            isLoading = false
-            if (draft != AiSavedConfig(provider, token, apiUri, model)) return@launch
+            if (draft != AiSavedConfig(provider, token, apiUri, model)) return@request
             if (result.isSuccess) {
                 val response = result.getOrNull().orEmpty()
                 val short = response.take(100) + if (response.length > 100) "..." else ""
@@ -202,18 +229,19 @@ class AiViewModel : ViewModel() {
     }
 }
 
-private fun savedConfig() =
+private fun savedConfig() = synchronized(PrefManager) {
     AiSavedConfig(
         PrefManager.apiProvider,
         PrefManager.apiKey,
         PrefManager.apiUri,
         PrefManager.apiModel,
     )
+}
 
-private fun persist(c: AiSavedConfig) {
+private fun persist(c: AiSavedConfig) = synchronized(PrefManager) {
     PrefManager.apiProvider = c.provider
-    PrefManager.apiKey = c.apiKey
     PrefManager.apiUri = c.apiUri
+    PrefManager.apiKey = c.apiKey
     PrefManager.apiModel = c.model
 }
 

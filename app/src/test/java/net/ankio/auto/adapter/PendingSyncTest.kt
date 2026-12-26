@@ -15,10 +15,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import net.ankio.auto.R
 import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.service.PendingSyncNotification
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.activity.HomeActivity
+import net.ankio.auto.ui.screen.bill.LedgerTestServer
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.AppForegroundTracker
 import net.ankio.auto.utils.BillTool
@@ -28,6 +30,7 @@ import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.LedgerChannel
+import org.ezbook.server.ledger.mcp.McpException
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -41,6 +44,11 @@ import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowToast
 import java.util.concurrent.TimeUnit
 
+internal val ledgerPackages = mapOf(
+    "yimu" to "com.wangc.bill", "qianji" to "com.mutangtech.qianji",
+    "yyjz" to "kylec.me.lightbookkeeping", "xxjz" to "com.cxincx.xxjz",
+)
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class PendingSyncTest : AppServerTestBase() {
@@ -53,7 +61,7 @@ class PendingSyncTest : AppServerTestBase() {
         PrefManager.autoCheckRuleUpdate = false
         val pm = shadowOf(app.packageManager)
         for (scheme in listOf("qianji", "yimu", "yyjz", "xxjz")) {
-            val component = ComponentName("pkg.$scheme", "pkg.$scheme.Main")
+            val component = ComponentName(ledgerPackages.getValue(scheme), "pkg.$scheme.Main")
             pm.addActivityIfNotPresent(component)
             pm.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_VIEW).apply {
                 addDataScheme(scheme)
@@ -81,7 +89,10 @@ class PendingSyncTest : AppServerTestBase() {
             }
         }
         ShadowLooper.idleMainLooper()
-        assertEquals("yimu", shadowOf(app).nextStartedActivity.data?.scheme)
+        with(shadowOf(app).nextStartedActivity) {
+            assertEquals("com.wangc.bill", `package`)
+            assertEquals("yimu", data?.scheme)
+        }
         assertNull(shadowOf(app).nextStartedActivity)
     }
 
@@ -148,7 +159,10 @@ class PendingSyncTest : AppServerTestBase() {
         val result = AppAdapterManager.adapter().syncBill(bill)
         assertTrue(result.success)
         assertEquals(LedgerChannel.URI, result.channel)
-        assertEquals("yimu", shadowOf(app).nextStartedActivity.data?.scheme)
+        with(shadowOf(app).nextStartedActivity) {
+            assertEquals("com.wangc.bill", `package`)
+            assertEquals("yimu", data?.scheme)
+        }
         assertEquals(BillState.Synced, bill.state)
         assertEquals(BillState.Synced, BillAPI.get(bill.id)!!.state)
         assertTrue(notifications.activeNotifications.isEmpty())
@@ -156,8 +170,8 @@ class PendingSyncTest : AppServerTestBase() {
 
     private fun enableMcp() {
         PrefManager.yimuMcpEnabled = true
-        PrefManager.yimuMcpToken = "test-only"
         PrefManager.yimuMcpUrl = license.url("/mcp").toString()
+        PrefManager.yimuMcpToken = "test-only"
     }
 
     private fun enqueueHandshake() {
@@ -281,7 +295,10 @@ class PendingSyncTest : AppServerTestBase() {
         BillAPI.put(edited)
         PrefManager.yimuMcpEnabled = false
         assertTrue(AppAdapterManager.adapter().syncBill(edited).success)
-        assertEquals("yimu", shadowOf(app).nextStartedActivity.data?.scheme)
+        with(shadowOf(app).nextStartedActivity) {
+            assertEquals("com.wangc.bill", `package`)
+            assertEquals("yimu", data?.scheme)
+        }
         assertEquals(edited.copy(state = BillState.Synced), BillAPI.get(edited.id))
     }
 
@@ -371,7 +388,9 @@ class PendingSyncTest : AppServerTestBase() {
         val bill = save()
         db.mcpWriteAuditDao().insert(org.ezbook.server.db.model.McpWriteAuditModel(
             writeLogId = "linked", remoteBillId = "existing", action = "add_bill", localBillId = bill.id,
+            summary = PrefManager.yimuConfig().bindingLabel() + "|",
         ))
+        db.settingDao().set("yimu_active_binding", PrefManager.yimuConfig().bindingLabel())
         val error = """{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"bill not found"}}"""
         license.enqueue(MockResponse().setBody(error))
         assertTrue(runCatching { AppAdapterManager.deleteLinkedBill(bill, "linked") }.isFailure)
@@ -480,7 +499,10 @@ class PendingSyncTest : AppServerTestBase() {
                 while (BillAPI.sync().size != 1) delay(10)
             }
         }
-        assertEquals("yimu", shadowOf(app).nextStartedActivity.data?.scheme)
+        with(shadowOf(app).nextStartedActivity) {
+            assertEquals("com.wangc.bill", `package`)
+            assertEquals("yimu", data?.scheme)
+        }
         activity.stop().destroy()
         ShadowLooper.idleMainLooper(3001, java.util.concurrent.TimeUnit.MILLISECONDS)
         val partial = app.getString(R.string.sync_partial, 1, 1)
@@ -509,6 +531,118 @@ class PendingSyncTest : AppServerTestBase() {
         assertTrue(notifications.activeNotifications.isEmpty())
         home.pause().stop().destroy()
     }
+
+    private fun checkSingleAddReceipt(
+        extra: String, accepted: Boolean = false, reportedId: String = "A170",
+    ) = drive {
+        val ledger = LedgerTestServer(license)
+        PrefManager.yimuMcpSilentWrite = true
+        PrefManager.yimuMcpFallbackUri = true
+        PrefManager.allowBackgroundUriLaunch = true
+        ledger.reply = """{"success":true,"write_log_id":"W170","bill_id":"$reportedId",$extra}"""
+        val id = save().id
+        val original = checkNotNull(BillAPI.get(id))
+        val result = BillTool.syncBill(original.copy())
+        val audit = db.mcpWriteAuditDao()
+        val mirrors = db.externalBillDao()
+        assertEquals(listOf("add_bill"), ledger.tools)
+        if (!accepted) {
+            // 即使拿着回执里的日志号和最新本地版本尝试联删，目标有歧义时也不能发出删除请求。
+            val current = checkNotNull(BillAPI.get(id))
+            ledger.reply = """{"success":true,"write_log_id":"D170","bill_id":"$reportedId"}"""
+            val error = runCatching { AppAdapterManager.deleteLinkedBill(current, "W170") }.exceptionOrNull()
+            assertEquals(listOf("add_bill"), ledger.tools)
+            assertEquals(McpException.Kind.AUDIT, (error as? McpException)?.kind)
+        }
+        assertEquals(accepted, result.success)
+        if (accepted) {
+            val saved = checkNotNull(BillAPI.get(id))
+            assertEquals(BillState.Synced, saved.state)
+            assertTrue(BillAPI.syncResult().getOrThrow().isEmpty())
+            assertTrue(audit.unresolved().isEmpty())
+            val receipt = checkNotNull(YiMuMcpAPI.deletableWrite(id))
+            assertEquals("A170", receipt.remoteBillId)
+            assertEquals("W170", receipt.writeLogId)
+            assertEquals(1, mirrors.count())
+            assertNotNull(mirrors.find("yimu_mcp", "A170"))
+            ledger.reply = """{"success":true,"write_log_id":"D170","bill_id":"A170"}"""
+            AppAdapterManager.deleteLinkedBill(saved, receipt.writeLogId)
+            assertEquals(listOf("add_bill", "delete_bill"), ledger.tools)
+            assertEquals("A170", com.google.gson.JsonParser.parseString(ledger.updated).asJsonObject["id"].asString)
+            assertNull(BillAPI.get(id))
+        } else {
+            assertTrue(result.needsReview)
+            val intent = audit.unresolved().single()
+            assertEquals(id, intent.localBillId)
+            assertEquals("add_bill", intent.action)
+            assertTrue(intent.remoteBillId.isEmpty())
+            // 已发送的新增必须先核对。即使显式放行后台 URI，再关闭 MCP 也不能发第二笔。
+            for (enabled in listOf(true, false)) {
+                PrefManager.yimuMcpEnabled = enabled
+                assertTrue(YiMuMcpAPI.hasUnconfirmedAdd(id))
+                assertNull(YiMuMcpAPI.activeWrite(id))
+                assertNull(YiMuMcpAPI.deletableWrite(id))
+                assertEquals(0, mirrors.count())
+                val pending = BillAPI.syncResult().getOrThrow().single()
+                assertTrue(pending == original && pending.state == BillState.Edited)
+                val retry = BillTool.syncBill(pending)
+                assertTrue(!retry.success && retry.needsReview)
+                assertTrue(BillAPI.get(id) == original)
+                assertTrue(audit.unresolved().single() == intent)
+                assertEquals(listOf("add_bill"), ledger.tools)
+                assertNull(shadowOf(app).nextStartedActivity)
+            }
+        }
+    }
+
+    @Test fun addReceiptRejectsSameLevelConflict() = checkSingleAddReceipt(""""remote_id":"B180"""")
+    @Test fun addReceiptRejectsNestedConflict() = checkSingleAddReceipt(""""data":{"bill_id":"B180"}""")
+    @Test fun addReceiptRejectsNestedAliasConflict() = checkSingleAddReceipt(""""data":{"remote_id":"B180"}""")
+    @Test fun addReceiptRejectsAfterConflict() = checkSingleAddReceipt(""""after":{"bill_id":"B180"}""")
+    @Test fun addReceiptRejectsBillConflict() = checkSingleAddReceipt(""""bill":{"bill_id":"B180"}""")
+    @Test fun addReceiptRejectsIdListConflict() = checkSingleAddReceipt(""""bill_ids":["B180"]""")
+    @Test fun addReceiptRejectsDetailConflict() = checkSingleAddReceipt(
+        """"results":[{"success":true,"bill_id":"B180"}]""",
+    )
+
+    @Test fun addReceiptSuccessesConflictBlocksLinkedDelete() = checkSingleAddReceipt(
+        """"successes":[{"bill_id":"A170","success":true}]""", reportedId = "B180",
+    )
+
+    @Test fun addReceiptSummaryConflictBlocksLinkedDelete() = checkSingleAddReceipt(
+        """"after_summary":{"bill_id":"A170","amount":642.33}""", reportedId = "B180",
+    )
+
+    @Test fun addReceiptSuccessesAgreeDespiteOperationId() = checkSingleAddReceipt(
+        """"id":"op99","successes":[{"bill_id":"A170","success":true}]""", accepted = true,
+    )
+
+    @Test fun addReceiptSummaryAgreesDespiteOperationId() = checkSingleAddReceipt(
+        """"id":"op99","after_summary":{"bill_id":"A170","amount":642.33}""", accepted = true,
+    )
+
+    @Test fun addReceiptDecimalRefusalBlocksLinkedDelete() =
+        checkSingleAddReceipt(""""refused":1.00""", reportedId = "B180")
+
+    @Test fun addReceiptExponentErrorBlocksLinkedDelete() =
+        checkSingleAddReceipt(""""isError":1e0""", reportedId = "B180")
+
+    @Test fun addReceiptNestedErrorAliasBlocksLinkedDelete() =
+        checkSingleAddReceipt(""""successes":[{"bill_id":"B180","is_error":10e-1}]""", reportedId = "B180")
+
+    @Test fun addReceiptBooleanRefusalBlocksLinkedDelete() =
+        checkSingleAddReceipt(""""refused":true""", reportedId = "B180")
+
+    @Test fun addReceiptZeroAndFalseVetoFlagsAllowLinkedDelete() =
+        checkSingleAddReceipt(""""refused":0.00,"isError":false,"is_error":0e0""", accepted = true)
+
+    @Test fun addReceiptAllowsRepeatedTarget() = checkSingleAddReceipt(
+        """"data":{"bill_id":"A170","writeLogId":"W170"},"bill_ids":["A170"]""", accepted = true,
+    )
+
+    @Test fun addReceiptIgnoresUnrelatedMetadata() = checkSingleAddReceipt(
+        """"id":"logID","trace":{"bill_id":"B180"},"after":{"bill_id":"A170","merchant_id":"B180"}""", accepted = true,
+    )
 
     @Test fun sensitiveReceiptsCannotConfirmOrResubmitTheSameBill() = drive {
         enqueueHandshake()

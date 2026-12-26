@@ -64,7 +64,6 @@ class XiaoXinAdapter : ExternalLedger {
             BookFeatures.ASSET_MANAGE,   // 账户管理
             BookFeatures.TAG,            // 标签支持
             BookFeatures.MULTI_CURRENCY, // 多币种支持
-            BookFeatures.FEE             // 手续费支持（转账）
         )
     }
 

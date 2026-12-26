@@ -79,6 +79,7 @@ class TapBackDetector(
             }.looper
             val handler = Handler(looper).also { sensorHandler = it }
             val interpreter = TapTfClassifier(appContext.assets, model).also { classifier = it }
+            if (!interpreter.available) return
             val runtime = if (samsung) {
                 SamsungBackTapDetectionService(false, mapColumbusNoiseToSamsungMultiplier(sensitivity),
                     interpreter).also { it.reset(false) }

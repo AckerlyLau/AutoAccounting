@@ -1,5 +1,8 @@
 package net.ankio.auto.testing
 
+import net.ankio.auto.http.api.RuleManageAPI
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -31,17 +34,26 @@ abstract class AppServerTestBase {
         net.ankio.auto.utils.SystemUtils.init(app)
         db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
         Db.useForTest(db)
+        RuleManageAPI.setRuleCompilerForTest(::checkRuleScript)
+        CoreRuntime.setApiKeyProvider { PrefManager.apiKey }
+        CoreRuntime.setBoundApiKeyProvider(PrefManager::boundApiKey)
         CoreRuntime.init(app)
-        license.start()
+        license.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
         LicenseNetwork.url = license.url("/").toString().trimEnd('/')
         App.licenseNetwork = LicenseNetwork()
     }
 
     @After fun stopServers() {
+        RuleManageAPI.setRuleCompilerForTest(null)
+        drive { PrefManager.drainForTest() }
+        net.ankio.auto.http.api.YiMuMcpAPI.resetForTest()
+        drive { net.ankio.auto.http.api.LogAPI.resetForTest() }
         license.shutdown()
         LicenseNetwork.url = defaultLicense
         if (Db.get() !== db) Db.get().close()
         db.close()
+        CoreRuntime.setApiKeyProvider { "" }
+        CoreRuntime.setBoundApiKeyProvider(null)
         PrefManager.useForTest(null)
     }
 
@@ -60,14 +72,33 @@ abstract class AppServerTestBase {
     protected fun <T> drive(block: suspend () -> T): T {
         @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
         val job = kotlinx.coroutines.GlobalScope.async(kotlinx.coroutines.Dispatchers.IO) { block() }
-        val end = System.currentTimeMillis() + 60_000
+        val end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60)
         while (!job.isCompleted) {
-            check(System.currentTimeMillis() < end) { "drive timed out" }
+            if (System.nanoTime() >= end) { job.cancel(); error("drive timed out") }
             org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(10)
         }
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         job.getCompletionExceptionOrNull()?.let { throw it }
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         return job.getCompleted()
+    }
+}
+
+/** 宿主无 Android QuickJS JNI。只检查完整脚本的语法，丢弃包含脚本内容的诊断。 */
+private fun checkRuleScript(script: String) {
+    val sink = java.io.File(if (java.io.File.separatorChar == '\\') "NUL" else "/dev/null")
+    val process = ProcessBuilder("node", "--check")
+        .redirectOutput(sink)
+        .redirectError(sink)
+        .start()
+    try {
+        val input = CompletableFuture.runAsync {
+            process.outputStream.bufferedWriter().use { it.write(script) }
+        }
+        check(process.waitFor(10, TimeUnit.SECONDS))
+        input.get(1, TimeUnit.SECONDS)
+        check(process.exitValue() == 0)
+    } finally {
+        if (process.isAlive) process.destroyForcibly()
     }
 }

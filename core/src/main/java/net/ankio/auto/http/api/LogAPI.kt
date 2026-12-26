@@ -17,6 +17,7 @@ package net.ankio.auto.http.api
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -40,8 +41,20 @@ object LogAPI {
     // 日志缓冲队列
     private val buffer = mutableListOf<LogModel>()
     private var lastFlushTime = System.currentTimeMillis()
-    private var flushScheduled = false
+    private var pending: Job? = null
+    // takeAllLocked 先卸下计时器再执行 IO，关库前也要等待这段已经开始的发送。
+    private val timers = mutableSetOf<Job>()
 
+    suspend fun resetForTest() {
+        val jobs = synchronized(buffer) {
+            buffer.clear()
+            lastFlushTime = System.currentTimeMillis()
+            pending = null
+            timers.toList()
+        }
+        jobs.forEach { it.cancel() }
+        jobs.forEach { it.join() }
+    }
 
     // 批量发送参数：达到50条或超过3秒则发送
     private const val BATCH_SIZE = 50
@@ -60,7 +73,6 @@ object LogAPI {
      * 当缓冲区达到BATCH_SIZE或距离上次发送超过FLUSH_INTERVAL时自动批量发送
      */
     suspend fun add(logModel: LogModel) = withContext(Dispatchers.IO) {
-        var scheduleFlush = false
         val toSend = synchronized(buffer) {
             buffer.add(logModel)
             val shouldFlush = buffer.size >= BATCH_SIZE ||
@@ -69,17 +81,20 @@ object LogAPI {
                 takeAllLocked()
             } else {
                 // 缓冲区刚开始积攒时安排一次延迟发送，否则空闲前的最后几条日志会一直滞留在内存中
-                if (!flushScheduled) {
-                    flushScheduled = true
-                    scheduleFlush = true
+                if (pending == null) {
+                    pending = CoreProcess.scope.launch {
+                        delay(FLUSH_INTERVAL)
+                        val logs = synchronized(buffer) {
+                            if (pending !== coroutineContext[Job]) return@launch
+                            takeAllLocked()
+                        }
+                        if (logs.isNotEmpty()) send(logs)
+                    }.also { job ->
+                        timers.add(job)
+                        job.invokeOnCompletion { synchronized(buffer) { timers.remove(job) } }
+                    }
                 }
                 null
-            }
-        }
-        if (scheduleFlush) {
-            CoreProcess.scope.launch {
-                delay(FLUSH_INTERVAL)
-                flush()
             }
         }
         toSend?.let { send(it) }
@@ -95,7 +110,7 @@ object LogAPI {
         val snapshot = buffer.toList()
         buffer.clear()
         lastFlushTime = System.currentTimeMillis()
-        flushScheduled = false
+        pending = null
         return snapshot
     }
 
@@ -104,7 +119,7 @@ object LogAPI {
             val dao = Db.get().logDao()
             dao.insert(logs)
             cleanupMutex.withLock { dao.clearOld() }
-        }.onFailure { Log.e("LogAPI", "Failed to store logs", it) }
+        }.onFailure { Log.e("LogAPI", "Failed to store logs") }
     }
 
     suspend fun list(

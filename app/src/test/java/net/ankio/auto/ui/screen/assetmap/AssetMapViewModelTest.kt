@@ -39,6 +39,9 @@ class FakeAssetMapRepository(vararg m: AssetsMapModel) : AssetMapRepository {
     override suspend fun updateSort(items: List<AssetsMapAPI.SortItem>) {
         sorts += items.map { it.name }
         orders += items.map { it.sort }
+        val rows = items.map { item -> data.single { it.name == item.name } }
+        val indices = rows.map { data.indexOf(it) }.sorted()
+        indices.forEachIndexed { index, position -> data[position] = rows[index] }
     }
     override suspend fun reapply() { reapplied++ }
 }

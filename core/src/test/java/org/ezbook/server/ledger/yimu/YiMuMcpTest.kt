@@ -38,14 +38,14 @@ class YiMuMcpTest : CoreTestBase() {
         val cfg = config()
         val adapter = YiMuAdapter { cfg }
         assertFalse(adapter.capabilities.supportsSilentWrite)
-        val caps = YiMuMcpAPI.probe(cfg)
+        val caps = YiMuMcpAPI.confirmBinding(cfg)
         assertTrue(caps.supportsSilentWrite && caps.supportsBillQuery && caps.supportsCatalogSync && caps.supportsRefundUpdate)
         assertEquals(caps, adapter.capabilities)
         assertEquals(listOf("initialize", "notifications/initialized", "ping", "tools/list"), methods.toList())
         val cache = db.ledgerSyncStateDao().get()!!
         assertTrue(JsonParser.parseString(cache.capabilitiesJson).asJsonObject["supportsSilentWrite"].asBoolean)
         availableTools = listOf("query_bills")
-        val readOnly = YiMuMcpAPI.probe(cfg)
+        val readOnly = YiMuMcpAPI.confirmBinding(cfg)
         assertTrue(readOnly.supportsBillQuery && !readOnly.supportsSilentWrite)
         assertFalse(adapter.capabilities.supportsCatalogSync)
     }
@@ -79,7 +79,7 @@ class YiMuMcpTest : CoreTestBase() {
         assertFalse(result.toString().contains(secret))
         val audit = db.mcpWriteAuditDao().byLocalBill(2).single()
         assertFalse(audit.toString().contains(secret))
-        assertTrue(audit.beforeJson.contains("***"))
+        assertTrue(audit.beforeJson.contains("\"version\":2"))
         assertFalse(config().toString().contains(secret))
         rejectUndo = true
         val denial = runCatching { McpAuditService(client).undo(result.writeLogId) }.exceptionOrNull() as McpException
@@ -203,14 +203,16 @@ class YiMuMcpTest : CoreTestBase() {
         nextToolResponse = """{"success":true,"data":{"success":false,"error":"拒绝写入","write_log_id":"e1","bill_id":"bad"}}"""
         assertFalse(adapter.syncBill(local, options) { error("unexpected") }.success)
         assertEquals(0, db.externalBillDao().count())
-        assertTrue(McpAuditService.list().isEmpty())
+        val pending = db.mcpWriteAuditDao().unresolved().single()
+        assertTrue(pending.remoteBillId.isBlank())
+        YiMuMcpAPI.dismiss(pending)
         nextToolResponse = """{"success":true,"data":{"write_log_id":"ok1","bill_id":"bill1"}}"""
         val written = adapter.syncBill(local, options) { error("unexpected") }
         assertTrue(written.success)
         nextToolResponse = """{"data":{"success":false,"message":"账单已手动修改，拒绝撤销","write_log_id":"ok1"}}"""
         val error = runCatching { YiMuMcpAPI.undo(cfg, written.writeLogId) }.exceptionOrNull()
         assertTrue(error is McpException && error.message!!.contains("手动修改"))
-        assertFalse(McpAuditService.list().single().undone)
+        assertFalse(db.mcpWriteAuditDao().forWrite("ok1").single().undone)
         assertEquals(1, db.externalBillDao().count())
     }
 
@@ -261,12 +263,13 @@ class YiMuMcpTest : CoreTestBase() {
         )) {
             nextToolResponse = denial
             assertTrue(runCatching { c.undoWrite(id) }.isFailure)
-            assertFalse(McpAuditService.list().single().undone)
+            assertFalse(db.mcpWriteAuditDao().forWrite(id).single().undone)
             assertEquals(1, db.externalBillDao().count())
+            db.mcpWriteAuditDao().unresolved().forEach { YiMuMcpAPI.dismiss(it) }
         }
         nextToolResponse = """{"undone":1}"""
         c.undoWrite(id)
-        assertTrue(McpAuditService.list().single().undone)
+        assertTrue(db.mcpWriteAuditDao().forWrite(id).single().undone)
         assertEquals(0, db.externalBillDao().count())
     }
 
@@ -362,7 +365,7 @@ class YiMuMcpTest : CoreTestBase() {
     @Test fun connectionReusesSessionAndColdCapabilitiesRespectTheLiveFlags() = scenario {
         val base = config()
         val readOnly = base.copy(refundCategory = "changed", reviewMode = "off", silentWrite = false, fallbackUri = false)
-        YiMuMcpAPI.probe(base)
+        YiMuMcpAPI.confirmBinding(base)
         val client = YiMuConnection.client(base)
         assertSame(client, YiMuConnection.client(readOnly))
         YiMuConnection.client(readOnly).ping()
@@ -378,7 +381,8 @@ class YiMuMcpTest : CoreTestBase() {
         assertFalse(YiMuConnection.capabilities(base.copy(enabled = false)).supportsCatalogSync)
         assertFalse(db.ledgerSyncStateDao().get()!!.capabilitiesJson.contains(base.token))
         db.ledgerSyncStateDao().saveCapabilities("""{"supportsCatalogSync":true}""", 1)
-        assertTrue(YiMuConnection.capabilities(base).supportsCatalogSync)
+        // 早期无连接指纹的能力不能沿用到已确认的连接。
+        assertFalse(YiMuConnection.capabilities(base).supportsCatalogSync)
         db.ledgerSyncStateDao().saveCapabilities("invalid", 2)
         assertFalse(YiMuConnection.capabilities(base).supportsCatalogSync)
     }

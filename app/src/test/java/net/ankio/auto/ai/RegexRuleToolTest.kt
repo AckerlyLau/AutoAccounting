@@ -23,7 +23,11 @@ class RegexRuleToolTest : AppServerTestBase() {
     private fun configure() = runBlocking {
         db.settingDao().set(Setting.API_PROVIDER, "ChatGPT")
         db.settingDao().set(Setting.API_URI, license.url("/").toString().trimEnd('/'))
-        db.settingDao().set(Setting.API_KEY, "k")
+        with(net.ankio.auto.utils.PrefManager) {
+            apiProvider = "ChatGPT"
+            apiUri = license.url("/").toString().trimEnd('/')
+            apiKey = "k"
+        }
         db.settingDao().set(Setting.API_MODEL, "m")
     }
 

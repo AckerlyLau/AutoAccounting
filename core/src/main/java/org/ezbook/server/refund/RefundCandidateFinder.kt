@@ -5,11 +5,12 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.BillQuery
+import org.ezbook.server.ledger.yimu.LedgerBinding
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.ledger.yimu.ledgerMutation
 import org.ezbook.server.ledger.yimu.localDate
-import org.ezbook.server.ledger.yimu.mergeRemote
+import org.ezbook.server.ledger.yimu.RefundRecovery
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -24,6 +25,7 @@ class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
     suspend fun find(bill: BillInfoModel) = YiMuSyncBatch.run { findCandidates(bill) }
 
     private suspend fun findCandidates(bill: BillInfoModel): List<ExternalBillModel> {
+        if (client != null) LedgerBinding.ensure(client.binding)
         val dao = Db.get().externalBillDao()
         val keywords = listOf(bill.shopName, bill.shopItem, bill.remark)
             .flatMap { it.split(Regex("退款|退货|原路退回|[\\s，,：:]+")) }.filter { it.length >= 2 }
@@ -39,6 +41,7 @@ class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
                 }.onFailure { online = null }.getOrNull()
             }
             val candidates = ledgerMutation.withLock {
+                if (client != null) LedgerBinding.requireCurrent(client.binding)
                 // query_bills 按自然日查询。扩窗失败时，已查日期和已见 ID 均不能再由旧镜像填充。
                 // 首日早于 30 天精确界线的远端记录，此时仍可按 90 天窗口参与匹配。
                 val authoritative = remote ?: coveredRows
@@ -47,13 +50,17 @@ class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
                     val cache = dao.range(start, coveredStart?.minus(1) ?: bill.time)
                     authoritative + cache.filterNot { it.remoteId in knownIds }
                 }
-                val valid = rows.filter { it.source == "yimu_mcp" && it.time >= start && it.eligible(bill) }.distinctBy { it.remoteId }
+                // 远端金额可能已净扣 A，而已退额同时包含 A。先还原口径，再判断余额。
+                val valid = rows.filter {
+                    it.source == "yimu_mcp" && it.type == "expense" && it.time in start..bill.time
+                }.distinctBy { it.remoteId }
                 val mirrors = valid.map { it.remoteId }.filter { it in knownIds }
                     .chunked(500).flatMap { dao.findRemote(it) }.associateBy { it.remoteId }
+                val recovery = client?.let { RefundRecovery(it.binding, queryStarted, authoritative) }
                 val selected = valid.mapNotNull { row ->
+                    if (row.remoteId !in knownIds || recovery == null) return@mapNotNull row
                     val previous = mirrors[row.remoteId]
-                    if (row.remoteId in knownIds && YiMuSyncBatch.stale(row.remoteId)) previous
-                    else row.mergeRemote(previous, queryStarted)
+                    if (YiMuSyncBatch.stale(row.remoteId)) previous else recovery.merge(row, previous)
                 }.filter { it.eligible(bill) }
                     .sortedWith(compareByDescending<ExternalBillModel> { score(it, bill, keywords) }.thenByDescending { it.time })
                     .take(12)

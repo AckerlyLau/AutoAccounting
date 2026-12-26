@@ -4,6 +4,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
+private fun JsonElement?.objectOrNull() = this?.takeIf { it.isJsonObject }?.asJsonObject
 private fun JsonObject.str(field: String) = get(field)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
 private fun JsonObject.list(field: String) = get(field)?.takeIf { it.isJsonArray }?.asJsonArray ?: com.google.gson.JsonArray()
 
@@ -25,16 +26,16 @@ internal class ModelReply(private val thinking: Boolean) {
     private var pending = ""
 
     fun frame(frame: JsonObject, emit: (AgentDelta) -> Unit) {
-        if (frame.has("error")) throw AgentFailure("response")
-        frame.list("choices").firstOrNull()?.asJsonObject?.let { choice ->
-            val row = (choice["delta"] ?: choice["message"])?.asJsonObject ?: return@let
+        if (frame["error"]?.isJsonNull == false) throw AgentFailure("response")
+        frame.list("choices").firstOrNull().objectOrNull()?.let { choice ->
+            val row = choice["delta"].objectOrNull() ?: choice["message"].objectOrNull() ?: return@let
             reasoning(row.str("reasoning_content").ifBlank { row.str("reasoning") }, emit)
             accept(row.str("content"), emit)
             row.list("tool_calls").forEachIndexed { index, element ->
-                val call = element.asJsonObject
-                val fn = functions.getOrPut(call["index"]?.asInt ?: index) { Function() }
+                val call = element.objectOrNull() ?: return@forEachIndexed
+                val fn = functions.getOrPut(call.str("index").toIntOrNull() ?: index) { Function() }
                 call.str("id").takeIf { it.isNotEmpty() }?.let { fn.id = it }
-                call["function"]?.asJsonObject?.let {
+                call["function"].objectOrNull()?.let {
                     fn.name += it.str("name")
                     it["arguments"]?.takeUnless(JsonElement::isJsonNull)?.let { value ->
                         fn.args.append(if (value.isJsonPrimitive) value.asString else value.toString())
@@ -43,13 +44,13 @@ internal class ModelReply(private val thinking: Boolean) {
             }
         }
 
-        frame.list("candidates").firstOrNull()?.asJsonObject?.get("content")?.asJsonObject?.list("parts")?.forEach {
-            val part = it.asJsonObject
+        frame.list("candidates").firstOrNull().objectOrNull()?.get("content").objectOrNull()?.list("parts")?.forEach {
+            val part = it.objectOrNull() ?: return@forEach
             if (part.str("thought") == "true") reasoning(part.str("text"), emit) else accept(part.str("text"), emit)
-            part["functionCall"]?.asJsonObject?.let { call ->
+            part["functionCall"].objectOrNull()?.let { call ->
                 functions[functions.size] = Function().apply {
                     name = call.str("name")
-                    args.append(call["args"]?.toString() ?: "{}")
+                    args.append(call["args"].objectOrNull()?.toString() ?: "{}")
                     signature = part.str("thoughtSignature").ifBlank { null }
                 }
             }

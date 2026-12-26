@@ -41,7 +41,7 @@ class CategoryRuleEditPage : ComposePage() {
             initializer {
                 val model = arguments?.getString("data")?.takeIf { it.isNotEmpty() }
                     ?.let { runCatching { Gson().fromJson(it, CategoryRuleModel::class.java) }.getOrNull() }
-                CategoryRuleEditViewModel(model, { check(CategoryRuleAPI.put(it) > 0) },
+                CategoryRuleEditViewModel(model, { check(CategoryRuleAPI.put(it, keepOrder = true) > 0) },
                     { res, args -> if (args.isEmpty()) getString(res) else getString(res, *args.toTypedArray()) },
                     { ToastUtils.info(it) }, { post { navigateUp() } })
             }

@@ -56,6 +56,7 @@ class MonthlyCardViewModel : ViewModel() {
         applyAmountText()
     }
 
+    var missingRates by mutableStateOf(false); private set
     private var loading: Job? = null
 
     fun refresh() {
@@ -66,15 +67,22 @@ class MonthlyCardViewModel : ViewModel() {
 
         loading?.cancel()
         loading = viewModelScope.launch {
+            try {
             val calendar = Calendar.getInstance()
             val year = calendar.get(Calendar.YEAR)
             val month = calendar.get(Calendar.MONTH) + 1
             val stats = if (PrefManager.usesYiMuLedger()) {
                 YiMuLedgerReader(PrefManager.yimuConfig()).monthlyStats(year, month)
             } else BillAPI.getMonthlyStats(year, month) ?: return@launch
+            missingRates = (stats["missingRateCount"] ?: 0.0) > 0
             incomeRaw = stats["income"] ?: 0.0
             expenseRaw = stats["expense"] ?: 0.0
             applyAmountText()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                net.ankio.auto.storage.Logger.w("Monthly overview unavailable")
+            }
         }
     }
 

@@ -207,7 +207,7 @@ object AppAdapterManager {
                         rejected = LedgerSyncResult.failed(autoApp.getString(R.string.pending_sync_reason), LedgerChannel.URI)
                         false
                     } else {
-                        SystemUtils.startActivityIfResolvable(Intent(Intent.ACTION_VIEW, uri), name)
+                        SystemUtils.startActivityIfResolvable(Intent(Intent.ACTION_VIEW, uri).setPackage(ledger.pkg), name)
                     }
                 }
             }

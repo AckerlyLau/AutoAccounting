@@ -35,8 +35,14 @@ internal class HostJsWorker : RuleScriptEngine, AutoCloseable {
 
     private fun exchange(request: String): String {
         val active = worker ?: Worker().also { worker = it }
-        active.writer.apply { write(request); newLine(); flush() }
-        val line = active.reader.readLine() ?: throw IOException()
+        // 子进程或管道失去响应时，JVM 的 readLine 无法靠协程超时中断。
+        val deadline = timer.schedule({ active.process.destroyForcibly() }, 10, TimeUnit.SECONDS)
+        val line = try {
+            active.writer.apply { write(request); newLine(); flush() }
+            active.reader.readLine() ?: throw IOException()
+        } finally {
+            deadline.cancel(false)
+        }
         val result = JsonParser.parseString(line).asJsonObject
         check(result.has("value")) { "JS evaluation failed (${result["error"].asString})" }
         return result["value"].asString
@@ -75,6 +81,9 @@ internal class HostJsWorker : RuleScriptEngine, AutoCloseable {
     }
 
     private companion object {
+        val timer = java.util.concurrent.ScheduledThreadPoolExecutor(1) { task ->
+            Thread(task, "host-js-watchdog").apply { isDaemon = true }
+        }.apply { removeOnCancelPolicy = true }
         val python = """
             import sys, quickjs, json
             for line in sys.stdin:

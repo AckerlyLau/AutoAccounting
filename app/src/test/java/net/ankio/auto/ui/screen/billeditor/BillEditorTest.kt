@@ -85,7 +85,7 @@ class BillEditorLogicTest {
         assertEquals("星巴克 咖啡", BillEditorLogic.sanitizeForRule("星巴克-咖啡 ¥35.00"))
         assertNull(BillEditorLogic.autoCategoryRule(bill().apply { shopName = "123" }))
         val r = BillEditorLogic.autoCategoryRule(bill().apply { shopName = "KFC\"x"; shopItem = "鸡翅"; bookName = "默认账本" })!!
-        assertEquals("if(shopName.indexOf(\"KFC\\\"x\")!==-1 && shopItem.indexOf(\"鸡翅\")!==-1){ return { book:'默认账本',category:'餐饮'} }", r.js)
+        assertEquals("if(shopName.indexOf(\"KFC\\\"x\")!==-1 && shopItem.indexOf(\"鸡翅\")!==-1 && type === 'Expend'){ return { book:'默认账本',category:'餐饮'} }", r.js)
         assertEquals("system", r.creator)
         assertEquals("支付宝收款", BillEditorLogic.ruleSearchKey("通知·支付宝收款 "))
     }
@@ -149,14 +149,16 @@ class BillEditorLogicTest {
     @Test fun state() {
         val b = bill()
         val s = BillEditorState(b, BillEditorFeatures(), true, false)
-        s.onAmount("20."); assertEquals(20.0, b.money, 0.0)
-        s.onAmount("abc"); assertEquals(20.0, b.money, 0.0)
-        s.onFee("-2"); assertEquals(-2.0, b.fee, 0.0)
-        s.toggleSubType(BillType.ExpendLending); assertEquals(BillType.ExpendLending, b.type)
-        s.toggleSubType(BillType.ExpendLending); assertEquals(BillType.Expend, b.type)
-        s.setMainType(BillType.Income); assertEquals(BillType.Income, b.type)
+        s.onAmount("20."); assertEquals(20.0, s.bill.money, 0.0)
+        s.onAmount("abc"); assertEquals(20.0, s.bill.money, 0.0)
+        s.onFee("-2"); assertEquals(-2.0, s.bill.fee, 0.0)
+        s.toggleSubType(BillType.ExpendLending); assertEquals(BillType.ExpendLending, s.bill.type)
+        s.toggleSubType(BillType.ExpendLending); assertEquals(BillType.Expend, s.bill.type)
+        s.setMainType(BillType.Income); assertEquals(BillType.Income, s.bill.type)
         assertFalse(s.shouldRememberCategory())
-        b.cateName = "交通"; assertTrue(s.shouldRememberCategory())
+        s.bill.cateName = "交通"; assertTrue(s.shouldRememberCategory())
+        assertEquals(12.5, b.money, 0.0)
+        assertEquals(BillType.Expend, b.type)
     }
 }
 
@@ -252,13 +254,13 @@ class BillEditorScreenTest {
         state.edit { remark = "changed"; cateName = "其他"; tags = "一"; bookName = "新账本" }
         assertEquals(before, state.refundInput)
         assertEquals(false, state.beginMatch())
-        assertEquals("manual", row.extendData)
+        assertEquals("manual", state.bill.extendData)
         compose.setContent { TestTheme { BillEditor(state, FakeHost()) } }
         compose.onNodeWithText("¥88.5 · 食品 · 原消费摘要", substring = true).assertExists()
         compose.runOnIdle {
             state.onAmount("9")
             assertTrue(state.beginMatch())
-            assertEquals("", row.extendData)
+            assertEquals("", state.bill.extendData)
             assertEquals(null, state.manualExpense)
         }
     }
@@ -271,11 +273,11 @@ class BillEditorScreenTest {
         val snapshot = row.copy()
         state.edit { remark = "修改"; cateName = "食品" }
         state.recommend(snapshot, result)
-        assertEquals("r", row.extendData)
+        assertEquals("r", state.bill.extendData)
         state.edit { shopItem = "新商品" }
         state.beginMatch()
         state.recommend(snapshot, result)
-        assertEquals("", row.extendData)
+        assertEquals("", state.bill.extendData)
     }
 
     @Test fun highRefundRecommendationCanBeUnlinkedAndLateResultCannotOverwriteUser() {
@@ -284,16 +286,16 @@ class BillEditorScreenTest {
         val remote = ExternalBillModel(remoteId = "original", category = "交通", remark = "车票", money = 23.0)
         val result = RefundMatchDecision(listOf(remote), remote, "partial", 0.92, "同一笔车票")
         state.recommend(bill.copy(), result)
-        assertEquals("original", bill.extendData)
+        assertEquals("original", state.bill.extendData)
         compose.setContent { TestTheme { BillEditor(state, FakeHost()) } }
         compose.onNodeWithText("同一笔车票").assertExists()
         compose.onNodeWithTag("refund:unlink").performSemanticsAction(SemanticsActions.OnClick)
-        assertEquals("", bill.extendData)
+        assertEquals("", state.bill.extendData)
         state.recommend(bill.copy(), result)
-        assertEquals("", bill.extendData)
+        assertEquals("", state.bill.extendData)
         state.chooseRefund("manual")
         state.recommend(bill.copy(), result)
-        assertEquals("manual", bill.extendData)
+        assertEquals("manual", state.bill.extendData)
     }
 
     @Test fun mediumAndLowNeverPreselectAndManualIncomeLinkPersistsAsRefund() {
@@ -302,12 +304,12 @@ class BillEditorScreenTest {
         val remote = ExternalBillModel(remoteId = "original")
         for (c in listOf(0.49, 0.62)) {
             state.recommend(bill.copy(), RefundMatchDecision(listOf(remote), remote, "full", c))
-            assertEquals("", bill.extendData)
+            assertEquals("", state.bill.extendData)
         }
         state.chooseRefund("original")
         state.prepareSave()
-        assertEquals(BillType.IncomeRefund, bill.type)
-        assertEquals("original", bill.extendData)
+        assertEquals(BillType.IncomeRefund, state.bill.type)
+        assertEquals("original", state.bill.extendData)
     }
 
     @Test fun editFlow() {
@@ -317,22 +319,25 @@ class BillEditorScreenTest {
         compose.setContent { TestTheme { BillEditor(s, host, listOf("张三", "李四")) } }
         compose.field(BillEditorTags.AMOUNT).performTextClearance()
         compose.field(BillEditorTags.AMOUNT).performTextInput("88")
-        assertEquals(88.0, b.money, 0.0)
+        assertEquals(88.0, s.bill.money, 0.0)
         compose.onNodeWithTag(BillEditorTags.NOT_COUNT).performSemanticsAction(SemanticsActions.OnClick)
-        assertTrue(b.hasFlag(BillInfoModel.FLAG_NOT_COUNT))
+        assertTrue(s.bill.hasFlag(BillInfoModel.FLAG_NOT_COUNT))
+        assertFalse(b.hasFlag(BillInfoModel.FLAG_NOT_COUNT))
         listOf(BillEditorTags.BOOK, BillEditorTags.CATEGORY, BillEditorTags.TIME, BillEditorTags.ACCOUNT1, BillEditorTags.RULE_CLOSE, BillEditorTags.SAVE)
             .forEach { compose.onNodeWithTag(it).performSemanticsAction(SemanticsActions.OnClick) }
-        b.accountNameTo = ""
+        s.bill.accountNameTo = ""
         compose.onNodeWithTag(BillEditorTags.sub(BillType.ExpendLending)).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
-        assertEquals(BillType.ExpendLending, b.type)
+        assertEquals(BillType.ExpendLending, s.bill.type)
         compose.onNodeWithTag(BillEditorTags.suggestion("李四")).performSemanticsAction(SemanticsActions.OnClick)
-        assertEquals("李四", b.accountNameTo)
+        assertEquals("李四", s.bill.accountNameTo)
         compose.onNodeWithTag(BillEditorTags.main(BillType.Transfer)).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         compose.onNodeWithTag(BillEditorTags.SWAP).performSemanticsAction(SemanticsActions.OnClick)
-        assertEquals("李四", b.accountNameFrom)
+        assertEquals("李四", s.bill.accountNameFrom)
         assertEquals(listOf("book", "category", "time", "assettrue", "disable", "confirm"), host.calls)
+        assertEquals(12.5, b.money, 0.0)
+        assertEquals(BillType.Expend, b.type)
     }
 
     /** 设计稿分段控件：窄屏下各段等宽且单行（长文案省略而不换行） */

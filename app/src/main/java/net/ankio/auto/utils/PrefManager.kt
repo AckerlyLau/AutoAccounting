@@ -15,6 +15,10 @@
 
 package net.ankio.auto.utils
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.File
 import android.content.ComponentName
 import android.content.Context.MODE_PRIVATE
 import android.content.pm.PackageManager
@@ -59,7 +63,7 @@ object PrefManager {
     private fun putBoolean(key: String, value: Boolean) {
         pref.edit { putBoolean(key, value) }
         // 异步同步到核心配置库
-        App.launch { SettingAPI.set(key, value.toString()) }
+        sync(key)
     }
 
     private fun getInt(key: String, defaultValue: Int): Int =
@@ -68,7 +72,7 @@ object PrefManager {
     private fun putInt(key: String, value: Int) {
         pref.edit { putInt(key, value) }
         // 异步同步到核心配置库
-        App.launch { SettingAPI.set(key, value.toString()) }
+        sync(key)
     }
 
     private fun getLong(key: String, defaultValue: Long): Long =
@@ -77,7 +81,7 @@ object PrefManager {
     private fun putLong(key: String, value: Long) {
         pref.edit { putLong(key, value) }
         // 异步同步到核心配置库
-        App.launch { SettingAPI.set(key, value.toString()) }
+        sync(key)
     }
 
     private fun getString(key: String, defaultValue: String): String =
@@ -86,7 +90,25 @@ object PrefManager {
     private fun putString(key: String, value: String) {
         pref.edit { putString(key, value) }
         // 异步同步到核心配置库
-        App.launch { SettingAPI.set(key, value) }
+        sync(key)
+    }
+
+    private val syncMutex = Mutex()
+    @Volatile private var epoch = 0L
+
+    internal suspend fun drainForTest() {
+        epoch++
+        syncMutex.withLock { }
+    }
+
+    private fun sync(key: String) {
+        val entry = SyncablePref.entries.firstOrNull { it.key == key } ?: return
+        val owner = epoch
+        App.launchIO {
+            syncMutex.withLock {
+                if (owner == epoch && !BackupGate.closed) SettingAPI.set(key, entry.getValue(this@PrefManager))
+            }
+        }
     }
 
     /** 配置存储实例 - 由 MMKV 提供底层存储（MMKV 实现了 SharedPreferences） */
@@ -104,7 +126,9 @@ object PrefManager {
 
     @androidx.annotation.VisibleForTesting
     internal fun useForTest(preferences: SharedPreferences?) {
+        epoch++
         testSecrets.clear()
+        LogPrivacy.clearForTest()
         checkedLegacyRoom = false
         prefOverride = preferences
     }
@@ -116,6 +140,7 @@ object PrefManager {
     }
 
     /** 恢复并即将重启前同步并关闭 MMKV，避免文件替换期间产生写入竞态 */
+    @Synchronized
     fun closeForRestore() {
         if (prefOverride != null) return
         mmkv.sync()
@@ -147,45 +172,18 @@ object PrefManager {
      * 调用方需自行节流（如使用 [Throttle]）。
      */
     suspend fun syncAllToBackend() = withContext(Dispatchers.IO) {
-        SettingAPI.clearLocalSecrets()
-        val settings = SyncablePref.entries.associate { entry ->
-            entry.key to entry.getValue(this@PrefManager)
+        syncMutex.withLock {
+            SettingAPI.clearLocalSecrets()
+            val settings = synchronized(this@PrefManager) {
+                SyncablePref.entries.associate { it.key to it.getValue(this@PrefManager) }
+            }
+            SettingAPI.setBatch(settings)
         }
-        SettingAPI.setBatch(settings)
     }
 
     /** 可同步到后端的设置项，与 PrefManager 属性一一对应，通过 entries 遍历 */
     private enum class SyncablePref(val key: String, val getValue: PrefManager.() -> String) {
         RULE_VERSION(Setting.RULE_VERSION, { ruleVersion }),
-        AGENT_USE_CUSTOM_MODEL(Setting.AGENT_USE_CUSTOM_MODEL, { agentUseCustomModel.toString() }),
-        AGENT_API_PROVIDER(Setting.AGENT_API_PROVIDER, { agentApiProvider }),
-        AGENT_API_MODEL(Setting.AGENT_API_MODEL, { agentApiModel }),
-        AGENT_TEMPERATURE(Setting.AGENT_TEMPERATURE, { agentTemperature }),
-        AGENT_THINKING_ENABLED(Setting.AGENT_THINKING_ENABLED, { agentThinkingEnabled.toString() }),
-        AGENT_TOOL_MODE(Setting.AGENT_TOOL_MODE, { agentToolMode }),
-        LOCAL_BILL_CACHE_DAYS(Setting.LOCAL_BILL_CACHE_DAYS, { localBillCacheDays.toString() }),
-        YIMU_MCP_ENABLED(Setting.YIMU_MCP_ENABLED, { yimuMcpEnabled.toString() }),
-        YIMU_MCP_URL(Setting.YIMU_MCP_URL, { yimuMcpUrl }),
-        YIMU_MCP_LOOPBACK_ONLY(Setting.YIMU_MCP_LOOPBACK_ONLY, { yimuMcpLoopbackOnly.toString() }),
-        YIMU_MCP_SILENT_WRITE(Setting.YIMU_MCP_SILENT_WRITE, { yimuMcpSilentWrite.toString() }),
-        YIMU_MCP_FALLBACK_URI(Setting.YIMU_MCP_FALLBACK_URI, { yimuMcpFallbackUri.toString() }),
-        YIMU_MCP_REFUND_CATEGORY(Setting.YIMU_MCP_REFUND_CATEGORY, { yimuMcpRefundCategory }),
-        YIMU_MCP_REFUND_TAG(Setting.YIMU_MCP_REFUND_TAG, { yimuMcpRefundTag }),
-        YIMU_SENTINEL_NOTIFY(Setting.YIMU_SENTINEL_NOTIFY, { yimuSentinelNotify.toString() }),
-        YIMU_SENTINEL_PAY_NOTIFY(Setting.YIMU_SENTINEL_PAY_NOTIFY, { yimuSentinelPayNotify.toString() }),
-        YIMU_SYNC_ON_APP_OPEN(Setting.YIMU_SYNC_ON_APP_OPEN, { yimuSyncOnAppOpen.toString() }),
-        YIMU_SYNC_WORK_ENABLED(Setting.YIMU_SYNC_WORK_ENABLED, { yimuSyncWorkEnabled.toString() }),
-        YIMU_SYNC_WORK_HOURS(Setting.YIMU_SYNC_WORK_HOURS, { yimuSyncWorkHours.toString() }),
-        YIMU_REVIEW_MODE(Setting.YIMU_REVIEW_MODE, { yimuReviewMode }),
-        YIMU_REFUND_AI_ENABLED(Setting.YIMU_REFUND_AI_ENABLED, { yimuRefundAiEnabled.toString() }),
-        YIMU_REFUND_STRATEGY(Setting.YIMU_REFUND_STRATEGY, { yimuRefundStrategy }),
-        YIMU_REFUND_DONE_TAG(Setting.YIMU_REFUND_DONE_TAG, { yimuRefundDoneTag }),
-        YIMU_PARTIAL_REFUND_TAG(Setting.YIMU_PARTIAL_REFUND_TAG, { yimuPartialRefundTag }),
-        BOOK_APP(Setting.BOOK_APP_ID, { bookApp }),
-        ALLOW_BACKGROUND_URI_LAUNCH(Setting.ALLOW_BACKGROUND_URI_LAUNCH, { allowBackgroundUriLaunch.toString() }),
-        MANUAL_SYNC(Setting.MANUAL_SYNC, { manualSync.toString() }),
-        DELAYED_SYNC_THRESHOLD(Setting.DELAYED_SYNC_THRESHOLD, { delayedSyncThreshold.toString() }),
-        AUTO_RECORD_BILL(Setting.AUTO_RECORD_BILL, { autoRecordBill.toString() }),
         LANDSCAPE_DND(Setting.LANDSCAPE_DND, { landscapeDnd.toString() }),
         AUTO_GROUP(Setting.AUTO_GROUP, { autoGroup.toString() }),
         AUTO_GROUP_TIME_THRESHOLD(
@@ -199,13 +197,7 @@ object PrefManager {
             { autoTransferTimeThreshold.toString() }),
         AI_BILL_RECOGNITION(Setting.AI_BILL_RECOGNITION, { aiBillRecognition.toString() }),
         AI_VISION_RECOGNITION(Setting.AI_VISION_RECOGNITION, { aiVisionRecognition.toString() }),
-        SHOW_RULE_NAME(Setting.SHOW_RULE_NAME, { showRuleName.toString() }),
-        SETTING_FEE(Setting.SETTING_FEE, { featureFee.toString() }),
-        SETTING_TAG(Setting.SETTING_TAG, { featureTag.toString() }),
         NOTE_FORMAT(Setting.NOTE_FORMAT, { noteFormat }),
-        BILL_FLAG_NOT_COUNT(Setting.BILL_FLAG_NOT_COUNT, { billFlagNotCount.toString() }),
-        BILL_FLAG_NOT_BUDGET(Setting.BILL_FLAG_NOT_BUDGET, { billFlagNotBudget.toString() }),
-        AUTO_CREATE_CATEGORY(Setting.AUTO_CREATE_CATEGORY, { rememberCategory.toString() }),
         AI_CATEGORY_RECOGNITION(
             Setting.AI_CATEGORY_RECOGNITION,
             { aiCategoryRecognition.toString() }),
@@ -214,19 +206,13 @@ object PrefManager {
             Setting.SETTING_CURRENCY_MANAGER,
             { featureMultiCurrency.toString() }),
         SETTING_BASE_CURRENCY(Setting.SETTING_BASE_CURRENCY, { baseCurrency }),
-        SETTING_SELECTED_CURRENCIES(Setting.SETTING_SELECTED_CURRENCIES, { selectedCurrencies }),
-        SETTING_REIMBURSEMENT(Setting.SETTING_REIMBURSEMENT, { featureReimbursement.toString() }),
-        SETTING_DEBT(Setting.SETTING_DEBT, { featureDebt.toString() }),
         AUTO_ASSET_MAPPING(Setting.AUTO_ASSET_MAPPING, { autoAssetMapping.toString() }),
         AI_ASSET_MAPPING(Setting.AI_ASSET_MAPPING, { aiAssetMapping.toString() }),
-        SETTING_BOOK_MANAGER(Setting.SETTING_BOOK_MANAGER, { featureMultiBook.toString() }),
         DEFAULT_BOOK_NAME(Setting.DEFAULT_BOOK_NAME, { defaultBook }),
         FEATURE_AI_AVAILABLE(Setting.FEATURE_AI_AVAILABLE, { featureAiAvailable.toString() }),
         API_PROVIDER(Setting.API_PROVIDER, { apiProvider }),
-        API_KEY(Setting.API_KEY, { apiKey }),
         API_URI(Setting.API_URI, { apiUri }),
         API_MODEL(Setting.API_MODEL, { apiModel }),
-        AI_LOCAL_MODEL_PATH(Setting.AI_LOCAL_MODEL_PATH, { localModelPath }),
         AI_BILL_RECOGNITION_PROMPT(Setting.AI_BILL_RECOGNITION_PROMPT, { aiBillRecognitionPrompt }),
         AI_ASSET_MAPPING_PROMPT(Setting.AI_ASSET_MAPPING_PROMPT, { aiAssetMappingPrompt }),
         AI_CATEGORY_RECOGNITION_PROMPT(
@@ -238,13 +224,6 @@ object PrefManager {
             Setting.RULE_MATCH_INCLUDE_DISABLED,
             { ruleMatchIncludeDisabled.toString() }),
         DEBUG_MODE(Setting.DEBUG_MODE, { debugMode.toString() }),
-        LISTENER_APP_LIST(Setting.LISTENER_APP_LIST, { appWhiteList.joinToString(",") }),
-        PROACTIVELY_MODEL(Setting.PROACTIVELY_MODEL, { featureLeading.toString() }),
-        DATA_FILTER(Setting.DATA_FILTER, { dataFilter.replace("\n", ",") }),
-        DATA_FILTER_BLACKLIST(
-            Setting.DATA_FILTER_BLACKLIST,
-            { dataFilterBlacklist.replace("\n", ",") }),
-        SYNC_TYPE(Setting.SYNC_TYPE, { syncType }),
     }
 
     // ===================================================================
@@ -417,18 +396,23 @@ object PrefManager {
     /** 仅在同时选择一木并启用 MCP 时，使用远端账本及短期识别缓存。 */
     fun usesYiMuLedger() = yimuMcpEnabled && bookApp == "com.wangc.bill"
 
-    // 独立密钥、端点和能力缓存仅随 MMKV 备份，不经 SettingAPI 写入 Room。
+    // 助手密钥仅保存在设备私有区。端点和能力缓存随本地偏好备份。
     var agentUseCustomModel: Boolean
         get() = getBoolean(Setting.AGENT_USE_CUSTOM_MODEL, DefaultData.AGENT_USE_CUSTOM_MODEL)
         set(value) = putBoolean(Setting.AGENT_USE_CUSTOM_MODEL, value)
 
+    @set:Synchronized
     var agentApiProvider: String
         get() = getString(Setting.AGENT_API_PROVIDER, DefaultData.AGENT_API_PROVIDER)
-        set(value) = putString(Setting.AGENT_API_PROVIDER, value)
+        set(value) {
+            if (value != agentApiProvider) invalidate(Setting.AGENT_API_KEY)
+            putString(Setting.AGENT_API_PROVIDER, value)
+        }
 
+    @set:Synchronized
     var agentApiUri: String
         get() = getString(Setting.AGENT_API_URI, DefaultData.AGENT_API_URI)
-        set(value) = pref.edit { putString(Setting.AGENT_API_URI, value) }
+        set(value) = endpoint(Setting.AGENT_API_URI, agentApiUri, value.trim(), Setting.AGENT_API_KEY)
 
     var agentApiKey: String
         get() = deviceSecret(Setting.AGENT_API_KEY)
@@ -466,9 +450,10 @@ object PrefManager {
         get() = getBoolean(Setting.YIMU_MCP_ENABLED, false)
         set(value) = putBoolean(Setting.YIMU_MCP_ENABLED, value)
 
+    @set:Synchronized
     var yimuMcpUrl: String
         get() = getString(Setting.YIMU_MCP_URL, McpHttpClient.DEFAULT_ENDPOINT)
-        set(value) = putString(Setting.YIMU_MCP_URL, value)
+        set(value) = endpoint(Setting.YIMU_MCP_URL, yimuMcpUrl, value.trim(), Setting.YIMU_MCP_TOKEN)
 
     // 独立 MMKV 命名空间，随设备保留。禁止写入设置表或 .pk 偏好快照。
     private val mcpSecrets by lazy {
@@ -483,7 +468,7 @@ object PrefManager {
     @Synchronized
     private fun putDeviceSecret(key: String, value: String) {
         check(!BackupGate.closed)
-        LogPrivacy.protect(value)
+        LogPrivacy.protect(key, value)
         if (prefOverride == null) {
             check(mcpSecrets.encode(key, value))
             mcpSecrets.sync()
@@ -504,13 +489,44 @@ object PrefManager {
             App.launchIO { SettingAPI.clearLocalSecrets() }
         }
         val current = if (prefOverride == null) mcpSecrets.getString(key, null) else testSecrets[key]
-        if (!pref.contains(key)) return current.orEmpty().also(LogPrivacy::protect)
+        if (!pref.contains(key)) return current.orEmpty().also { LogPrivacy.protect(key, it) }
         val migrated = current ?: getString(key, "")
         putDeviceSecret(key, migrated)
         return migrated
     }
 
+    // Binding changes clear the credential first. A stopped process can never expose an
+    // old credential to a new origin, including while Room synchronization is in flight.
+    internal fun origin(uri: String): String {
+        if (uri.isBlank()) return ""
+        val url = uri.trim().toHttpUrlOrNull() ?: return "invalid:$uri"
+        return "${url.scheme}://${url.host}:${url.port}"
+    }
+
+    @Synchronized
+    internal fun boundApiKey(provider: String, uri: String): String =
+        if (provider == apiProvider && origin(uri) == origin(apiUri)) apiKey else ""
+
+    private fun endpoint(key: String, old: String, value: String, secret: String) {
+        if (origin(old) != origin(value)) invalidate(secret)
+        putString(key, value)
+    }
+
+    @Synchronized
+    private fun invalidate(key: String) {
+        if (pref.contains(key) || (if (prefOverride == null) mcpSecrets.contains(key) else key in testSecrets)) {
+            putDeviceSecret(key, "")
+        }
+    }
+
+    // The marker lives outside restored directories. Never adopt credentials from a legacy
+    // snapshot, even on a restore to the same phone. Clear it only after durable removal.
+    internal fun restoreMarker() = File(autoApp.noBackupFilesDir, "reset-restored-credentials")
+
+    @Synchronized
     internal fun migrateCredentials() {
+        val marker = restoreMarker()
+        if (marker.exists()) Setting.credentialKeys.forEach(::invalidate)
         val keys = Setting.credentialKeys
         keys.forEach { deviceSecret(it) }
         val old = autoApp.getSharedPreferences(SETTINGS_STORE_ID, MODE_PRIVATE)
@@ -519,7 +535,12 @@ object PrefManager {
             keys.forEach(edit::remove)
             check(edit.commit())
         }
+        if (marker.exists()) check(marker.delete())
     }
+
+    @Synchronized
+    internal fun credentialsForBackup() =
+        Setting.credentialKeys.map(::deviceSecret).filter { it.length >= 6 }.distinct()
 
     var yimuMcpToken: String
         get() = deviceSecret(Setting.YIMU_MCP_TOKEN)
@@ -585,6 +606,7 @@ object PrefManager {
         get() = getString(Setting.YIMU_PARTIAL_REFUND_TAG, "部分退款")
         set(value) = putString(Setting.YIMU_PARTIAL_REFUND_TAG, value)
 
+    @Synchronized
     fun yimuConfig() = YiMuMcpConfig(
         endpoint = yimuMcpUrl, token = yimuMcpToken, enabled = yimuMcpEnabled,
         loopbackOnly = yimuMcpLoopbackOnly, silentWrite = yimuMcpSilentWrite,
@@ -592,6 +614,16 @@ object PrefManager {
         reviewMode = yimuReviewMode, refundAiEnabled = yimuRefundAiEnabled, refundStrategy = yimuRefundStrategy,
         refundDoneTag = yimuRefundDoneTag, partialRefundTag = yimuPartialRefundTag,
     )
+
+    @Synchronized
+    internal fun refundConfig(): YiMuMcpConfig? =
+        if (usesYiMuLedger() && yimuMcpSilentWrite) yimuConfig() else null
+
+    internal fun refundBinding(): String? = try {
+        refundConfig()?.bindingLabel()
+    } catch (_: SecurityException) {
+        null
+    }
 
     /** 默认账本名称 - 新建记录时的默认账本 */
     var defaultBook: String
@@ -707,32 +739,29 @@ object PrefManager {
         set(value) = putBoolean(Setting.FEATURE_AI_AVAILABLE, value)
 
     /** 旧版 Provider 名称（兼容用） */
+    @set:Synchronized
     var apiProvider: String
         get() = getString(Setting.API_PROVIDER, DefaultData.API_PROVIDER)
-        set(value) = putString(Setting.API_PROVIDER, value)
+        set(value) {
+            if (value != apiProvider) invalidate(Setting.API_KEY)
+            putString(Setting.API_PROVIDER, value)
+        }
 
     /** 统一 API Key（与核心 SettingUtils.apiKey 对齐） */
     var apiKey: String
         get() = deviceSecret(Setting.API_KEY)
-        set(value) {
-            putDeviceSecret(Setting.API_KEY, value)
-            App.launch { SettingAPI.set(Setting.API_KEY, value) }
-        }
+        set(value) = putDeviceSecret(Setting.API_KEY, value)
 
     /** 直连 API 地址（与核心 SettingUtils.apiUri 对齐） */
+    @set:Synchronized
     var apiUri: String
         get() = getString(Setting.API_URI, DefaultData.API_URI)
-        set(value) = putString(Setting.API_URI, value)
+        set(value) = endpoint(Setting.API_URI, apiUri, value.trim(), Setting.API_KEY)
 
     /** 直连模型（与核心 SettingUtils.apiModel 对齐） */
     var apiModel: String
         get() = getString(Setting.API_MODEL, DefaultData.API_MODEL)
         set(value) = putString(Setting.API_MODEL, value)
-
-    /** 本地 LLM 模型文件路径（与核心 SettingUtils.aiLocalModelPath 对齐） */
-    var localModelPath: String
-        get() = getString(Setting.AI_LOCAL_MODEL_PATH, "")
-        set(value) = putString(Setting.AI_LOCAL_MODEL_PATH, value)
 
     // -------- 提示词管理 --------
     /** AI账单识别提示词 - 用户自定义的账单识别提示词 */
@@ -807,6 +836,8 @@ object PrefManager {
      *
      * 自动迁移逻辑：如果检测到旧的 host+path 配置，自动合并为 URL
      */
+    @get:Synchronized
+    @set:Synchronized
     var webdavUrl: String
         get() {
             // 先尝试读取新配置
@@ -845,10 +876,11 @@ object PrefManager {
         }
         set(value) {
             val url = value.trim()
-            putString(Setting.WEBDAV_URL, url.takeIf(::validWebDAVUrl).orEmpty())
+            endpoint(Setting.WEBDAV_URL, webdavUrl, url.takeIf(::validWebDAVUrl).orEmpty(), Setting.WEBDAV_PASSWORD)
         }
 
     /** WebDAV 用户名 */
+    @set:Synchronized
     var webdavUser: String
         get() = getString(Setting.WEBDAV_USER, DefaultData.WEBDAV_USER)
         set(value) = putString(Setting.WEBDAV_USER, value)
@@ -900,6 +932,7 @@ object PrefManager {
         get() = getBoolean(Setting.DEBUG_MODE, BuildConfig.DEBUG)
         set(value) {
             putBoolean(Setting.DEBUG_MODE, value)
+            if (!value) App.launchIO { File(autoApp.cacheDir, "images_ocr").deleteRecursively() }
         }
 
     // -------- 后台与保活 --------
@@ -923,16 +956,6 @@ object PrefManager {
     // ===================================================================
 
     // -------- 自动记账相关（内部使用） --------
-    /** 自动记账提示开关 - 是否显示记账成功提示 */
-    var showAutoBillTip: Boolean
-        get() = getBoolean(Setting.SHOW_AUTO_BILL_TIP, DefaultData.SHOW_AUTO_BILL_TIP)
-        set(value) = putBoolean(Setting.SHOW_AUTO_BILL_TIP, value)
-
-    /** 记账提醒开关 - 是否启用记账提醒功能 */
-    var settingRemindBook: Boolean
-        get() = getBoolean(Setting.SETTING_REMIND_BOOK, DefaultData.SETTING_REMIND_BOOK)
-        set(value) = putBoolean(Setting.SETTING_REMIND_BOOK, value)
-
     /** 记住的页面特征（JSON 数组）- 用于 OCR 精准触发 */
     var pageSignatures: String
         get() = getString(Setting.PAGE_SIGNATURES, "[]")
@@ -943,11 +966,6 @@ object PrefManager {
         get() = getString(Setting.LISTENER_APP_LIST, DefaultData.APP_FILTER)
             .split(",").filter { it.isNotEmpty() }.toMutableList()
         set(value) = putString(Setting.LISTENER_APP_LIST, value.joinToString(","))
-
-    /** 主动模式开关 - 是否启用主动引导用户记账 */
-    var featureLeading: Boolean
-        get() = getBoolean(Setting.PROACTIVELY_MODEL, DefaultData.PROACTIVELY_MODEL)
-        set(value) = putBoolean(Setting.PROACTIVELY_MODEL, value)
 
     /** 数据过滤关键字（白名单） - 匹配任一关键词才进入分析流程（每行一个关键词） */
     var dataFilter: String
@@ -967,64 +985,11 @@ object PrefManager {
             .map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
         )
 
-    // -------- 权限设置 --------
-    /** 短信过滤规则 - 用于过滤短信内容的正则表达式或关键词 */
-    var smsFilter: String
-        get() = getString(Setting.SMS_FILTER, DefaultData.SMS_FILTER)
-        set(value) = putString(Setting.SMS_FILTER, value)
-
-    // -------- 同步设置 --------
-    /** 同步类型 - 数据同步方式（如 "webdav", "local", "none"） */
-    var syncType: String
-        get() = getString(Setting.SYNC_TYPE, DefaultData.SYNC_TYPE)
-        set(value) = putString(Setting.SYNC_TYPE, value)
-
-    /** 最后同步时间 - Unix 时间戳 */
-    var lastSyncTime: Long
-        get() = getLong(Setting.LAST_SYNC_TIME, DefaultData.LAST_SYNC_TIME)
-        set(value) = putLong(Setting.LAST_SYNC_TIME, value)
-
+    // -------- 备份时间 --------
     /** 最后备份时间 - Unix 时间戳 */
     var lastBackupTime: Long
         get() = getLong(Setting.LAST_BACKUP_TIME, DefaultData.LAST_BACKUP_TIME)
         set(value) = putLong(Setting.LAST_BACKUP_TIME, value)
-
-    // -------- 同步哈希值 --------
-    /** 资产数据同步哈希值 - 用于检测数据变更 */
-    var hashAsset: String
-        get() = getString(Setting.HASH_ASSET, DefaultData.HASH_ASSET)
-        set(value) = putString(Setting.HASH_ASSET, value)
-
-    /** 账单数据同步哈希值 */
-    var hashBill: String
-        get() = getString(Setting.HASH_BILL, DefaultData.HASH_BILL)
-        set(value) = putString(Setting.HASH_BILL, value)
-
-    /** 账本数据同步哈希值 */
-    var hashBook: String
-        get() = getString(Setting.HASH_BOOK, DefaultData.HASH_BOOK)
-        set(value) = putString(Setting.HASH_BOOK, value)
-
-    /** 分类数据同步哈希值 */
-    var hashCategory: String
-        get() = getString(Setting.HASH_CATEGORY, DefaultData.HASH_CATEGORY)
-        set(value) = putString(Setting.HASH_CATEGORY, value)
-
-    /** 报销单数据同步哈希值 */
-    var hashBaoxiaoBill: String
-        get() = getString(Setting.HASH_BAOXIAO_BILL, DefaultData.HASH_BAOXIAO_BILL)
-        set(value) = putString(Setting.HASH_BAOXIAO_BILL, value)
-
-    // -------- UI设置（其他） --------
-    /** 系统皮肤开关 - 是否跟随系统外观设置 */
-    var useSystemSkin: Boolean
-        get() = getBoolean(Setting.USE_SYSTEM_SKIN, DefaultData.USE_SYSTEM_SKIN)
-        set(value) = putBoolean(Setting.USE_SYSTEM_SKIN, value)
-
-    /** 显示父分类开关 - 分类显示时是否包含父级分类 */
-    var categoryShowParent: Boolean
-        get() = getBoolean(Setting.CATEGORY_SHOW_PARENT, DefaultData.CATEGORY_SHOW_PARENT)
-        set(value) = putBoolean(Setting.CATEGORY_SHOW_PARENT, value)
 
     // -------- 功能模块开关（其他） --------
     /** 忽略资产开关 - 记账时是否忽略资产变动 */
@@ -1070,16 +1035,6 @@ object PrefManager {
         set(value) = putDeviceSecret(Setting.TOKEN, value)
 
     // -------- 更新设置（其他） --------
-    /** 最后检查更新时间 - Unix 时间戳 */
-    var lastUpdateCheckTime: Long
-        get() = getLong(Setting.LAST_UPDATE_CHECK_TIME, DefaultData.LAST_UPDATE_CHECK_TIME)
-        set(value) = putLong(Setting.LAST_UPDATE_CHECK_TIME, value)
-
-    /** 更新类型设置 - 更新检查方式（如 "auto", "manual"） */
-    var checkUpdateType: String
-        get() = getString(Setting.CHECK_UPDATE_TYPE, DefaultData.CHECK_UPDATE_TYPE)
-        set(value) = putString(Setting.CHECK_UPDATE_TYPE, value)
-
     /** 规则版本号 - 当前使用的记账规则版本 */
     var ruleVersion: String
         get() = getString(Setting.RULE_VERSION, DefaultData.RULE_VERSION)
@@ -1091,22 +1046,7 @@ object PrefManager {
         set(value) = putString(Setting.RULE_UPDATE_TIME, value)
 
     // -------- 脚本设置 --------
-    /** 通用脚本内容 - 用户自定义的通用处理脚本 */
-    var jsCommon: String
-        get() = getString(Setting.JS_COMMON, DefaultData.JS_COMMON)
-        set(value) = putString(Setting.JS_COMMON, value)
-
-    /** 分类脚本内容 - 用户自定义的分类处理脚本 */
-    var jsCategory: String
-        get() = getString(Setting.JS_CATEGORY, DefaultData.JS_CATEGORY)
-        set(value) = putString(Setting.JS_CATEGORY, value)
-
     // -------- 其他 --------
-    /** 捐赠时间记录 - 用户捐赠的时间戳或标识 */
-    var donateTime: String
-        get() = getString(Setting.DONATE_TIME, DefaultData.DONATE_TIME)
-        set(value) = putString(Setting.DONATE_TIME, value)
-
     // ======== Canary版本警告设置 ========
     /** 上次警告的Canary版本 - 记录已经显示过警告的版本号 */
     var lastCanaryWarningVersion: String
@@ -1119,13 +1059,18 @@ object PrefManager {
         set(value) = putBoolean("home_privacy_mode", value)
 
     /** Side-channel bill export is opt-in and keeps its credential on device. */
+    var backupEncrypt: Boolean
+        get() = getBoolean("backup_encrypt", false)
+        set(value) = putBoolean("backup_encrypt", value)
+
     var billExportEnabled: Boolean
         get() = getBoolean("bill_export_enabled", false)
         set(value) = putBoolean("bill_export_enabled", value)
 
+    @set:Synchronized
     var billExportUrl: String
         get() = getString("bill_export_url", "")
-        set(value) = putString("bill_export_url", value.trim())
+        set(value) = endpoint("bill_export_url", billExportUrl, value.trim(), Setting.BILL_EXPORT_TOKEN)
 
     var billExportToken: String
         get() = deviceSecret(Setting.BILL_EXPORT_TOKEN)

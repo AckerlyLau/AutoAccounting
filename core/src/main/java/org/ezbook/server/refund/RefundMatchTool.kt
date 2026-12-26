@@ -1,6 +1,11 @@
 package org.ezbook.server.refund
 
 import com.google.gson.JsonParser
+import kotlinx.coroutines.sync.withLock
+import org.ezbook.server.ledger.yimu.LedgerBinding
+import org.ezbook.server.ledger.yimu.YiMuSyncBatch
+import org.ezbook.server.ledger.yimu.ledgerMutation
+import org.ezbook.server.ledger.yimu.sameVersion
 import org.ezbook.server.ai.AiManager
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
@@ -48,6 +53,7 @@ class RefundMatchTool(private val request: suspend (String, String) -> String = 
     }
 
     suspend fun match(bill: BillInfoModel, candidates: List<ExternalBillModel>, config: YiMuMcpConfig): RefundMatchDecision {
+        val binding = config.bindingLabel()
         val ai = runCatchingExceptCancel {
             if (candidates.isEmpty() || !config.refundAiEnabled || !SettingUtils.featureAiAvailable()) return@runCatchingExceptCancel RefundJudgment()
             val secrets = candidates.map { it.remoteId } + listOf(config.token, SettingUtils.apiKey(""))
@@ -55,13 +61,26 @@ class RefundMatchTool(private val request: suspend (String, String) -> String = 
             answer.copy(reason = redact(answer.reason, secrets))
         }.getOrDefault(RefundJudgment())
         val decision = RefundMatchGuard.decide(bill, candidates, ai)
-        val now = System.currentTimeMillis()
-        val id = Db.get().refundMatchDao().insert(RefundMatchModel(
-            localBillId = bill.id, targetRemoteId = decision.matchedCandidate?.remoteId.orEmpty(),
-            matchType = decision.matchType, confidence = decision.confidence, reason = decision.reason,
-            strategy = RefundExecutor.strategy(config), status = "suggested", refundAmount = bill.money,
-            createdAt = now, updatedAt = now,
-        ))
-        return decision.copy(matchId = id)
+        return ledgerMutation.withLock {
+            // AI 可能在另一个连接确认或账单重选后才返回。建议始终是未附着的，
+            // 只有明确采纳并保存时才占用本地退款单的选择。
+            val db = Db.get()
+            val current = LedgerBinding.current()
+            if (config.enabled || current != null) LedgerBinding.requireCurrent(binding)
+            if (YiMuSyncBatch.detached(bill.id)) LedgerBinding.blocked()
+            val target = decision.matchedCandidate
+            if (target != null && db.externalBillDao().find("yimu_mcp", target.remoteId)?.sameVersion(target) != true) {
+                LedgerBinding.blocked()
+            }
+            val proof = selectionProof(current.orEmpty(), target?.selectionFingerprint().orEmpty())
+            val now = System.currentTimeMillis()
+            val id = db.refundMatchDao().insert(RefundMatchModel(
+                targetRemoteId = target?.remoteId.orEmpty(), matchType = decision.matchType,
+                confidence = decision.confidence, reason = proof + decision.reason,
+                strategy = RefundExecutor.strategy(config), status = "suggested", refundAmount = bill.money,
+                createdAt = now, updatedAt = now,
+            ))
+            decision.copy(matchId = id)
+        }
     }
 }

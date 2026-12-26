@@ -112,8 +112,8 @@ class LedgerBillPageTest : AppServerTestBase() {
         compose.onNode(remoteRow).assertExists()
         ledger.reply = """{"success":true,"write_log_id":"w2"}"""
         confirm()
-        await { ledger.tools.size == 4 && compose.onAllNodes(remoteRow).fetchSemanticsNodes().isEmpty() }
-        assertEquals(listOf("query_bills", "delete_bill", "delete_bill", "query_bills"), ledger.tools)
+        await { ledger.tools.size == 6 && compose.onAllNodes(remoteRow).fetchSemanticsNodes().isEmpty() }
+        assertEquals(listOf("query_bills", "query_bills", "delete_bill", "query_bills", "delete_bill", "query_bills"), ledger.tools)
         assertTrue(runBlocking { BillAPI.range().isEmpty() })
     }
 
@@ -134,11 +134,41 @@ class LedgerBillPageTest : AppServerTestBase() {
         await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
         compose.field(BillEditorTags.REMARK).performTextReplacement("changed")
         compose.onNodeWithTag(BillEditorTags.SAVE).performScrollTo().assertIsDisplayed().performClick()
-        await { ledger.tools.size >= 3 }
+        await { ledger.tools.size >= 4 }
         assertTrue("changed" in ledger.updated)
-        assertEquals(listOf("query_bills", "update_bill", "query_bills"), ledger.tools)
+        assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills"), ledger.tools)
         assertTrue(runBlocking { BillAPI.range().isEmpty() })
     }
+
+    private fun editWithDecimalFlag(onList: String, onRead: String, accepted: Boolean) {
+        val row = ledger.rows
+        ledger.rows = row.replace("}]", ",$onList}]")
+        openPage()
+        waitRemote()
+        compose.onNode(remoteRow).performClick()
+        await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
+        ledger.rows = row.replace("}]", ",$onRead}]")
+        compose.field(BillEditorTags.REMARK).performTextReplacement("changed")
+        compose.onNodeWithTag(BillEditorTags.SAVE).performScrollTo().performClick()
+        val failed = app.getString(R.string.yimu_edit_failed)
+        await { ledger.tools.size >= 4 || ShadowToast.getTextOfLatestToast() == failed }
+        if (accepted) {
+            assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills"), ledger.tools)
+            assertTrue("changed" in ledger.updated)
+        } else {
+            assertEquals(listOf("query_bills", "query_bills"), ledger.tools)
+            assertEquals(failed, ShadowToast.getTextOfLatestToast())
+            compose.onNodeWithTag(BillEditorTags.SAVE).assertExists()
+            assertTrue(drive { db.mcpWriteAuditDao().list().isEmpty() })
+        }
+        assertTrue(drive { BillAPI.range().isEmpty() })
+    }
+
+    @Test fun decimalFlagAllowsEquivalentRemoteEdit() =
+        editWithDecimalFlag(""""is_excluded":"1.00"""", """"excluded":1""", accepted = true)
+
+    @Test fun decimalFlagBlocksChangedRemoteEdit() =
+        editWithDecimalFlag(""""is_excluded":"1.00"""", """"is_excluded":0""", accepted = false)
 
     @Test fun recentUsesFreshRemoteRowsAndAlwaysKeepsLocalQueue() {
         cacheLocal()

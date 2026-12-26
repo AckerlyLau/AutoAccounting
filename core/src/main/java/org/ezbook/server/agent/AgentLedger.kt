@@ -1,5 +1,8 @@
 package org.ezbook.server.agent
 
+import org.ezbook.server.ledger.yimu.CacheTotals
+import org.ezbook.server.ledger.yimu.path
+import org.ezbook.server.ledger.yimu.tags
 import com.google.gson.JsonObject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -44,7 +47,7 @@ internal class AgentLedger(
                 online { client ->
                     YiMuSyncBatch.run {
                         val rows = client.queryAllBills(window.query()).checked(window)
-                        db.reconcile(window, rows, evaluator, privacy)
+                        db.reconcile(window, rows, evaluator, privacy, client.binding)
                     }
                 } ?: db.reconcile(window, null, evaluator, privacy)
             }
@@ -76,9 +79,10 @@ internal class AgentLedger(
     }
 
     private suspend fun bills(window: Window, query: BillQuery): String {
-        fun render(rows: List<ExternalBillModel>, page: BillPage? = null): String {
+        fun render(rows: List<ExternalBillModel>, page: BillPage? = null, missing: Int = 0): String {
             val header = obj("source" to if (page == null) "local_cache" else YIMU,
                 "degraded" to (page == null), "period" to window.dates(), "offset" to query.offset)
+            if (missing > 0) header.addProperty("missingRateCount", missing)
             val items = rows.take(query.limit).map { it.details(privacy) }
             return privacy.result(header, mapOf("items" to items)) { emitted ->
                 // 整页已读完时服从服务端游标。因字节或条数截断时，定位原始页中第一笔未输出的账单。
@@ -95,8 +99,11 @@ internal class AgentLedger(
         return online { client ->
             val page = client.queryBills(query, privacy::redact)
             render(page.bills.checked(window).filter(window::includes), page)
-        } ?: render(db.cached(window).asSequence().filter { it.matches(query) }
-            .drop(query.offset).take(query.limit + 1).map { it.row }.toList())
+        } ?: run {
+            val cache = db.cached(window)
+            render(cache.asSequence().filter { !it.missingRate && it.matches(query) }
+                .drop(query.offset).take(query.limit + 1).map { it.row }.toList(), missing = cache.count { it.missingRate })
+        }
     }
 
     private fun statsResult(
@@ -140,10 +147,10 @@ internal class AgentLedger(
                     "amount" to it.amount, "type" to it.type)
             })
             "debts" -> statsResult(q, rows = listDebts(q.book).map {
-                obj("account" to it.account, "type" to it.type, "amount" to it.amount, "remaining" to it.remaining)
+                obj("type" to it.type, "amount" to it.amount, "remaining" to it.remaining)
             })
             "reimbursements" -> statsResult(q, rows = listReimbursements(q.book).map {
-                obj("status" to it.status, "amount" to it.amount, "remark" to it.remark)
+                obj("status" to it.status, "amount" to it.amount)
             })
             "investments" -> statsResult(q, rows = listInvestments(q.book).map {
                 obj("name" to it.name, "balance" to it.balance, "profit" to it.profit)
@@ -152,8 +159,8 @@ internal class AgentLedger(
         }
     }
 
-    private suspend fun counted(window: Window) = db.cached(window).map { it.row }.filter {
-        !it.isExcluded && (it.type in directions || it.type == "refund")
+    private fun CacheTotals.report() = included.totals().apply {
+        if (missing > 0) addProperty("missingRateCount", missing)
     }
 
     private fun List<ExternalBillModel>.totals(): JsonObject {
@@ -167,12 +174,13 @@ internal class AgentLedger(
     private suspend fun cachedStats(q: StatsQuery): String {
         if (q.window == null || q.metric == "budget") return obj("metric" to q.metric, "available" to false,
             "reason" to "yimu_mcp_unavailable", "degraded" to true).toString()
-        val current = counted(q.window)
+        val totals = CacheTotals(db.cached(q.window))
+        val current = totals.included
         val groups = when (q.metric) {
-            "overview" -> return statsResult(q, current.totals(), cached = true)
+            "overview" -> return statsResult(q, totals.report(), cached = true)
             "compare_periods" -> {
-                val previous = counted(checkNotNull(q.comparison))
-                return statsResult(q, obj("current" to current.totals(), "previous" to previous.totals()), cached = true)
+                val previous = CacheTotals(db.cached(checkNotNull(q.comparison)))
+                return statsResult(q, obj("current" to totals.report(), "previous" to previous.report()), cached = true)
             }
             "category_stats" -> current.filter {
                 it.type == q.direction || q.direction == "expense" && it.type == "refund"
@@ -189,7 +197,7 @@ internal class AgentLedger(
                 .groupBy({ it.first }, { it.second })
             else -> invalid("metric")
         }
-        return statsResult(q, rows = groups.map { (name, bills) ->
+        return statsResult(q, data = obj("missingRateCount" to totals.missing), rows = groups.map { (name, bills) ->
             bills.totals().apply {
                 addProperty("name", name)
                 if (q.metric == "category_stats") add("amount", get(q.direction))

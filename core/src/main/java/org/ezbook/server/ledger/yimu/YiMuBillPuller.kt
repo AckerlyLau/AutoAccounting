@@ -50,6 +50,7 @@ class YiMuBillPuller(
     private suspend fun pull(days: Int?): PullResult {
         require(days == null || days in 1..90)
         val started = System.nanoTime()
+        LedgerBinding.ensure(client.binding)
         val state = Db.get().ledgerSyncStateDao()
         val end = now()
         val last = state.get()?.lastBillSyncTime ?: 0
@@ -62,8 +63,12 @@ class YiMuBillPuller(
         // 先校验全部页面，缺少时间的行无法判断归属，不能当作窗口外的旧单跳过。
         if (rows.any { it.remoteId.isBlank() || it.time <= 0 || it.type.isBlank() }) invalidResponse()
         val incoming = rows.filter { it.time in start..end }.distinctBy { it.remoteId }.sortedBy { it.time }
-        val fresh = incoming.mapNotNull { pipeline.process(it, queryStarted) }
-        state.billsSynced(end)
+        val recovery = RefundRecovery(client.binding, queryStarted, incoming)
+        val fresh = incoming.mapNotNull { pipeline.process(it, recovery) }
+        ledgerMutation.withLock {
+            LedgerBinding.requireCurrent(client.binding)
+            state.billsSynced(end)
+        }
         val windowDays = TimeUnit.MILLISECONDS.toDays((end - start - 1).coerceAtLeast(0)) + 1
         return PullResult(fresh, incoming.size).also {
             ServerLog.i("YiMu pullAndReview windowDays=$windowDays windowMs=${end - start} fetched=${rows.size} " +

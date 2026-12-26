@@ -24,9 +24,11 @@ import java.net.SocketTimeoutException
 class WriteSafetyTest : CoreTestBase() {
     private val bill = BillInfoModel(id = 91, type = BillType.Expend, money = 12.0, time = 1700000000000L)
     private fun MockWebServer.config() = YiMuMcpConfig(url("/").toString(), "local", enabled = true)
-    private fun MockWebServer.initAndFail(response: MockResponse) {
+    private fun MockWebServer.initAndFail(response: MockResponse, target: ExternalBillModel? = null) {
         enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":1,"result":{}}"""))
         enqueue(MockResponse().setResponseCode(202))
+        if (target != null) enqueue(MockResponse().setBody(
+            """{"jsonrpc":"2.0","id":2,"result":{"structuredContent":${target.queryResponse()}}}"""))
         enqueue(response)
         // 如果 transport 重放 POST，立即失败而不是等待超时。
         enqueue(MockResponse().setResponseCode(400))
@@ -63,6 +65,7 @@ class WriteSafetyTest : CoreTestBase() {
             MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE),
         )
         for ((i, failure) in failures.withIndex()) MockWebServer().use { server ->
+            server.config().seedBinding()
             server.initAndFail(failure)
             val cfg = server.config()
             val source = bill.copy(id = bill.id + i)
@@ -88,14 +91,16 @@ class WriteSafetyTest : CoreTestBase() {
         val refund = bill.copy(type = BillType.IncomeRefund, extendData = original.remoteId)
         for (failure in listOf(MockResponse().setResponseCode(500), MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))) {
             MockWebServer().use { server ->
-                server.initAndFail(failure)
+                server.config().seedBinding()
+                server.initAndFail(failure, original)
                 val cfg = server.config()
                 repeat(2) {
                     val result = YiMuMcpAPI.executeRefund(refund, cfg) { error("unexpected URI") }
                     assertFalse(result.success)
                 }
-                assertEquals(3, server.requestCount)
+                assertEquals(4, server.requestCount)
                 repeat(2) { server.takeRequest() }
+                assertTrue(server.takeRequest().body.readUtf8().contains("query_bills"))
                 assertTrue(server.takeRequest().body.readUtf8().contains("set_bill_tags"))
                 val match = db.refundMatchDao().byLocalBill(bill.id).first()
                 assertEquals("failed", match.status)

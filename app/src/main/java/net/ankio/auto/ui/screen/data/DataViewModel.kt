@@ -105,6 +105,7 @@ class DataViewModel(
     fun loadApps() { viewModelScope.launch { apps = runCatching { repo.apps() }.getOrDefault(emptyMap()) } }
 
     fun filterApp(pkg: String) { app = pkg; list.reload() }
+    fun clearFilters() { match = null; type = null; list.reload() }
     fun filterType(t: DataType?) { type = t; list.reload() }
     fun filterMatch(m: Boolean?) { match = m; list.reload() }
 

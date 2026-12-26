@@ -45,7 +45,7 @@ interface BillRepository {
     suspend fun grouped(states: List<String>, year: Int?, month: Int?, keyword: String): List<OrderGroup>
     suspend fun ledgerView(states: List<String>, year: Int?, month: Int?, keyword: String) =
         LedgerBillView(grouped(states, year, month, keyword))
-    suspend fun removeRemoteOnly(remoteId: String) { error("No remote ledger") }
+    suspend fun removeRemoteOnly(link: RemoteBillRef) { error("No remote ledger") }
     suspend fun remove(id: Long)
     suspend fun linkedReceipt(id: Long): String? = null
     suspend fun removeLinked(bill: BillInfoModel, receipt: String) { error("No remote bill") }
@@ -72,11 +72,11 @@ interface BillRepository {
             check(PrefManager.usesYiMuLedger())
             AppAdapterManager.deleteLinkedBill(bill, receipt)
         }
-        override suspend fun removeRemoteOnly(remoteId: String) {
+        override suspend fun removeRemoteOnly(link: RemoteBillRef) {
             check(PrefManager.usesYiMuLedger())
-            YiMuMcpAPI.deleteRemoteOnlyBill(PrefManager.yimuConfig(), remoteId)
+            YiMuMcpAPI.deleteRemoteOnlyBill(PrefManager.yimuConfig(), link.remoteId, expected = link)
         }
-        override suspend fun remove(id: Long) { BillAPI.remove(id) }
+        override suspend fun remove(id: Long) { check(BillAPI.removeConfirmed(id)) }
         override suspend fun clear() { BillAPI.clear() }
     }
 }
@@ -145,7 +145,7 @@ class BillViewModel(
     fun closeSearch() { searching = false; keyword = ""; reload() }
     fun search(text: String) { keyword = text; reload(debounce = true) }
 
-    // 编辑器可以原地修改同一对象。重新按当前筛选查询才能重算所属日、顺序和可见性。
+    // 草稿保存后，重新按当前筛选查询才能重算所属日、顺序和可见性。
     fun updated(@Suppress("UNUSED_PARAMETER") bill: BillInfoModel) = reload()
 
     private fun removed(id: Long) {
@@ -200,7 +200,7 @@ class BillViewModel(
         viewModelScope.launch {
             try {
                 when {
-                    link?.remoteOnly == true -> repo.removeRemoteOnly(link.remoteId)
+                    link?.remoteOnly == true -> repo.removeRemoteOnly(link)
                     receipt != null -> repo.removeLinked(link?.localSnapshot ?: bill, receipt)
                     else -> repo.remove(bill.id)
                 }

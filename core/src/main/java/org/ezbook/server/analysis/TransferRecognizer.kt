@@ -83,7 +83,17 @@ object TransferRecognizer {
     }
 
     private fun canPair(current: BillInfoModel, candidate: BillInfoModel): Boolean {
-        if (BillMerger.isUserLocked(candidate)) return false
+        if (BillMerger.isUserLocked(candidate) || !DuplicateDetector.sameLedger(current, candidate) ||
+            current.channel.isBlank() || candidate.channel.isBlank() ||
+            DuplicateDetector.sharesChannel(current.channel, candidate.channel)) return false
+
+        // 收入原始账户在 from，转账中对应的是 to。只比较相同方向，不能把付款卡与收款卡互比。
+        val left = current.copy().also(::normalizeAccountPosition)
+        val right = candidate.copy().also(::normalizeAccountPosition)
+        if (!DuplicateDetector.compatibleAccount(left.accountNameFrom, right.accountNameFrom) ||
+            !DuplicateDetector.compatibleAccount(left.accountNameTo, right.accountNameTo) ||
+            !DuplicateDetector.compatibleAccount(left.rawAccountNameFrom, right.rawAccountNameFrom) ||
+            !DuplicateDetector.compatibleAccount(left.rawAccountNameTo, right.rawAccountNameTo)) return false
         return when (candidate.type) {
             BillType.Transfer -> when (current.type) {
                 BillType.Transfer -> DuplicateDetector.isDuplicate(current, candidate)
@@ -158,6 +168,8 @@ object TransferRecognizer {
             ServerLog.d("规范化收入账户位置：id=${bill.id}")
             bill.accountNameTo = bill.accountNameFrom
             bill.accountNameFrom = ""
+            bill.rawAccountNameTo = bill.rawAccountNameFrom.ifBlank { bill.rawAccountNameTo }
+            bill.rawAccountNameFrom = ""
         }
     }
 }

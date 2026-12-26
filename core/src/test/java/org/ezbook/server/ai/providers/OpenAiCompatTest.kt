@@ -35,7 +35,7 @@ class OpenAiCompatTest : CoreTestBase() {
     @Test
     fun normalizesTrailingV1AndSlash() = runBlocking {
         set(Setting.API_URI, mock.url("/v1/").toString())
-        set(Setting.API_KEY, "sk-1")
+        org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "sk-1" }
         mock.enqueue(ok())
         val p = ai.getProvider("ChatGPT")
         assertEquals("ok", ai.request("s", "u", p).getOrThrow())
@@ -47,7 +47,7 @@ class OpenAiCompatTest : CoreTestBase() {
     @Test
     fun emptyKeySendsNoAuthorizationHeader() = runBlocking {
         set(Setting.API_URI, mock.url("/").toString().trimEnd('/'))
-        set(Setting.API_KEY, "  ")
+        org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "  " }
         mock.enqueue(ok())
         val p = ai.getProvider("ChatGPT")
         assertEquals("ok", ai.request("s", "u", p).getOrThrow())

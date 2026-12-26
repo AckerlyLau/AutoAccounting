@@ -10,6 +10,7 @@ import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
+import org.ezbook.server.ledger.yimu.seedBinding
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
@@ -36,6 +37,7 @@ class AgentLedgerTest : CoreTestBase() {
         db.seedDirectory()
         mcp = FakeYiMuMcpServer()
         config = mcp.config()
+        config.seedBinding()
         tools = AgentToolRegistry(db, RuleChangeValidator(db, DryRunEvaluator(hostJs))) { config }
     }
 
@@ -65,7 +67,7 @@ class AgentLedgerTest : CoreTestBase() {
         val id = db.billInfoDao().insert(BillInfoModel(type = BillType.Expend, state = state, time = time,
             bookName = "日常", money = money, shopName = shop, cateName = category))
         if (target != null) db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = id,
-            action = "add_bill", writeLogId = "not-for-model-$id", remoteBillId = target, undone = undo))
+            action = "add_bill", summary = config.bindingLabel() + "|", writeLogId = "not-for-model-$id", remoteBillId = target, undone = undo))
         return id
     }
 
@@ -246,7 +248,7 @@ class AgentLedgerTest : CoreTestBase() {
         val item = response["items"].asJsonArray.single().asJsonObject
         assertEquals("早餐", item.string("subCategory"))
         assertEquals(true, item.flag("isExcluded"))
-        assertEquals("咖啡 ***", item.string("remark"))
+        assertEquals("***", item.string("remark"))
         assertEquals("***", item.string("account"))
         listOf("Authorization", "hidden", "do-not-show", "https://", "138123", FakeYiMuMcpServer.SECRET)
             .forEach { assertFalse(response.toString().contains(it)) }
@@ -278,7 +280,8 @@ class AgentLedgerTest : CoreTestBase() {
         local("")
         local("drift", shop = "咖啡店")
         local("manual", undo = true)
-        db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = 5000, remoteBillId = "expired", action = "add_bill"))
+        db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = 5000,
+            summary = config.bindingLabel() + "|", writeLogId = "old", remoteBillId = "expired", action = "add_bill"))
         db.externalBillDao().insert(mirror("manual", "pending"))
         db.externalBillDao().insert(mirror("other", "duplicate_suspected"))
         db.externalBillDao().insert(mirror("stale", "pending"))
@@ -549,5 +552,17 @@ class AgentLedgerTest : CoreTestBase() {
             assertFalse(hidden in raw + scan.toString() + logs)
         }
         assertFalse(note in logs)
+    }
+
+    @Test fun switchingConnectionDoesNotReconcileUnrelatedBillsWithMatchingIds() = runBlocking<Unit> {
+        local("same")
+        FakeYiMuMcpServer().use { other ->
+            config = other.config()
+            other.respond = { _, _ -> obj("bills" to listOf(remote("same", amount = 99.0))).toString() }
+            val report = call(RECONCILE, "month" to month)
+            assertFalse(report["yimuOnline"].asBoolean)
+            assertFalse(report.has("drifted") || report.has("missingInYiMu"))
+            assertFalse(other.calls.any { it.first != "query_bills" })
+        }
     }
 }

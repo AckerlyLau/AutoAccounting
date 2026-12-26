@@ -1,5 +1,6 @@
 package net.ankio.auto.utils
 
+import net.ankio.auto.storage.LogPrivacy
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -31,7 +32,7 @@ class ExceptionHandler private constructor(private val context: Context) :
         }
 
 
-        // 崩溃文件只保留异常类型和位置，不收录第三方异常正文。
+        // 记录实际线程与经 LogPrivacy 处理的异常及原因链。
         private fun buildExceptionLog(e: Throwable, label: String = "主线程异常"): String {
             val sb = StringBuilder()
             sb.append("【$label】\n")
@@ -48,19 +49,8 @@ class ExceptionHandler private constructor(private val context: Context) :
                     ).format(Date())
                 }\n\n"
             )
-            collectStackTrace(e, sb)
+            sb.append(LogPrivacy.trace(e))
             return sb.toString()
-        }
-
-        private fun collectStackTrace(e: Throwable, sb: StringBuilder) {
-            val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
-            var current: Throwable? = e
-            while (current != null && seen.add(current)) {
-                if (current !== e) sb.append("Caused by: ")
-                sb.appendLine(current.javaClass.name)
-                current.stackTrace.forEach { sb.appendLine("\tat $it") }
-                current = current.cause
-            }
         }
 
         internal fun prune(context: Context) {
@@ -90,7 +80,7 @@ class ExceptionHandler private constructor(private val context: Context) :
         t: Thread,
         e: Throwable,
     ) {
-        val msg = buildExceptionLog(e, "主线程未捕获异常")
+        val msg = buildExceptionLog(e, "未捕获异常 ${LogPrivacy.clean(t.name)}")
         saveLogToLocal(context, msg)
 
         if (!AppForegroundTracker.isForeground() || AppForegroundTracker.showingError() ||

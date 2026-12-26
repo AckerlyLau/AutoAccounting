@@ -25,9 +25,9 @@ class YiMuLedgerReaderTest : CoreTestBase() {
         "remark" to "edited", "tags" to listOf("tag", "test"), "is_excluded" to true,
     )
     private suspend fun link(id: Long, remote: String = "one") = db.mcpWriteAuditDao().insert(
-        McpWriteAuditModel(localBillId = id, remoteBillId = remote, writeLogId = "L$id", action = "add_bill"))
+        McpWriteAuditModel(summary = LedgerBinding.current() + "|", localBillId = id, remoteBillId = remote, writeLogId = "L$id", action = "add_bill"))
     private fun scenario(action: suspend FakeYiMuMcpServer.(YiMuLedgerReader) -> Unit) = runBlocking {
-        FakeYiMuMcpServer().use { it.action(YiMuLedgerReader(it.config())) }
+        FakeYiMuMcpServer().use { it.config().seedBinding(); it.action(YiMuLedgerReader(it.config())) }
     }
     private val LedgerBillView.rows get() = groups.flatMap { it.bills }
     private suspend fun YiMuLedgerReader.feb(key: String = "") = listGrouped(year = 2024, month = 2, keyword = key)
@@ -151,41 +151,57 @@ class YiMuLedgerReaderTest : CoreTestBase() {
     }
 
     @Test fun pureExpenseAndIncomeUseOnlyTheTargetAndTagDiff() = scenario { reader ->
-        nextToolResponse = args("bills" to listOf(remote("only"))).toString()
+        val current = remote("only")
+        respond = { name, _ -> if (name == "query_bills") args("bills" to listOf(current)).toString() else null }
         val view = reader.feb()
         val bill = view.rows.single()
         val ref = view.remoteLinks.getValue(bill.id)
         assertEquals(0L, BillAPI.put(bill))
-        YiMuMcpAPI.updateRemoteOnlyBill(config(), ref.remoteId, bill.copy(remark = "new", tags = "test,tag"), ref.initialTags)
+        YiMuMcpAPI.updateRemoteOnlyBill(config(), ref.remoteId, bill.copy(remark = "new", tags = "test,tag"), ref.initialTags, ref)
         assertEquals("new", last("update_bill").str("remark"))
-        assertEquals("地铁", last("update_bill").str("sub_category"))
+        assertFalse(last("update_bill").has("sub_category"))
+        current.addProperty("remark", "new")
+        val second = reader.feb().remoteLinks.getValue(bill.id)
         assertEquals("only", last("update_bill").str("id"))
         YiMuMcpAPI.updateRemoteOnlyBill(config(), ref.remoteId, bill.copy(type = BillType.Income,
-            cateName = "工资", tags = "tag,bonus", money = 65.0), ref.initialTags)
+            cateName = "工资", tags = "tag,bonus", money = 65.0), second.initialTags, second)
         assertEquals("income", last("update_bill").str("type"))
         assertEquals(listOf("bonus"), last("set_bill_tags").items("add").map { it.asString })
         assertEquals(listOf("test"), last("set_bill_tags").items("remove").map { it.asString })
-        assertEquals(listOf("query_bills", "update_bill", "update_bill", "set_bill_tags"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills", "query_bills", "update_bill", "set_bill_tags"), calls.map { it.first })
         assertEquals(3, YiMuMcpAPI.audits().size)
         assertTrue(YiMuMcpAPI.audits().all { it.localBillId == 0L && it.remoteBillId == "only" })
         assertTrue(BillAPI.range().isEmpty())
         assertEquals(65.0, db.externalBillDao().find("yimu_mcp","only")!!.money, 0.0)
-        YiMuMcpAPI.deleteRemoteOnlyBill(config(), "only")
+        current.addProperty("amount", 65.0)
+        current.addProperty("type", "income")
+        current.addProperty("category", "工资")
+        current.addProperty("sub_category", "")
+        current.add("tags", args("tags" to listOf("tag","bonus"))["tags"])
+        current.addProperty("remark", bill.remark)
+        YiMuMcpAPI.deleteRemoteOnlyBill(config(), "only", reader.feb().remoteLinks.getValue(bill.id))
         assertEquals("only", last("delete_bill").str("id"))
         assertEquals(0, db.externalBillDao().count())
     }
 
-    @Test fun refusalKeepsMirrorAndExplicitAbsenceClearsOnlyTheTarget() = scenario { _ ->
+    @Test fun refusalKeepsMirrorAndExplicitAbsenceClearsOnlyTheTarget() = scenario { reader ->
+        var target = "delete"
+        var failure = "permission denied"
+        respond = { name, _ -> if (name == "query_bills") args("bills" to listOf(remote(target))).toString()
+            else args("success" to false, "message" to failure).toString() }
         val dao = db.externalBillDao()
         listOf("edit", "delete", "other").forEach { dao.insert(ExternalBillModel(source = "yimu_mcp", remoteId = it)) }
-        nextToolResponse = """{"success":false,"message":"permission denied"}"""
-        assertTrue(runCatching { YiMuMcpAPI.deleteRemoteOnlyBill(config(), "delete") }.isFailure)
+        val delete = reader.feb().remoteLinks.values.single()
+        assertTrue(runCatching { YiMuMcpAPI.deleteRemoteOnlyBill(config(), "delete", delete) }.isFailure)
         assertEquals(3, dao.count())
-        nextToolResponse = """{"success":false,"message":"原账单已删除"}"""
-        val error = runCatching { YiMuMcpAPI.updateRemoteOnlyBill(config(), "edit", local.copy(id = -50), emptyList()) }
+        target = "edit"
+        failure = "原账单已删除"
+        val edit = reader.feb().remoteLinks.values.single()
+        val error = runCatching { YiMuMcpAPI.updateRemoteOnlyBill(config(), "edit", local.copy(id = -50), edit.initialTags, edit) }
         assertEquals(McpException.ToolFailure.NOT_FOUND, (error.exceptionOrNull() as McpException).toolFailure)
-        nextToolResponse = """{"success":false,"message":"bill not found"}"""
-        YiMuMcpAPI.deleteRemoteOnlyBill(config(), "delete")
+        target = "delete"
+        failure = "bill not found"
+        YiMuMcpAPI.deleteRemoteOnlyBill(config(), "delete", delete)
         assertEquals("other", dao.list().single().remoteId)
         assertTrue(BillAPI.range().isEmpty())
     }
@@ -203,11 +219,12 @@ class YiMuLedgerReaderTest : CoreTestBase() {
         }
     }
 
-    @Test fun deletingRemoteOnlyAfterEvictionClosesAllAndOnlyItsReceipts() = scenario {
+    @Test fun deletingRemoteOnlyAfterEvictionClosesAllAndOnlyItsReceipts() = scenario { reader ->
+        respond = { name, _ -> if (name == "query_bills") args("bills" to listOf(remote("gone"))).toString() else null }
         link(700, "gone")
         link(800, "survivor")
-        db.mcpWriteAuditDao().insert(McpWriteAuditModel(action = "update_bill", remoteBillId = "gone", writeLogId = "Z"))
-        YiMuMcpAPI.deleteRemoteOnlyBill(config(), "gone")
+        db.mcpWriteAuditDao().insert(McpWriteAuditModel(summary = config().bindingLabel() + "|", action = "update_bill", remoteBillId = "gone", writeLogId = "Z"))
+        YiMuMcpAPI.deleteRemoteOnlyBill(config(), "gone", reader.feb().remoteLinks.values.single())
         val rows = db.mcpWriteAuditDao().list()
         assertTrue(rows.filter { it.remoteBillId == "gone" }.all { it.undone })
         assertNotNull(YiMuMcpAPI.activeWrite(800))

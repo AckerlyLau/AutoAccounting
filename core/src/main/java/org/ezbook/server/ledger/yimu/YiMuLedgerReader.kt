@@ -28,6 +28,8 @@ data class RemoteBillRef(
     val writeLogId: String? = null,
     val type: String = "",
     internal val remoteSnapshot: ExternalBillModel? = null,
+    internal val binding: String = "",
+    internal val mirrorAtRead: ExternalBillModel? = null,
 )
 
 data class LedgerBillView(
@@ -76,7 +78,26 @@ class YiMuLedgerReader private constructor(private val connection: () -> YiMuMcp
             }
         }.getOrElse {
             warn("list", it)
-            local(true)
+            val links = mutableMapOf<Long, RemoteBillRef>()
+            val bills = Db.get().offlineRows(start.startMillis(), end.plusDays(1).startMillis() - 1).mapNotNull { cached ->
+                val row = cached.row
+                val context = cached.context
+                val bill = if (row.source.isBlank() && (cached.adjustmentTarget.isEmpty() || cached.missingRate) ||
+                    context != null && context.state != BillState.Synced) {
+                    context ?: return@mapNotNull null
+                } else {
+                    // 缓存不提供发包所需的原始在线指纹。绝不将纯镜像当作本地可插入的新行。
+                    val tags = row.tags()
+                    row.display(context, tags).also {
+                        if (row.source.isNotBlank() || row.remoteId.isNotBlank()) {
+                            links[it.id] = RemoteBillRef(row.remoteId, tags, context == null, context, type = row.type)
+                        }
+                    }
+                }
+                bill.takeIf { it.state.name in filter && it.matches(keyword) }
+            }
+            LedgerBillView(bills.groupBy { localDate(it.time).toString() }
+                .map { (date, list) -> OrderGroup(date, list) }, links, degraded = true)
         }
     }
 
@@ -84,17 +105,22 @@ class YiMuLedgerReader private constructor(private val connection: () -> YiMuMcp
         rows: List<ExternalBillModel>, filter: List<String>, period: YearMonth?, keyword: String,
     ): LedgerBillView {
         val db = Db.get()
-        val (contexts, pending) = ledgerMutation.withLock {
+        val (contexts, pending, mirrors) = ledgerMutation.withLock {
             if (rows.any { YiMuSyncBatch.stale(it.remoteId) }) invalidResponse()
             db.withTransaction {
-                val linked = rows.map { it.remoteId }.chunked(500).flatMap { db.mcpWriteAuditDao().contexts(it) }
+                val active = LedgerBinding.current()
+                if (active != null && active != connection().binding) LedgerBinding.blocked()
+                val ids = rows.map { it.remoteId }.chunked(500)
+                val linked = if (active == null) emptyMap() else ids.flatMap { db.mcpWriteAuditDao().contexts(it) }
                     .distinctBy { it.local.id }.distinctBy { it.remoteBillId }.associateBy { it.remoteBillId }
                 val queue = if (filter.none { it == "Edited" || it == "Wait2Edit" }) emptyList()
                 else db.billInfoDao().pendingBetween(
                     period?.atDay(1)?.startMillis() ?: 0L,
                     period?.plusMonths(1)?.atDay(1)?.startMillis() ?: Long.MAX_VALUE,
                 ).filter { it.state.name in filter }
-                linked to queue
+                val mirrors = if (active == null) emptyMap() else ids.flatMap { db.externalBillDao().findRemote(it) }
+                    .associateBy { it.remoteId }
+                Triple(linked, queue, mirrors)
             }
         }
         val links = mutableMapOf<Long, RemoteBillRef>()
@@ -107,7 +133,8 @@ class YiMuLedgerReader private constructor(private val connection: () -> YiMuMcp
             val tags = row.tagNames()
             val display = row.display(original, tags)
             if (!display.matches(keyword)) continue
-            links[display.id] = RemoteBillRef(row.remoteId, tags, original == null, original, context?.writeLogId, row.type, row)
+            links[display.id] = RemoteBillRef(row.remoteId, tags, original == null, original,
+                context?.writeLogId, row.type, row, connection().binding, mirrors[row.remoteId])
             bills.add(display)
         }
         val groups = bills.sortedByDescending { it.time }.groupBy { localDate(it.time).toString() }
@@ -123,7 +150,8 @@ class YiMuLedgerReader private constructor(private val connection: () -> YiMuMcp
             mapOf("income" to summary.income, "expense" to summary.expense)
         }.getOrElse {
             warn("overview", it)
-            BillAPI.getMonthlyStats(year, month) ?: mapOf("income" to 0.0, "expense" to 0.0)
+            val period = YearMonth.of(year, month)
+            CacheTotals(Db.get().offlineRows(period.atDay(1).startMillis(), period.plusMonths(1).atDay(1).startMillis() - 1)).monthly()
         }
     }
 

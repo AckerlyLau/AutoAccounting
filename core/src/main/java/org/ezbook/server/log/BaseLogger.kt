@@ -16,7 +16,6 @@
 package org.ezbook.server.log
 
 import android.util.Log
-import kotlinx.coroutines.runBlocking
 import org.ezbook.server.constant.LogLevel
 import org.ezbook.server.db.model.LogModel
 
@@ -29,14 +28,16 @@ abstract class BaseLogger : ILogger {
             val className = element.className
             className != BaseLogger::class.java.name &&
                     className != ILogger.defaultImplName &&
-                    !ILogger::class.java.isAssignableFrom(Class.forName(className))
+                    !runCatching {
+                        ILogger::class.java.isAssignableFrom(Class.forName(className, false, javaClass.classLoader))
+                    }.getOrDefault(false)
         }
 
 
     var extendLoggerPrinter: ((String) -> Unit)? = null
 
     override fun d(msg: String, tr: Throwable?) =
-        if (isDebugMode()) log(LogLevel.DEBUG, msg, tr) else Unit
+        log(LogLevel.DEBUG, msg, tr)
 
     override fun i(msg: String, tr: Throwable?) = log(LogLevel.INFO, msg, tr)
 
@@ -45,11 +46,13 @@ abstract class BaseLogger : ILogger {
     override fun e(msg: String, tr: Throwable?) = log(LogLevel.ERROR, msg, tr)
 
     fun log(priority: LogLevel, msg: String, tr: Throwable? = null) {
+        val debug = isDebugMode()
+        if (priority == LogLevel.DEBUG && !debug) return
         var className = defaultClassName
         var file = ""
         var line = -1
 
-        if (priority == LogLevel.ERROR || priority == LogLevel.FATAL || isDebugMode()) {
+        if (priority == LogLevel.ERROR || priority == LogLevel.FATAL || debug) {
             val caller = callerData
             className = caller?.className?.substringAfterLast('.')?.substringBefore('$') ?: "ServerLog"
             file = caller?.fileName ?: ""

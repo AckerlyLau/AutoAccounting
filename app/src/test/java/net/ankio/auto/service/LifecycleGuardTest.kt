@@ -64,7 +64,26 @@ class LifecycleGuardTest : AppServerTestBase() {
     class Interpreter {
         companion object { val events = mutableListOf<String>() }
         @Implementation fun __constructor__(assets: AssetManager, model: TapBuiltinModel) = Unit
+        @Implementation fun getAvailable() = true
         @Implementation fun close() { events.add("close") }
+    }
+
+    @Implements(value = TapTfClassifier::class, isInAndroidSdk = false)
+    class MissingModel {
+        @Implementation fun __constructor__(assets: AssetManager, model: TapBuiltinModel) = Unit
+        @Implementation fun getAvailable() = false
+        @Implementation fun close() = Unit
+    }
+
+    @Test @Config(shadows = [MissingModel::class])
+    fun noSensorRegistrationWhenInterpreterIsUnavailable() {
+        val manager = shadowOf(app.getSystemService(SensorManager::class.java))
+        manager.addSensor(ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER))
+        val detector = TapBackDetector(app, TapBuiltinModel.SAMSUNG_REGI, sensorLooper = Looper.getMainLooper()) {}
+        detector.start()
+        assertFalse(detector.isStarted())
+        assertTrue(manager.listeners.isEmpty())
+        detector.stop()
     }
 
     @Test @Config(shadows = [Interpreter::class])

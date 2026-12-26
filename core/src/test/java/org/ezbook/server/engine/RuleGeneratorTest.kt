@@ -86,4 +86,30 @@ class RuleGeneratorTest : CoreTestBase() {
         assertEquals("ok", printable(value("JSString", "ok")))
         assertEquals("[object Object]", printable(value("JSObject", Any())))
     }
+
+    @Test fun onlyIdentifiersAreInterpolatedAndRuleLookingNamesStayQuoted() = runBlocking<Unit> {
+        for (identifier in listOf("R_custom", "wrong();", "let", "bad-name", "1rule", "ok_2")) {
+            db.ruleDao().insert(RuleModel().apply {
+                app = "example"
+                type = "NOTICE"
+                creator = "user"
+                systemRuleName = identifier
+                name = "rule_531"
+                js = "/* $identifier */"
+            })
+        }
+        val script = RuleGenerator.data("example", DataType.NOTICE)
+        assertTrue(script.contains("""{"name":"rule_531","obj":R_custom}"""))
+        assertTrue(script.indexOf("/* ok_2 */") < script.indexOf("/* R_custom */"))
+        for (invalid in listOf("wrong();", "let", "bad-name", "1rule")) assertFalse(script.contains("/* $invalid */"))
+    }
+
+    @Test fun jsBudgetUsesElapsedTimeAndTheParentJob() {
+        val job = kotlinx.coroutines.Job()
+        val budget = JsBudget(job, 100)
+        assertFalse(budget.interrupted(2_999_999_999))
+        assertTrue(budget.interrupted(3_000_000_100))
+        job.cancel()
+        assertTrue(budget.interrupted(101))
+    }
 }

@@ -21,8 +21,16 @@ import androidx.room.Query
 import androidx.room.Update
 import org.ezbook.server.db.model.RuleModel
 
+/** 云规则重排和保留开关只需读取这些字段，事务内无需再读全部脚本。 */
+data class SystemRuleSlot(
+    val id: Int, val systemRuleName: String, val name: String, val app: String, val type: String, val enabled: Boolean,
+)
+
 @Dao
 interface RuleDao {
+    @Query("SELECT id,systemRuleName,name,app,type,enabled FROM RuleModel WHERE creator='system' ORDER BY id DESC")
+    suspend fun systemSlots(): List<SystemRuleSlot>
+
 
     @Query(
         """
@@ -46,19 +54,19 @@ interface RuleDao {
     ): List<RuleModel>
 
     //查询所有启用的规则，用于JS执行
-    @Query("SELECT * FROM RuleModel WHERE app = :app AND type = :type AND enabled = 1")
+    @Query("SELECT * FROM RuleModel WHERE app = :app AND type = :type AND enabled = 1 ORDER BY id DESC")
     suspend fun loadAllEnabled(app: String, type: String): List<RuleModel>
 
     //查询所有禁用的规则，用于命中即丢弃的场景
-    @Query("SELECT * FROM RuleModel WHERE app = :app AND type = :type AND enabled = 0")
+    @Query("SELECT * FROM RuleModel WHERE app = :app AND type = :type AND enabled = 0 ORDER BY id DESC")
     suspend fun loadAllDisabled(app: String, type: String): List<RuleModel>
 
     //按创建者查询所有启用的规则（系统/用户），用于JS执行
-    @Query("SELECT * FROM RuleModel WHERE app = :app AND type = :type AND enabled = 1 AND creator = :creator")
+    @Query("SELECT * FROM RuleModel WHERE app = :app AND type = :type AND enabled = 1 AND creator = :creator ORDER BY id DESC")
     suspend fun loadAllEnabledByCreator(app: String, type: String, creator: String): List<RuleModel>
 
     //按创建者查询所有禁用的规则（系统/用户），用于命中即丢弃的场景
-    @Query("SELECT * FROM RuleModel WHERE app = :app AND type = :type AND enabled = 0 AND creator = :creator")
+    @Query("SELECT * FROM RuleModel WHERE app = :app AND type = :type AND enabled = 0 AND creator = :creator ORDER BY id DESC")
     suspend fun loadAllDisabledByCreator(
         app: String,
         type: String,
@@ -70,28 +78,26 @@ interface RuleDao {
     suspend fun insert(rule: RuleModel): Long
 
     @Update
-    suspend fun update(rule: RuleModel)
+    suspend fun update(rule: RuleModel): Int
 
     // 批量更新所有规则的自动记账标记（全局开关切换时使用）
     @Query("UPDATE RuleModel SET autoRecord = :autoRecord")
     suspend fun updateAllAutoRecord(autoRecord: Boolean)
 
     @Query("DELETE FROM RuleModel WHERE id = :id")
-    suspend fun delete(id: Int)
+    suspend fun delete(id: Int): Int
 
     @Query("SELECT app FROM RuleModel")
     suspend fun queryApps(): List<String>
 
-    @Query("SELECT * FROM RuleModel WHERE creator = 'system'")
+    @Query("SELECT * FROM RuleModel WHERE creator = 'system' ORDER BY id DESC")
     suspend fun loadAllSystem(): List<RuleModel>
 
 
-    @Query("SELECT * FROM RuleModel WHERE app = :app AND type = :type AND name = :name limit 1")
-    suspend fun query(type: String, app: String, name: String): RuleModel?
+    @Query("SELECT * FROM RuleModel WHERE app = :app AND type = :type AND name = :name AND creator=:creator ORDER BY id DESC limit 1")
+    suspend fun query(type: String, app: String, name: String, creator: String): RuleModel?
 
-    @Query("SELECT * FROM RuleModel WHERE name = :name AND creator = 'system' limit 1")
+    @Query("SELECT * FROM RuleModel WHERE name = :name AND creator = 'system' ORDER BY id DESC limit 1")
     suspend fun loadSystemRule(name: String): RuleModel?
 
-    @Query("DELETE FROM RuleModel WHERE creator = 'system' AND updateAt < :time")
-    suspend fun deleteSystemRule(time: Long)
 }

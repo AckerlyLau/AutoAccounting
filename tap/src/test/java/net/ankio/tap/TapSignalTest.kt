@@ -137,8 +137,8 @@ class TapSignalTest {
             p.updateData(4, 0f, 0f, 0f, t + 500, dtNs)
             t += dtNs
         }
-        assertFalse(SensorEventProcessor.az.mean.isNaN())
-        assertTrue("尖峰应被识别为主峰", SensorEventProcessor.hasMajorPeak || SensorEventProcessor.timestamp > 0)
+        assertFalse(p.az.mean.isNaN())
+        assertTrue("尖峰应被识别为主峰", p.hasMajorPeak || p.timestamp > 0)
     }
 
     @Test fun bothPipelinesResynchronizeAfterDozeAndClockReset() {

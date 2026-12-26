@@ -2,6 +2,7 @@ package org.ezbook.server.ledger.yimu
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import org.ezbook.server.db.model.ExternalBillModel
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -30,6 +31,8 @@ internal class FakeYiMuMcpServer : Closeable {
     val maxConcurrent = AtomicInteger()
     private val current = AtomicInteger()
     @Volatile var respond: ((String, JsonObject) -> String?)? = null
+    // 旧退款夹具可分别指定权威原单和下一次写入的回执，不让回读提前消费写入故障。
+    @Volatile var refundOrigin: ExternalBillModel? = null
     var nextToolResponse: String? = null
     var rejectUndo = false
     var brokenCatalog = false
@@ -69,7 +72,16 @@ internal class FakeYiMuMcpServer : Closeable {
                         calls.add(name to arguments)
                         val error = (rejectUndo && name == "undo_write") || (brokenCatalog && name == "list_tags") ||
                             (failWrite && name == "add_bill")
-                        val data = if (error) "已手动修改拒绝撤销 Bearer $SECRET" else nextToolResponse?.also { nextToolResponse = null } ?: respond?.invoke(name, arguments) ?: response(name, arguments)
+                        val original = refundOrigin?.takeIf {
+                            name == "query_bills" && arguments["ids"]?.asJsonArray?.singleOrNull()?.asString == it.remoteId
+                        }
+                        val data = when {
+                            original != null -> original.queryResponse()
+                            error -> args("message" to if (name == "undo_write") "账单已手动修改，拒绝撤销" else "拒绝写入",
+                                "remark" to "已手动修改拒绝撤销 Bearer $SECRET").toString()
+                            else -> nextToolResponse?.also { nextToolResponse = null } ?: respond?.invoke(name, arguments)
+                                ?: response(name, arguments)
+                        }
                         args("isError" to error, "content" to listOf(args("type" to "text", "text" to data)))
                     }
                     else -> return MockResponse().setResponseCode(400)
@@ -119,9 +131,9 @@ internal class FakeYiMuMcpServer : Closeable {
             val n = count.incrementAndGet()
             current.decrementAndGet()
             args("write_log_id" to "L$n",
-                "bill_id" to if (name == "set_bill_tags") null else params.str("id").ifBlank { "R$n" },
+                "bill_id" to if (name == "set_bill_tags" || name == "add_bills") null else params.str("id").ifBlank { "R$n" },
                 "bill_ids" to when (name) {
-                    "add_bills" -> listOf("B1", "B2")
+                    "add_bills" -> params.items("bills").indices.map { "B${it + 1}" }
                     "set_bill_tags" -> params["ids"]
                     else -> null
                 },
@@ -130,3 +142,15 @@ internal class FakeYiMuMcpServer : Closeable {
         }
     }
 }
+
+/** 导入已知来源的测试夹具。生产换绑必须使用已确认配置，不能按模拟账单编号反推。 */
+internal suspend fun YiMuMcpConfig.seedBinding() {
+    org.ezbook.server.db.Db.get().settingDao().set(LedgerBinding.KEY, bindingLabel())
+}
+
+internal fun ExternalBillModel.queryResponse() = args("bills" to listOf(args(
+    "bill_id" to remoteId, "book" to bookName, "category" to category, "sub_category" to subCategory,
+    "amount" to money, "fee" to fee, "refunded_amount" to refundedAmount, "type" to type, "time" to time,
+    "account" to account, "to_account" to toAccount, "is_excluded" to isExcluded, "is_reimburse" to isReimburse,
+    "tags" to tagNames(), "remark" to remark,
+))).toString()

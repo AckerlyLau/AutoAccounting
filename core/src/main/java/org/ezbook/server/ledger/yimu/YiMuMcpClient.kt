@@ -1,5 +1,6 @@
 package org.ezbook.server.ledger.yimu
 
+import androidx.room.withTransaction
 import org.ezbook.server.log.ServerLog
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -19,7 +20,8 @@ class YiMuMcpClient private constructor(
     private val http: McpHttpClient,
     isCurrent: (suspend () -> Boolean)?,
     filter: ReceiptIdFilter? = null,
-) : YiMuWrites(http, isCurrent, filter) {
+    prepareRefund: (suspend () -> Long)? = null,
+) : YiMuWrites(http, isCurrent, filter, prepareRefund) {
     constructor(http: McpHttpClient) : this(http, null)
 
     /** 复用连接和会话，核对回调只绑定本次同步，不修改共享客户端。 */
@@ -28,6 +30,9 @@ class YiMuMcpClient private constructor(
 
     internal fun forSync(isCurrent: (suspend () -> Boolean)?, filter: ReceiptIdFilter) =
         YiMuMcpClient(http, isCurrent, filter)
+
+    internal fun forRefund(isCurrent: (suspend () -> Boolean)?, filter: ReceiptIdFilter, prepare: suspend () -> Long) =
+        YiMuMcpClient(http, isCurrent, filter, prepare)
 
     constructor(config: YiMuMcpConfig) : this(McpHttpClient(config.endpoint, config.token, config.loopbackOnly))
 
@@ -49,42 +54,65 @@ class YiMuMcpClient private constructor(
             "writeLogId=${id(result.writeLogId)}")
     }
 
-    /** 更新回执落地后再提交标签差集。第二步若失败，镜像仍反映已生效字段和原有标签。 */
+    /** 不能以不同步的缓存、重复 ID、空集合或无关目标代替用户打开编辑器时的快照。 */
+    internal suspend fun recheck(original: ExternalBillModel): ExternalBillModel {
+        val current = readOne(original.remoteId)
+        if (!original.sameVersion(current)) conflict()
+        return current
+    }
+
+    private fun conflict(): Nothing = throw McpException(McpException.Kind.AUDIT, "一木账单已变更，请刷新后重新编辑")
+
+    internal suspend fun readOne(id: String): ExternalBillModel {
+        val page = queryBills(BillQuery(ids = listOf(id), includeExcluded = true))
+        return page.bills.singleOrNull()?.takeIf {
+            !page.truncated && it.remoteId == id && it.type.isNotBlank() && it.time > 0
+        } ?: conflict()
+    }
+
+    /** 只发送本次变化的字段。未知标签需在线读取，不能把丢失快照理解为没有标签。 */
     internal suspend fun updateLinkedBill(
         remoteId: String, localId: Long, input: BillInput, assetEnabled: Boolean,
-        initialTags: List<String>? = null,
+        original: ExternalBillModel? = null,
     ): WriteResult {
+        LedgerBinding.requireCurrent(binding)
         val db = Db.get()
-        val dao = db.externalBillDao()
-        val old = dao.find("yimu_mcp", remoteId)
-        val previousTags = initialTags ?: old?.tagNames() ?: db.mcpWriteAuditDao().activeForBill(localId)
-            .firstNotNullOfOrNull { audit ->
-                val after = AuditSnapshot.open(audit.afterJson, audit.writeLogId, audit.remoteBillId, before = false)
-                after?.takeIf { it.field("tags") != null }?.bill()?.tagNames()
-            }.orEmpty()
+        val cached = db.externalBillDao().find("yimu_mcp", remoteId)
+        val receipts = db.mcpWriteAuditDao().activeForBill(localId)
+            .filter { it.boundTo(binding) && it.remoteBillId == remoteId }
+        // 即使旧审计仍有标签，它也不能证明当前金额、账户和分类。镜像丢失时只用权威回读。
+        val old = original ?: cached ?: readOne(remoteId)
+        val previousTags = old.tagNames()
         val tags = input.tags.toSet()
         val add = tags - previousTags.toSet()
         val remove = previousTags.toSet() - tags
-        val type = input.type.takeIf { (initialTags != null || it != old?.type) && input.category.isNotBlank() }
+        val type = input.type.takeIf { it != old.type && input.category.isNotBlank() }
         val patch = BillPatch(
-            type = type, category = input.category, subCategory = input.subCategory,
-            amount = input.amount, time = input.time, remark = input.remark, book = input.book,
-            account = input.account.takeIf { assetEnabled || it.isNotBlank() }, excluded = input.excluded,
+            type = type, category = input.category.takeIf { type != null || it != old.category },
+            subCategory = input.subCategory.takeIf { it != old.subCategory },
+            amount = input.amount.takeIf { it != old.money },
+            time = input.time.takeIf { minute(it) != minute(old.time) },
+            remark = input.remark.takeIf { it != old.remark },
+            book = input.book.takeIf { it != old.bookName },
+            account = input.account.takeIf { (assetEnabled || it.isNotBlank()) && it != old.account },
+            excluded = input.excluded.takeIf { it != old.isExcluded },
         )
         val mirror = input.params().bill().copy(
-            id = old?.id ?: 0L, remoteId = remoteId,
-            origin = if (localId > 0) "self_written" else old?.origin ?: "external_auto",
-            reviewState = old?.reviewState ?: "none", suggestedPatchJson = old?.suggestedPatchJson.orEmpty(),
-            account = patch.account ?: old?.account.orEmpty(), tagsJson = McpJsonRpc.gson.toJson(previousTags),
-            isExcluded = input.excluded, isReimburse = old?.isReimburse ?: false,
-            refundedAmount = old?.refundedAmount ?: 0.0, fee = old?.fee ?: 0.0,
+            id = cached?.id ?: 0L, remoteId = remoteId, type = input.type, subCategory = input.subCategory,
+            origin = if (localId > 0) "self_written" else cached?.origin ?: "external_auto",
+            reviewState = cached?.reviewState ?: "none", suggestedPatchJson = cached?.suggestedPatchJson.orEmpty(),
+            account = patch.account ?: old.account, tagsJson = McpJsonRpc.gson.toJson(previousTags),
+            isExcluded = input.excluded, isReimburse = old.isReimburse,
+            refundedAmount = old.refundedAmount, fee = old.fee,
         ).withFingerprint()
-        val update = updateBill(remoteId, patch, localId, mirror)
-        if (add.isEmpty() && remove.isEmpty()) return update
+        val update = if (patch != BillPatch()) updateBill(remoteId, patch, localId, mirror, old) else null
+        if (add.isEmpty() && remove.isEmpty()) {
+            return update ?: WriteResult(receipts.firstOrNull()?.writeLogId.orEmpty(), remoteId, "", "", "", listOf(remoteId))
+        }
         // 标签或权限不存在不意味着原账单已删除，只有 update_bill 本身的 NOT_FOUND 才可解绑。
         return try {
             setBillTags(listOf(remoteId), add.toList(), remove.toList(), true, localId,
-                mirror.copy(tagsJson = McpJsonRpc.gson.toJson(tags)))
+                mirror.copy(tagsJson = McpJsonRpc.gson.toJson(tags)), mirror)
         } catch (e: McpException) {
             if (e.toolFailure != McpException.ToolFailure.NOT_FOUND) throw e
             throw McpException(McpException.Kind.TOOL, "标签修改失败，请核对后重试")
@@ -102,11 +130,18 @@ class YiMuMcpClient private constructor(
     internal fun restoreCapabilities(json: String): LedgerCapabilities? {
         val saved = JsonParser.parseString(json).asJsonObject
         // v23 早期记录仅有能力字段，下一次显式探测会补充连接标识。
-        if (saved.has("connectionId") && saved["connectionId"].asString != http.connectionId) return null
+        if (saved["connectionId"]?.asString != http.connectionId) return null
         return McpJsonRpc.gson.fromJson(saved, LedgerCapabilities::class.java)
     }
 
-    suspend fun probeCapabilities(): LedgerCapabilities {
+    internal suspend fun cacheCapabilities() {
+        val saved = McpJsonRpc.gson.toJsonTree(requireNotNull(capabilities)).asJsonObject.apply {
+            addProperty("connectionId", http.connectionId)
+        }
+        Db.get().ledgerSyncStateDao().saveCapabilities(saved.toString(), System.currentTimeMillis())
+    }
+
+    suspend fun probeCapabilities(persist: Boolean = true): LedgerCapabilities {
         http.initialize()
         val tools = http.listTools().map { it.name }.toSet()
         val caps = LedgerCapabilities(
@@ -116,11 +151,13 @@ class YiMuMcpClient private constructor(
             supportsRefundUpdate = "update_bill" in tools && "set_bill_tags" in tools,
             supportsUriFallback = true,
         )
-        val saved = McpJsonRpc.gson.toJsonTree(caps).asJsonObject.apply {
-            addProperty("connectionId", http.connectionId)
-        }
-        Db.get().ledgerSyncStateDao().saveCapabilities(saved.toString(), System.currentTimeMillis())
         capabilities = caps
+        if (persist) {
+            Db.get().withTransaction {
+                LedgerBinding.ensure(binding)
+                cacheCapabilities()
+            }
+        }
         ServerLog.i("YiMu probeCapabilities tools=${tools.size} catalog=${caps.supportsCatalogSync} " +
             "query=${caps.supportsBillQuery} write=${caps.supportsSilentWrite} refund=${caps.supportsRefundUpdate}")
         return caps
@@ -181,14 +218,15 @@ class YiMuMcpClient private constructor(
 
     /** 助手可在逗号分词前检查原始文本，不改变普通查账、镜像或写入使用的字段。 */
     internal suspend fun queryBills(query: BillQuery, protectTags: (String) -> String): BillPage = with(query) {
-        val pagination = BillPagination()
+        val exact = !ids.isNullOrEmpty()
+        val pagination = BillPagination(exact)
         val data = http.callChecked("query_bills", args(
             "month" to month?.toString(), "start_date" to startDate?.toString(), "end_date" to endDate?.toString(),
             "book" to book, "type" to type, "category" to category, "tag" to tag, "account" to account,
             "keyword" to keyword, "min_amount" to minAmount, "max_amount" to maxAmount, "ids" to ids,
             "include_excluded" to includeExcluded, "sort" to sort, "limit" to limit, "offset" to offset,
         ), inspectEnvelope = pagination::inspect)
-        val bills = data.items("bills").map { it.bill(it.requiredMoney("amount", "money"), protectTags) }
+        val bills = data.items("bills").map { it.queryBill(exact, protectTags) }
         pagination.page(bills, offset)
     }
 
@@ -302,12 +340,25 @@ class YiMuMcpClient private constructor(
 }
 
 /** 分页只读取响应包装层，绝不从账单正文、标签和备注推断完整性。 */
-private class BillPagination {
+private class BillPagination(private val exact: Boolean) {
     private var more: Boolean? = null
     private var cursor: Int? = null
     private var total: Int? = null
 
-    fun inspect(envelope: JsonObject) = read(envelope, depth = 0)
+    private var rows: JsonElement? = null
+
+    fun inspect(envelope: JsonObject) {
+        if (exact) {
+            // 同一信封不能同时声明两份不同的账单集合。只检查与 items("bills") 相同的结果层。
+            for (key in listOf("bills", "items", "list", "data", "records")) {
+                val value = envelope[key]?.takeUnless { it.isJsonNull } ?: continue
+                if (key == "data" && value.isJsonObject) continue
+                if (!value.isJsonArray || rows != null && rows != value) invalidResponse()
+                rows = value
+            }
+        }
+        read(envelope, depth = 0)
+    }
 
     private fun read(fields: JsonObject, depth: Int) {
         if (depth >= 12) invalidResponse()
@@ -350,3 +401,12 @@ private class BillPagination {
         return BillPage(bills, true, next, expected)
     }
 }
+
+
+/** fingerprint 用于导入判重，不含分类、标签等编辑字段。版本核对必须包含这些字段。 */
+internal fun ExternalBillModel.sameVersion(other: ExternalBillModel): Boolean =
+    remoteId == other.remoteId && type == other.type && time == other.time && money == other.money &&
+        bookName == other.bookName && category == other.category && subCategory == other.subCategory &&
+        account == other.account && toAccount == other.toAccount && remark == other.remark &&
+        fee == other.fee && isExcluded == other.isExcluded && isReimburse == other.isReimburse &&
+        refundedAmount == other.refundedAmount && tagNames().toSet() == other.tagNames().toSet()

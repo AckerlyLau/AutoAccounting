@@ -1,5 +1,11 @@
 package org.ezbook.server.agent
 
+import org.ezbook.server.ledger.yimu.localRow
+import org.ezbook.server.ledger.yimu.LedgerBinding
+import org.ezbook.server.db.model.baseAmountOrNull
+import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.ledger.yimu.links
+import org.ezbook.server.ledger.yimu.path
 import androidx.room.withTransaction
 import com.google.gson.JsonObject
 import kotlinx.coroutines.currentCoroutineContext
@@ -22,9 +28,16 @@ private data class Snapshot(
     val reviews: Map<String, ExternalBillModel>,
 )
 
-private suspend fun AppDatabase.snapshot(window: Window, online: List<ExternalBillModel>?): Snapshot =
+private suspend fun AppDatabase.snapshot(window: Window, online: List<ExternalBillModel>?, binding: String?): Snapshot =
     ledgerMutation.withLock {
         withTransaction {
+            if (online != null) {
+                // 无来源证明的旧账本只能作本地缓存，禁止拿相同的数字 ID 拼接到新连接。
+                val active = LedgerBinding.current()
+                if (active != null && active != binding ||
+                    active == null && (mcpWriteAuditDao().hasAny() || externalBillDao().hasMcp())
+                ) invalidResponse()
+            }
             val book = window.period.book
             val local = billInfoDao().getBillsByTimeRange(window.start, window.end)
                 .filter { book == null || it.bookName == book }
@@ -50,20 +63,32 @@ private fun ExternalBillModel.uncategorized() =
 
 private fun ExternalBillModel.example(local: BillInfoModel? = null) = obj(
     "time" to minute(time), "amount" to money, "type" to type, "book" to bookName,
-    "category" to path(), "remark" to remark, "shopName" to local?.shopName, "shopItem" to local?.shopItem,
+    "category" to path(), "shopName" to local?.shopName, "shopItem" to local?.shopItem,
 )
 
 /** 每组仅保留少量样本，计数覆盖完整窗口。取数失败时不生成任何依赖远端缺失的结论。 */
 internal suspend fun AppDatabase.reconcile(
     window: Window, returned: List<ExternalBillModel>?, evaluator: DryRunEvaluator, privacy: AgentPrivacy,
+    binding: String? = null,
 ): String {
     // 有些服务端返回的范围更宽。只巡检范围内的账单，但已返回的编号仍能证明原单存在。
     val online = returned?.filter(window::includes)
-    val snapshot = snapshot(window, online)
+    val snapshot = snapshot(window, online, binding)
+    val base = SettingUtils.baseCurrency()
+    fun BillInfoModel.localExample() = localRow().example(this).also { item ->
+        val amount = baseAmountOrNull(base)
+        if (amount != null) item.addProperty("amount", amount)
+        else {
+            item.remove("amount")
+            item.addProperty("missingRate", true)
+        }
+    }
     val byLocal = snapshot.links.groupBy { it.localBillId }
     val linked = snapshot.links.map { it.remoteBillId }.toSet()
     val remote = returned.orEmpty().associateBy { it.remoteId }
     val summary = JsonObject()
+    val missingRateCount = snapshot.local.count { it.baseAmountOrNull(base) == null }
+    if (missingRateCount > 0) summary.addProperty("missingRateCount", missingRateCount)
     val groups = linkedMapOf<String, List<JsonObject>>()
     var truncated = false
     fun <T> report(name: String, rows: List<T>, describe: (T) -> JsonObject) {
@@ -74,7 +99,7 @@ internal suspend fun AppDatabase.reconcile(
     fun unconfirmed(b: BillInfoModel) = byLocal[b.id].orEmpty().any { it.remoteBillId.isBlank() }
     val unsynced = snapshot.local.filter { it.state != BillState.Synced || unconfirmed(it) }
     report("unsyncedLocal", unsynced) { bill ->
-        bill.localRow().example(bill).apply {
+        bill.localExample().apply {
             addProperty("state", bill.state.name)
             addProperty("hasUnconfirmedAdd", unconfirmed(bill))
         }
@@ -90,7 +115,10 @@ internal suspend fun AppDatabase.reconcile(
     if (online == null) {
         val uncategorized = cached(window).filter { it.row.uncategorized() && it.row.type in directions }
         report("misclassifiedCandidates", uncategorized) {
-            it.row.example(it.context).apply { addProperty("reason", "uncategorized") }
+            it.row.example(it.context).apply {
+                if (it.missingRate) remove("amount")
+                addProperty("reason", "uncategorized")
+            }
         }
     } else {
         // 仅把有明确目标的已同步父单列为待核对。过期的识别上下文不能把已关联的一木账单变成自记账单。
@@ -99,15 +127,15 @@ internal suspend fun AppDatabase.reconcile(
             bill.state == BillState.Synced && !unconfirmed(bill) && targets.isNotEmpty() &&
                 targets.none { it.remoteBillId in remote }
         }
-        report("missingInYiMu", missing) { it.localRow().example(it) }
+        report("missingInYiMu", missing) { it.localExample() }
         val drifted = online.mapNotNull { row ->
             val local = snapshot.contexts[row.remoteId] ?: return@mapNotNull null
-            val before = local.localRow()
-            if (before.money != row.money || before.path() != row.path()) local to row else null
+            val amount = local.baseAmountOrNull(base)
+            if (amount != null && amount != row.money || local.localRow().path() != row.path()) local to row else null
         }
         report("drifted", drifted) { (local, row) ->
             row.example(local).apply {
-                addProperty("localAmount", local.money)
+                local.baseAmountOrNull(base)?.let { addProperty("localAmount", it) }
                 addProperty("localCategory", local.cateName)
             }
         }

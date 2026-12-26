@@ -7,6 +7,7 @@ import net.lingala.zip4j.model.enums.EncryptionMethod
 import java.io.File
 
 object ZipUtils {
+    class WrongPassword : java.io.IOException("Wrong recovery code")
 
     /**
      * 压缩目录或文件，支持可选密码
@@ -58,9 +59,16 @@ object ZipUtils {
         try {
             ZipFile(zipFilePath).use { zip ->
                 check(zip.isValidZipFile && zip.fileHeaders.isNotEmpty())
+                val paths = mutableSetOf<String>()
+                for (header in zip.fileHeaders) {
+                    val path = header.fileName.removeSuffix("/")
+                    require(path.isNotBlank() && '\\' !in path && paths.add(path))
+                    require(path.split('/').none { it.isEmpty() || it == "." || it == ".." })
+                    require((header.externalFileAttributes?.getOrNull(3)?.toInt() ?: 0) and 0xf0 != 0xa0)
+                }
                 if (zip.isEncrypted) {
                     val key = password ?: if (zip.comment == BackupKey.ARCHIVE_TAG) BackupKey.current() else null
-                    check(!key.isNullOrEmpty())
+                    if (key.isNullOrEmpty()) throw WrongPassword()
                     zip.setPassword(key.toCharArray())
                 }
                 zip.extractAll(desDirectory)
@@ -68,7 +76,11 @@ object ZipUtils {
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: WrongPassword) {
+            throw e
+        } catch (e: Exception) {
+            if (e is net.lingala.zip4j.exception.ZipException &&
+                e.type == net.lingala.zip4j.exception.ZipException.Type.WRONG_PASSWORD) throw WrongPassword()
             throw java.io.IOException("Archive extraction failed")
         }
     }

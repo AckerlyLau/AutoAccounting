@@ -3,6 +3,12 @@ package net.ankio.auto.http.api
 import org.ezbook.server.log.ServerLog
 import androidx.room.withTransaction
 import org.ezbook.server.ledger.yimu.RemoteBillRef
+import org.ezbook.server.ledger.yimu.LedgerBinding
+import org.ezbook.server.ledger.yimu.boundTo
+import org.ezbook.server.ledger.yimu.sameVersion
+import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.projectAmount
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -35,9 +41,16 @@ import org.ezbook.server.refund.RefundCandidateFinder
 import org.ezbook.server.refund.RefundExecutor
 import org.ezbook.server.refund.RefundMatchTool
 import org.ezbook.server.refund.writeIds
+import org.ezbook.server.refund.forDisplay
+import org.ezbook.server.refund.saveSelection
+import org.ezbook.server.refund.hasSelection
+import org.ezbook.server.refund.selectionFingerprint
+import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 object YiMuMcpAPI {
+    fun resetForTest() = YiMuConnection.resetForTest()
+
     suspend fun pullAndReview(config: YiMuMcpConfig, days: Int? = null) = call(config) {
         YiMuBillPuller(it, YiMuReviewPipeline(it, config.reviewMode)).pullAndReview(days)
     }
@@ -51,15 +64,41 @@ object YiMuMcpAPI {
         YiMuReviewPipeline(it).resolveDuplicateDeleteRemote(id)
     }
 
-    suspend fun refundCandidates(bill: BillInfoModel, config: YiMuMcpConfig) =
-        RefundCandidateFinder(runCatchingExceptCancel { YiMuConnection.client(config) }.getOrNull()).find(bill)
+    suspend fun refundCandidates(bill: BillInfoModel, config: YiMuMcpConfig): List<ExternalBillModel> {
+        if (!config.enabled) return emptyList()
+        return RefundCandidateFinder(YiMuConnection.client(config)).find(bill)
+    }
 
-    suspend fun matchRefund(bill: BillInfoModel, config: YiMuMcpConfig) =
+    suspend fun matchRefund(bill: BillInfoModel, config: YiMuMcpConfig) = YiMuSyncBatch.run {
         RefundMatchTool().match(bill, refundCandidates(bill, config), config)
+    }
+
+    fun refundFingerprint(row: ExternalBillModel): String = row.selectionFingerprint()
+
+    /** 只接受选取候选时捕获的连接和版本。不得从保存时的配置或同编号镜像补领。 */
+    suspend fun saveRefundDraft(
+        bill: BillInfoModel, matchId: Long, selectionBinding: String, selectionFingerprint: String = "",
+    ): Long {
+        val draft = BillAPI.snapshot(bill)
+        return ledgerMutation.withLock {
+            BillAPI.putChecked(draft) { id ->
+                saveSelection(draft.copy(id = id), matchId, selectionBinding, selectionFingerprint)
+            }.also { if (it > 0) YiMuSyncBatch.invalidate(it) }
+        }
+    }
 
     suspend fun attachRefundSuggestion(matchId: Long, bill: BillInfoModel) {
-        if (matchId > 0 && bill.id > 0 && bill.extendData.isNotBlank()) {
-            Db.get().refundMatchDao().attachSuggestion(matchId, bill.id, bill.extendData, bill.money)
+        if (matchId <= 0 || bill.id <= 0 || bill.extendData.isBlank()) return
+        ledgerMutation.withLock {
+            val db = Db.get()
+            db.withTransaction {
+                // 兼容旧版未附着建议。不能用此入口替换已经隔离或已落账的选择。
+                val dao = db.refundMatchDao()
+                val row = dao.byId(matchId) ?: return@withTransaction
+                if (row.hasSelection || dao.byLocalBill(bill.id).isNotEmpty() ||
+                    db.mcpWriteAuditDao().activeForBill(bill.id).isNotEmpty()) return@withTransaction
+                dao.attachSuggestion(matchId, bill.id, bill.extendData, bill.money)
+            }
         }
     }
 
@@ -72,6 +111,8 @@ object YiMuMcpAPI {
     suspend fun activeWrite(localBillId: Long) = McpAuditService.activeWrite(localBillId)
     suspend fun hasUnconfirmedAdd(localBillId: Long) =
         localBillId > 0 && Db.get().mcpWriteAuditDao().hasUnconfirmedAdd(localBillId)
+
+    suspend fun dismiss(row: McpWriteAuditModel) = McpAuditService.dismiss(row.writeLogId, row)
 
     suspend fun dismiss(writeLogId: String) = McpAuditService.dismiss(writeLogId)
 
@@ -92,13 +133,14 @@ object YiMuMcpAPI {
             if (expected.id != bill.id || expected != db.billInfoDao().queryId(bill.id) ||
                 expected.state != BillState.Synced) return@withTransaction 0L
             val link = McpAuditService.linkedBill(bill.id, forUpdate = true)
-            if (link == null || link.remoteBillId != ref.remoteId || link.writeLogId != ref.writeLogId) {
+            if (link == null || !link.boundTo(ref.binding) || link.remoteBillId != ref.remoteId || link.writeLogId != ref.writeLogId) {
                 return@withTransaction 0L
             }
             // 一木中手工变更过的标签才是本次编辑的差集基准。普通浏览不创建镜像。
             ref.remoteSnapshot?.let { row ->
                 val dao = db.externalBillDao()
                 val old = dao.find("yimu_mcp", row.remoteId)
+                if (old != ref.mirrorAtRead && (old == null || !row.sameVersion(old))) return@withTransaction 0L
                 dao.upsert(row.copy(
                     origin = "self_written", refundedAmount = maxOf(old?.refundedAmount ?: 0.0, row.refundedAmount),
                     reviewState = old?.reviewState ?: "none", suggestedPatchJson = old?.suggestedPatchJson.orEmpty(),
@@ -106,44 +148,59 @@ object YiMuMcpAPI {
             }
             db.billInfoDao().update(BillAPI.snapshot(bill))
             bill.id
-        }.also { if (it > 0) BillExportSignal.notifyCommitted() }
+        }.also {
+            if (it > 0) {
+                YiMuSyncBatch.mirrorChanged(ref.remoteId)
+                BillExportSignal.notifyCommitted()
+            }
+        }
     }
 
     /** 展示 ID 永不进入写入协议、审计的本地 ID 或本地账单表。 */
     suspend fun updateRemoteOnlyBill(
         config: YiMuMcpConfig, remoteId: String, editedBill: BillInfoModel, initialTags: List<String>,
-    ) = remoteOnly(config, remoteId, deleting = false) { client ->
+        expected: RemoteBillRef? = null,
+    ) = remoteOnly(config, remoteId, expected, deleting = false) { client, original ->
         require(editedBill.id <= 0 && editedBill.type in listOf(BillType.Expend, BillType.Income))
-        client.updateLinkedBill(remoteId, 0L, BillAPI.snapshot(editedBill).asInput(splitIncome = true),
-            assetEnabled = true, initialTags = initialTags)
+        require(original.type in listOf("expense", "income") && initialTags.toSet() == expected?.initialTags?.toSet())
+        val input = BillAPI.snapshot(editedBill).asInput(splitIncome = true)
+        client.updateLinkedBill(remoteId, 0L, input.copy(amount = requireNotNull(projectAmount(editedBill.money, editedBill.currency, SettingUtils.baseCurrency()))),
+            assetEnabled = true, original = original)
     }
 
-    suspend fun deleteRemoteOnlyBill(config: YiMuMcpConfig, remoteId: String) =
-        remoteOnly(config, remoteId, deleting = true) { it.deleteBill(remoteId) }
+    suspend fun deleteRemoteOnlyBill(config: YiMuMcpConfig, remoteId: String, expected: RemoteBillRef? = null) =
+        remoteOnly(config, remoteId, expected, deleting = true) { client, _ -> client.deleteBill(remoteId) }
 
     private suspend fun remoteOnly(
-        config: YiMuMcpConfig, remoteId: String, deleting: Boolean, write: suspend (YiMuMcpClient) -> Unit,
+        config: YiMuMcpConfig, remoteId: String, expected: RemoteBillRef?, deleting: Boolean,
+        write: suspend (YiMuMcpClient, org.ezbook.server.db.model.ExternalBillModel) -> Unit,
     ) = call(config) { client ->
-        require(remoteId.isNotBlank())
         ledgerMutation.withLock {
             val db = Db.get()
-            // 等待写锁期间可能已经建立本地关联或开始退款，不能绕过关联账单的版本检查。
-            if (db.mcpWriteAuditDao().contexts(listOf(remoteId)).isNotEmpty() ||
+            val snapshot = expected?.remoteSnapshot
+            if (snapshot == null || !expected.remoteOnly || expected.binding != client.binding ||
+                remoteId.isBlank() || remoteId != snapshot.remoteId || expected.remoteId != remoteId ||
+                db.mcpWriteAuditDao().contexts(listOf(remoteId)).isNotEmpty() ||
                 db.refundMatchDao().hasActiveLink(0L, remoteId)) {
                 throw McpException(McpException.Kind.AUDIT, "账单关联已变更，请刷新后重试")
             }
-            withContext(NonCancellable) {
-                try {
-                    write(client)
-                } catch (e: McpException) {
-                    if (e.toolFailure != McpException.ToolFailure.NOT_FOUND) throw e
-                    if (!deleting) {
-                        McpAuditService.remoteGone(0L, remoteId)
-                        throw e
-                    }
-                }
-                if (deleting) McpAuditService.remoteGone(0L, remoteId)
+            LedgerBinding.ensure(client.binding)
+            // 远端可能短暂返回刚写入前的旧版本。即使回读仍旧，另一编辑器更新过的镜像也不能被覆盖。
+            val mirror = db.externalBillDao().find("yimu_mcp", remoteId)
+            if (mirror != expected.mirrorAtRead && (mirror == null || !snapshot.sameVersion(mirror))) {
+                throw McpException(McpException.Kind.AUDIT, "一木账单已变更，请刷新后重新编辑")
             }
+            try {
+                val current = client.recheck(snapshot)
+                write(client, current)
+            } catch (e: McpException) {
+                if (e.toolFailure != McpException.ToolFailure.NOT_FOUND) throw e
+                if (!deleting) {
+                    withContext(NonCancellable) { McpAuditService.remoteGone(0L, remoteId) }
+                    throw e
+                }
+            }
+            if (deleting) withContext(NonCancellable) { McpAuditService.remoteGone(0L, remoteId) }
         }
     }
 
@@ -158,14 +215,32 @@ object YiMuMcpAPI {
         RefundExecutor(config).undoRefundMatch(matchId)
     }
 
-    suspend fun refundMatches(limit: Int = 100, offset: Int = 0) = Db.get().refundMatchDao().list(limit, offset)
-    suspend fun refundWrites() = Db.get().refundMatchDao().withWrites()
+    suspend fun refundMatches(limit: Int = 100, offset: Int = 0) = Db.get().refundMatchDao().list(limit, offset).map { it.forDisplay() }
+    suspend fun refundWrites() = Db.get().refundMatchDao().withWrites().map { it.forDisplay() }
 
     fun parseConfig(text: String) = YiMuMcpConfigParser.parse(text)
 
-    suspend fun probe(config: YiMuMcpConfig): LedgerCapabilities = call(config, reconnect = true) {
-        it.ping()
-        it.probeCapabilities()
+    /** 试连不替换已保存配置的会话，也不写能力、绑定、游标或失败状态。 */
+    suspend fun probe(config: YiMuMcpConfig): LedgerCapabilities = probeOnly(config).second
+
+    private suspend fun probeOnly(config: YiMuMcpConfig): Pair<YiMuMcpClient, LedgerCapabilities> {
+        val client = try { YiMuMcpClient(config) } catch (_: SecurityException) {
+            throw McpException(McpException.Kind.AUTH, "请检查一木 MCP 地址及回环限制")
+        }
+        try {
+            client.ping()
+            return client to client.probeCapabilities(persist = false)
+        } catch (failure: McpException) {
+            ServerLog.w("YiMuMcpAPI.call failed ${failure.diagnostic()}")
+            throw failure
+        }
+    }
+
+    suspend fun confirmBinding(config: YiMuMcpConfig): LedgerCapabilities {
+        val (client, caps) = probeOnly(config)
+        LedgerBinding.confirm(client)
+        YiMuConnection.install(config, client)
+        return caps
     }
 
     suspend fun syncCatalog(config: YiMuMcpConfig) = call(config) { YiMuCatalogSyncer(it).sync() }
@@ -173,13 +248,16 @@ object YiMuMcpAPI {
     suspend fun importFile(input: InputStream) = YiMuFileImporter.importFile(input)
     suspend fun audits(page: Int = 1, pageSize: Int = 50) = McpAuditService.list(page, pageSize)
     suspend fun undo(config: YiMuMcpConfig, id: String) = undo(config, listOf(id))
-    suspend fun undo(config: YiMuMcpConfig, ids: List<String>) = call(config) { client ->
+    suspend fun undo(config: YiMuMcpConfig, ids: List<String>) = undo(config, ids, null)
+    suspend fun undo(config: YiMuMcpConfig, row: McpWriteAuditModel) = undo(config, listOf(row.writeLogId), row)
+
+    private suspend fun undo(config: YiMuMcpConfig, ids: List<String>, row: McpWriteAuditModel?) = call(config) { client ->
         ledgerMutation.withLock {
             // 关联退款走专用入口，避免撤销单步后本地可退余额仍为旧值。
-            if (refundWrites().any { match -> match.status != "undone" && match.writeIds().any { it in ids } }) {
+            if (refundWrites().any { match -> match.status !in setOf("undone", "isolated") && match.writeIds().any { it in ids } }) {
                 throw McpException(McpException.Kind.TOOL, "请从退款记录撤销整笔退款")
             }
-            McpAuditService(client).undo(ids)
+            McpAuditService(client).undo(ids, row)
         }
     }
 
@@ -197,7 +275,11 @@ object YiMuMcpAPI {
         }
         ServerLog.w("YiMuMcpAPI.call failed ${safe.diagnostic()}")
         runCatchingExceptCancel {
-            Db.get().ledgerSyncStateDao().recordFailure(safe.message.orEmpty(), System.currentTimeMillis())
+            Db.get().withTransaction {
+                if (LedgerBinding.current() == config.bindingLabel()) {
+                    Db.get().ledgerSyncStateDao().recordFailure(safe.message.orEmpty(), System.currentTimeMillis())
+                }
+            }
         }
         throw safe
     }

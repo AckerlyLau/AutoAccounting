@@ -30,6 +30,7 @@ object DataManagementPrefs {
 
     interface Effects {
         fun showRecoveryCode()
+        fun prepareRecovery(code: String) = Unit
         fun backupLocal()
         fun restoreLocal()
         fun pickBackupFolder()
@@ -44,6 +45,7 @@ object DataManagementPrefs {
 
     fun store(): PrefStore = TablePrefStore(
         bools = mapOf(
+            "backup_encrypt" to ({ PrefManager.backupEncrypt } to { v: Boolean -> PrefManager.backupEncrypt = v }),
             "auto_backup" to ({ PrefManager.autoBackup } to { v: Boolean -> PrefManager.autoBackup = v }),
             "setting_use_webdav" to ({ PrefManager.useWebdav } to { v: Boolean -> PrefManager.useWebdav = v }),
             "bill_export_enabled" to ({ PrefManager.billExportEnabled } to { v: Boolean -> PrefManager.billExportEnabled = v }),
@@ -107,10 +109,17 @@ object DataManagementPrefs {
                     fx::testExport, { exportOn() && !fx.exportTesting }),
             )),
             PrefSection(R.string.setting_category_auto_backup, listOf(
+                SwitchPref("backup_encrypt", R.drawable.ic_lock, R.string.backup_encrypt, R.string.backup_key_info,
+                    { store.bool("backup_encrypt") }, {
+                        store.setBool("backup_encrypt", it)
+                        if (it) fx.showRecoveryCode()
+                    }),
                 click("showBackupKey", R.drawable.ic_lock, R.string.backup_key_show, R.string.backup_key_info, fx::showRecoveryCode),
                 TextPref("importBackupKey", R.drawable.ic_lock, R.string.backup_key_import,
                     summary = { it.getString(R.string.backup_key_import_info) },
-                    get = { "" }, set = BackupKey::useOnce, password = true),
+                    get = { "" }, set = { input ->
+                        BackupKey.valid(input).also { valid -> fx.prepareRecovery(if (valid) input.trim() else "") }
+                    }, password = true),
                 SwitchPref("auto_backup", R.drawable.setting2_icon_backup, R.string.setting_auto_backup, R.string.setting_auto_backup_summary,
                     { store.bool("auto_backup") }, { store.setBool("auto_backup", it) }),
                 TextPref("setting_backup_keep_count", R.drawable.setting2_icon_backup, R.string.setting_backup_keep_count,

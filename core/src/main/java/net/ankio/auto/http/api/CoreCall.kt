@@ -11,7 +11,7 @@ internal suspend inline fun <T> coreCall(
     crossinline block: suspend () -> T
 ): T = withContext(Dispatchers.IO) {
     runCatchingExceptCancel { block() }.getOrElse {
-        ClientLogger.e("Core operation failed", it)
+        ClientLogger.e("Core operation failed (${it.javaClass.simpleName})")
         fallback
     }
 }

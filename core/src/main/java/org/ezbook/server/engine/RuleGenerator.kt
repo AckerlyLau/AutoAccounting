@@ -15,17 +15,24 @@
 
 package org.ezbook.server.engine
 
-import com.google.gson.JsonArray
-import com.google.gson.JsonObject
+import com.google.gson.Gson
 import org.ezbook.server.constant.DataType
-import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.Db
+import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.settings.SettingUtils
 
 /**
  * 从 Room 读取启用的规则并组装兼容云规则的脚本
  */
 object RuleGenerator {
+    private val identifier = Regex("[a-zA-Z_$][a-zA-Z0-9_$]*")
+    private val keywords = ("await break case catch class const continue debugger default delete do else enum " +
+        "export extends false finally for function if import in instanceof let new null return static super " +
+        "switch this throw true try typeof var void while with yield implements interface package private " +
+        "protected public").split(' ').toSet()
+
+    internal fun validIdentifier(name: String) = identifier.matches(name) && name !in keywords
+
     // 生成 hook的 js代码
     // creator: "system" 生成系统规则，"user" 生成用户规则；为兼容旧接口，默认使用启用规则（保持原行为）
     suspend fun data(app: String, type: DataType, creator: String? = null): String {
@@ -54,7 +61,8 @@ object RuleGenerator {
         scope: RuleScope
     ): String {
         val rules = loadRules(app, type, creator, scope)
-        return buildRuleJs(rules)
+        if (rules.isEmpty()) return ""
+        return buildRuleJs(SettingUtils.jsCommon(), rules)
     }
 
     /**
@@ -65,7 +73,7 @@ object RuleGenerator {
         type: DataType,
         creator: String?,
         scope: RuleScope
-    ): List<org.ezbook.server.db.model.RuleModel> {
+    ): List<RuleModel> {
         return when (scope) {
             RuleScope.Enabled -> when (creator) {
                 "system" -> Db.get().ruleDao().loadAllEnabledByCreator(app, type.name, "system")
@@ -84,27 +92,15 @@ object RuleGenerator {
     /**
      * 将规则列表拼装为可执行的 JS。
      */
-    private suspend fun buildRuleJs(rules: List<org.ezbook.server.db.model.RuleModel>): String {
-        if (rules.isEmpty()) return ""
-        val js = StringBuilder()
-
-        //注入common.js
-        val commonJs = SettingUtils.jsCommon()
-
-        js.appendLine(commonJs)
-        // 注入规则
-        val jsonArray = JsonArray()
-
-        rules.forEach { rule ->
-            val jsonObject = JsonObject()
-            jsonObject.addProperty("name", rule.name)
-            jsonObject.addProperty("obj", rule.systemRuleName)
+    internal fun buildRuleJs(commonJs: String, rules: List<RuleModel>): String {
+        val valid = rules.filter { validIdentifier(it.systemRuleName) }
+        if (valid.isEmpty()) return ""
+        val js = StringBuilder().appendLine(commonJs)
+        val gson = Gson()
+        val rulesStr = valid.joinToString(",", "[", "]") { rule ->
             js.appendLine(rule.js)
-            jsonArray.add(jsonObject)
+            """{"name":${gson.toJson(rule.name)},"obj":${rule.systemRuleName}}"""
         }
-
-        val rulesStr = jsonArray.toString().replace(Regex("\"(rule_\\d+)\""), "$1")
-        // 注入检测逻辑
         js.append("\n")
         //基础的js
         js.append(
@@ -143,13 +139,12 @@ object RuleGenerator {
         return js.toString()
     }
 
-    suspend fun category(): String {
-        val categoryCustom = Db.get().categoryRuleDao().loadEnabled().joinToString("\n") {
-            "try {\n${it.js}\n} catch (e) {}"
-        }
-        val category = SettingUtils.jsCategory()
-        //注入common.js
-        val commonJs = SettingUtils.jsCommon()
+    suspend fun category(): String = buildCategoryJs(
+        SettingUtils.jsCommon(), SettingUtils.jsCategory(), Db.get().categoryRuleDao().loadEnabled().map { it.js }
+    )
+
+    internal fun buildCategoryJs(commonJs: String, category: String, custom: List<String>): String {
+        val categoryCustom = custom.joinToString("\n") { "try {\n$it\n} catch (e) {}" }
         return """
             var window = JSON.parse(data);
             $commonJs

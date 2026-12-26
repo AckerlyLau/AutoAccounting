@@ -149,10 +149,10 @@ class BillService(
         withContext(Dispatchers.IO) {
             val dataType = runCatchingExceptCancel { DataType.valueOf(analysisParams.type) }
                 .getOrElse {
-                    ServerLog.w("Invalid data type: ${analysisParams.type}")
+                    ServerLog.w("Invalid data type")
                     return@withContext ResultModel<BillResultModel>(
                         400,
-                        "Type exception: ${analysisParams.type}",
+                        "Invalid data type",
                         null
                     )
                 }
@@ -176,7 +176,7 @@ class BillService(
                     time = System.currentTimeMillis()
                     image = analysisParams.image  // 必须在 insert 前设置，否则入库时 image 为空
                     id = Db.get().dataDao().insert(this)
-                    ServerLog.d("AppData saved: id=$id, app=$app, type=$type")
+                    ServerLog.d("AppData saved: id=$id, type=$type")
                 }
             } else null
 
@@ -225,32 +225,23 @@ class BillService(
             billInfo.rawAccountNameFrom = billInfo.accountNameFrom
             billInfo.rawAccountNameTo = billInfo.accountNameTo
             // 设置资产映射
-            AssetsMap().setAssetsMap(billInfo)
+            AssetsMap().setAssetsMap(billInfo, createPlaceholders = !analysisParams.fromAppData)
             // 先根据已有的信息进行分类
             categorize(billInfo, dataType)
             if (billInfo.remark.isEmpty()) {
                 billInfo.remark = BillManager.getRemark(billInfo, context)
             }
+            if (analysisParams.fromAppData) {
+                return@withContext ResultModel.ok(BillResultModel(billInfo, null))
+            }
+
             // 🔒 关键区间：账单入库+去重+分类+保存+拉起悬浮窗全流程串行执行
             // 防止并发竞态：确保账单处理的完整生命周期严格按序执行，避免悬浮窗乱序
             val parent = deduplicationMutex.withLock {
-                // 如果不是来自应用数据，则保存到数据库（保存前统一金额 2 位小数）
-                if (!analysisParams.fromAppData) {
-                    billInfo.money = billInfo.money.roundAmount()
-                    billInfo.fee = billInfo.fee.roundAmount()
-                    billInfo.id = db.billInfoDao().insert(billInfo)
-                    ServerLog.d("Bill saved: id=${billInfo.id}")
-                }
-
-                // 对账单类型进行检查，这里如果没有开启资产管理，是没有转账类型的
-
-                // 自动去重处理（来自App的数据跳过去重）
-                val parentBill = if (analysisParams.fromAppData) {
-                    null
-                } else {
-                    // 在同一事务中选取并更新父单，避免并发编辑插入锁定检查和合并之间。
-                    db.withTransaction { BillManager.groupBillInfo(billInfo) }
-                }
+                billInfo.money = billInfo.money.roundAmount()
+                billInfo.fee = billInfo.fee.roundAmount()
+                billInfo.id = db.billInfoDao().insert(billInfo)
+                val parentBill = db.withTransaction { BillManager.groupBillInfo(billInfo) }
 
                 // 分类可能触发网络请求。最后落库时再核对一次，避免覆盖期间的编辑、同步或删除。
                 val merged = parentBill?.copy()
@@ -292,7 +283,7 @@ class BillService(
                     db.billInfoDao().update(finalBill)
                 }
                 // 拉起悬浮窗（仅外部数据）
-                if (!analysisParams.fromAppData) startAutoPanel(billInfo, parentBill)
+                startAutoPanel(billInfo, parentBill)
 
                 BillExportSignal.notifyCommitted()
 
@@ -346,10 +337,10 @@ class BillService(
             return null
         }
         var result = executeJs(js, data)
-        var billInfo = parseBillInfo(result, app, dataType);
+        var billInfo = parseBillInfo(result, app, dataType, creator);
         if (billInfo == null && creator == "user") {
             result = executeJs(js, DataConvert.convert(data))
-            billInfo = parseBillInfo(result, app, dataType);
+            billInfo = parseBillInfo(result, app, dataType, creator);
         }
 
         return billInfo?.also {
@@ -462,7 +453,8 @@ class BillService(
     private suspend fun parseBillInfo(
         result: String,
         app: String,
-        dataType: DataType
+        dataType: DataType,
+        creator: String,
     ): BillInfoModel? {
         ServerLog.d("Parse result: chars=${result.length}")
         val json =
@@ -498,6 +490,7 @@ class BillService(
 
             money = json.safeGetDouble("money", 0.0).roundAmount()
             fee = json.safeGetDouble("fee", 0.0).roundAmount()
+            remark = json.safeGetString("remark")
             shopName = json.safeGetString("shopName")
             shopItem = json.safeGetString("shopItem")
             accountNameFrom = json.safeGetString("accountNameFrom")
@@ -516,7 +509,7 @@ class BillService(
                 CurrencyModel(
                     code = rawCurrency,
                     baseCurrency = baseCurrency,
-                    rate = 1.0,
+                    rate = if (rawCurrency == baseCurrency) 1.0 else 0.0,
                     timestamp = System.currentTimeMillis()
                 ).toJson()
             }
@@ -528,7 +521,7 @@ class BillService(
             cateName = json.safeGetString("cateName")
             // 这个地方不要带上bookName，因为这里的数据来源是JS生成的，Js里面不会输出bookName和cateName，但是AI会携带cateName
             if (!this.generateByAi()) {
-                val rule = Db.get().ruleDao().query(dataType.name, app, rawRuleName)
+                val rule = Db.get().ruleDao().query(dataType.name, app, rawRuleName, creator)
                 auto = rule?.autoRecord ?: false
                 ServerLog.d("Rule matched: auto=$auto")
             }
@@ -575,6 +568,11 @@ class BillService(
     }
 
     private suspend fun categorize(bill: BillInfoModel, dataType: DataType) {
+        if (bill.type == BillType.Transfer) {
+            bill.cateName = ""
+            bill.bookName = resolveBookByNameOrDefault(bill.bookName).name
+            return
+        }
         val (win, categoryJson) = categoryRule(bill)
         // 设置账本名称与分类（优先规则结果，否则默认值）
         // 将账本指针（如"默认账本"）解析为数据库中真实存在的账本名称
@@ -582,7 +580,7 @@ class BillService(
         val resolvedBook = resolveBookByNameOrDefault(rawBookName)
         bill.bookName = resolvedBook.name
         bill.cateName = pickRuleCategory(categoryJson.safeGetStringNonBlank("category", ""), bill.cateName)
-        bill.remark = categoryJson.safeGetStringNonBlank("remark", "")
+        bill.remark = categoryJson.safeGetStringNonBlank("remark", bill.remark)
         val categoryTool = CategoryTool()
         val categories = categoryTool.loadCategories(resolvedBook.remoteId, bill.type)
 
@@ -682,7 +680,7 @@ class BillService(
                     runCatchingExceptCancel {
                         check(inProcessIntentHandler?.invoke(intent) == true) { "No bill overlay host" }
                     }.onFailure { throwable ->
-                        ServerLog.e("In-process bill dispatch failed", throwable)
+                        ServerLog.e("In-process bill dispatch failed (${throwable.javaClass.simpleName})")
                     }
                     if (System.currentTimeMillis() - lastStart <= 300) {
                         delay(300)

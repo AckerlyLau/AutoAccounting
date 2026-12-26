@@ -234,6 +234,11 @@ class CoreServiceRefreshTest : AppServerTestBase() {
             Settings.Secure.putString(app.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
                 "${app.packageName}/${SelectToSpeakService::class.java.name}")
             val request = Intent().putExtra("intentType", IntentType.OCR.name)
+            PrefManager.aiBillRecognition = false
+            ocr.onStartCommand(request, 0, 0)
+            runCurrent()
+            assertFalse(getField<Boolean>(ocr, "ocrDoing"))
+            PrefManager.aiBillRecognition = true
             ocr.onStartCommand(request, 0, 1)
             advanceTimeBy(1000)
             assertTrue(getField<Boolean>(ocr, "ocrDoing"))

@@ -56,6 +56,7 @@ class SummaryViewModel(
     var start by mutableStateOf(start); private set
     var end by mutableStateOf(end); private set
     var label by mutableStateOf(summaryPeriodName(start, end)); private set
+    var missingRates by mutableStateOf(false); private set
     var privacy by mutableStateOf(false); private set
     var loading by mutableStateOf(false); private set
 
@@ -87,6 +88,8 @@ class SummaryViewModel(
             try {
                 val result = load(from, to, summaryPeriodName(from, to)) ?: return@launch
                 ensureActive()
+                val basic = result["basicStats"] as? Map<*, *>
+                missingRates = ((basic?.get("missingRateCount") as? Number)?.toInt() ?: 0) > 0
                 js("window.setJson(${Gson().toJson(result)})")
                 if (privacy) js("togglePrivacyMode(true)")
             } catch (e: CancellationException) {

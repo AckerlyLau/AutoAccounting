@@ -60,7 +60,22 @@ class SelectToSpeakService : AccessibilityService() {
         var topActivity: String? = null
             private set
 
-        var lastContentFingerprint: String? = null
+        private var lastContentFingerprint: String? = null
+        private var reservedAt = 0L
+        private var ticket = 0L
+
+        @Synchronized
+        internal fun reserve(fingerprint: String, now: Long): Long? {
+            if (lastContentFingerprint == fingerprint && now - reservedAt in 0 until 5_000L) return null
+            lastContentFingerprint = fingerprint
+            reservedAt = now
+            return ++ticket
+        }
+
+        @Synchronized
+        fun releaseFailed(id: Long) {
+            if (id != 0L && id == ticket) lastContentFingerprint = null
+        }
 
         var structFp: String? = null
 
@@ -182,29 +197,19 @@ class SelectToSpeakService : AccessibilityService() {
             return
         }
         if (!AnalysisUtils.inWhitelist(rawText) || AnalysisUtils.inBlackList(rawText)) return
-        val contentFp = generateFingerprint(rawText)
-        if (contentFp == lastContentFingerprint) {
-            Logger.d("Content unchanged, skip: pkg=$pkg")
-            return
-        }
-        lastContentFingerprint = contentFp
-
-        OcrService.request(this, manual = false)
+        if (!PrefManager.aiBillRecognition) return
+        val contentFp = generateFingerprint("$pkg|$activity|$rawText")
+        val id = reserve(contentFp, android.os.SystemClock.elapsedRealtime()) ?: return
+        OcrService.request(this, manual = false, reservation = id)
     }
 
-    /**
-     * 生成内容指纹：移除可变信息后归一化，相同布局得相同指纹
-     * - 千分位逗号移除（1,234.56 → 1234.56）
-     * - 数字替换为 #
-     */
+    /** 交易内容独立于结构匹配。保留金额、单号及时间，仅缓存摘要。 */
     fun generateFingerprint(ocrText: String): String {
         if (ocrText.isBlank()) return ""
-        return ocrText
-            .replace(Regex("(?<=\\d),(?=\\d)"), "")
-            .replace(Regex("\\d+(\\.\\d+)?"), "#")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .take(300)
+        val normalized = ocrText.replace(Regex("(?<=\\d),(?=\\d)"), "")
+            .replace(Regex("\\s+"), " ").trim()
+        val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray())
+        return android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
     }
 
     /**
@@ -215,44 +220,14 @@ class SelectToSpeakService : AccessibilityService() {
      * - name: contentDescription 归一化后（数字替换为 #，截断 30 字符）
      */
     fun collectStructureFingerprint(): String {
-        val root = rootInActiveWindow
+        val root = runCatching { rootInActiveWindow }.getOrNull()
         if (root == null) {
             Logger.d("rootInActiveWindow is null, cannot collect structure")
             return ""
         }
-        val skeleton = buildStructureSkeleton(root, 0, 5)
-        root.recycle()
-        return skeleton
+        return try { buildStructureSkeleton(root, 0, 5) } finally { root.recycle() }
     }
 
-
-    /**
-     * 打印 Tree 层次结构（含 class、id、name），用于调试
-     *
-     * @param root view
-     * @param deep 层级，用于缩进
-     */
-    private fun getViewTreeStr(root: AccessibilityNodeInfo?, deep: Int): String {
-        val builder = StringBuilder()
-        if (root != null) {
-            val tag = buildNodeDescriptor(root)
-            builder.append(getSpace(deep)).append("<").append(tag).append(">\n")
-            val childCount = root.childCount
-            for (i in 0..<childCount) {
-                builder.append(getViewTreeStr(root.getChild(i), deep + 1))
-            }
-            builder.append(getSpace(deep)).append("</").append(tag).append(">\n")
-        }
-        return builder.toString()
-    }
-
-    private fun getSpace(deep: Int): String {
-        val s = StringBuilder()
-        for (i in 0..<deep) {
-            s.append("\t")
-        }
-        return s.toString()
-    }
 
     /**
      * 递归构建结构骨架：class + id + name，每层最多取前 10 个子节点。
@@ -268,7 +243,7 @@ class SelectToSpeakService : AccessibilityService() {
         val childCount = minOf(node.childCount, 10)
         val children = (0 until childCount).mapNotNull { i ->
             node.getChild(i)?.let { child ->
-                buildStructureSkeleton(child, depth + 1, maxDepth).also { child.recycle() }
+                try { buildStructureSkeleton(child, depth + 1, maxDepth) } finally { child.recycle() }
             }
         }.filter { it.isNotEmpty() }
         return if (children.isEmpty()) descriptor else "$descriptor[${children.joinToString(",")}]"
@@ -306,12 +281,12 @@ class SelectToSpeakService : AccessibilityService() {
      * 3. WebView 子控件无 ID，只能获取 contentDescription 等有限信息；加载完成后可获取包括屏幕外在内的全部内容
      */
     private fun collectPageText(maxDepth: Int): String {
-        val root = rootInActiveWindow
+        val root = runCatching { rootInActiveWindow }.getOrNull()
         if (root == null) {
             Logger.d("rootInActiveWindow is null, cannot collect page text")
             return ""
         }
-        return collectTextFromNodeWithWebView(root, 0, maxDepth).also { root.recycle() }
+        return try { collectTextFromNodeWithWebView(root, 0, maxDepth) } finally { root.recycle() }
     }
 
     /**
@@ -328,6 +303,7 @@ class SelectToSpeakService : AccessibilityService() {
         if (childCount > 0) {
             for (i in 0 until childCount) {
                 node.getChild(i)?.let { child ->
+                    try {
                     val grandchildCount = child.childCount
                     if (grandchildCount > 0) {
                         texts.add(collectTextFromNodeWithWebView(child, depth + 1, maxDepth))
@@ -336,41 +312,7 @@ class SelectToSpeakService : AccessibilityService() {
                         child.contentDescription?.toString()?.takeIf { it.isNotBlank() }
                             ?.let { texts.add(it) }
                     }
-                    child.recycle()
-                }
-            }
-        } else {
-            node.text?.toString()?.takeIf { it.isNotBlank() }?.let { texts.add(it) }
-            node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { texts.add(it) }
-        }
-        return texts.filter { it.isNotBlank() }.joinToString(" ")
-    }
-
-    /**
-     * 递归遍历：只收集叶子节点的 text/contentDescription。
-     * - 有子节点：仅递归，不收集当前节点（避免容器重复）
-     * - 无子节点：收集 text 和 contentDescription（含根节点为叶子的情况）
-     */
-    private fun collectTextFromNode(
-        node: AccessibilityNodeInfo,
-        depth: Int,
-        maxDepth: Int
-    ): String {
-        if (depth > maxDepth) return ""
-        val texts = mutableListOf<String>()
-        val childCount = node.childCount
-        if (childCount > 0) {
-            for (i in 0 until childCount) {
-                node.getChild(i)?.let { child ->
-                    val grandchildCount = child.childCount
-                    if (grandchildCount > 0) {
-                        texts.add(collectTextFromNode(child, depth + 1, maxDepth))
-                    } else {
-                        child.text?.toString()?.takeIf { it.isNotBlank() }?.let { texts.add(it) }
-                        child.contentDescription?.toString()?.takeIf { it.isNotBlank() }
-                            ?.let { texts.add(it) }
-                    }
-                    child.recycle()
+                    } finally { child.recycle() }
                 }
             }
         } else {

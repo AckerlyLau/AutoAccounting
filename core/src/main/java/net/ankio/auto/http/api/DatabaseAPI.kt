@@ -27,9 +27,16 @@ object DatabaseAPI {
         true
     }
 
-    suspend fun import(sourceFile: File): Boolean = coreCall(false) {
-        Db.import(CoreRuntime.application, sourceFile)
+    suspend fun import(sourceFile: File): Boolean = import(sourceFile) {}
+
+    // 安装偏好期间设备存储可能已关闭，禁止走依赖宿主日志的 coreCall。
+    suspend fun import(sourceFile: File, installPreferences: () -> Unit): Boolean = try {
+        Db.import(CoreRuntime.application, sourceFile, installPreferences)
         true
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
     }
 
     suspend fun clear() = withContext(Dispatchers.IO) {

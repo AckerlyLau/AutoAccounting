@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.billeditor
 
+import net.ankio.auto.utils.PrefManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -141,7 +142,7 @@ fun BillEditor(
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) { bookIcon(); Spacer(Modifier.width(6.dp)); ThemeText(b.bookName, d.type.rowSub, d.colors.muted) }
-            AmountInput(s.amountText, s::onAmount, Modifier.testTag(BillEditorTags.AMOUNT))
+            AmountInput(if (b.currency.isBlank()) PrefManager.baseCurrency else b.currencyCode(), s.amountText, s::onAmount, Modifier.testTag(BillEditorTags.AMOUNT))
             conversionText?.let { ThemeText(it, d.type.rowSub, d.colors.muted) }
         }
         // 设计稿：分段控件切换收支类型
@@ -242,12 +243,12 @@ private fun Field(label: String, tag: String, text: String, onClick: () -> Unit,
     }
 }
 
-/** 大号金额输入（居中，¥ 前缀） */
+/** 大号金额输入（居中，当前币种前缀） */
 @Composable
-private fun AmountInput(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun AmountInput(code: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
     val d = AnkioTheme.design
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        ThemeText("¥", d.type.sheetAmount.copy(fontSize = 26.sp), d.colors.text)
+        ThemeText(BillTool.currencySymbol(code), d.type.sheetAmount.copy(fontSize = 26.sp), d.colors.text)
         Spacer(Modifier.width(4.dp))
         BasicTextField(
             value, onChange, modifier.width(IntrinsicSize.Min).widthIn(min = 60.dp),

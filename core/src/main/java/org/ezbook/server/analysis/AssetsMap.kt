@@ -92,7 +92,7 @@ class AssetsMap {
      *
      * 注意：必须运行在IO线程中，因为涉及数据库操作
      */
-    suspend fun setAssetsMap(billInfoModel: BillInfoModel, useAi: Boolean = true) {
+    suspend fun setAssetsMap(billInfoModel: BillInfoModel, useAi: Boolean = true, createPlaceholders: Boolean = true) {
         // 检查资产管理器是否启用
         if (!SettingUtils.featureAssetManager()) {
             ServerLog.d("资产管理未启用，跳过映射处理")
@@ -106,8 +106,8 @@ class AssetsMap {
         // 有原始名时先还原，避免重映射时残留旧映射结果
         val from = shouldMap(rawFrom, billInfoModel.type, isTo = false)
         val to = shouldMap(rawTo, billInfoModel.type, isTo = true)
-        val localFrom = if (from) mapAccount(rawFrom, billInfoModel) else null
-        val localTo = if (to) mapAccount(rawTo, billInfoModel) else null
+        val localFrom = if (from) mapAccount(rawFrom, billInfoModel, createPlaceholders) else null
+        val localTo = if (to) mapAccount(rawTo, billInfoModel, createPlaceholders) else null
         if (from) billInfoModel.accountNameFrom = localFrom ?: rawFrom
         if (to) billInfoModel.accountNameTo = localTo ?: rawTo
 
@@ -151,7 +151,7 @@ class AssetsMap {
      * 5. 卡号匹配
      * 6. 创建空映射占位符
      */
-    private suspend fun mapAccount(rawName: String, billInfoModel: BillInfoModel): String? {
+    private suspend fun mapAccount(rawName: String, billInfoModel: BillInfoModel, createPlaceholders: Boolean): String? {
         if (rawName.isBlank()) {
             ServerLog.d("映射账户跳过: 账户名为空")
             return null
@@ -182,7 +182,7 @@ class AssetsMap {
         }
 
         // 6. 创建空白占位符（在 AI 之前，避免 AI 不稳定导致错过创建）
-        if (!billInfoModel.generateByAi() && SettingUtils.autoAssetMap()) {
+        if (createPlaceholders && !billInfoModel.generateByAi() && SettingUtils.autoAssetMap()) {
             runCatchingExceptCancel {
                 Db.get().assetsMapDao().ensurePlaceholder(rawName)
             }

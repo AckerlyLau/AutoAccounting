@@ -22,6 +22,10 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.AssetsModel
 
 object AssetsAPI {
+    suspend fun swapOrder(firstId: Long, secondId: Long): Boolean = coreCall(false) {
+        Db.get().assetsDao().swapOrder(firstId, secondId)
+    }
+
     suspend fun list(): List<AssetsModel> = coreCall(emptyList()) { Db.get().assetsDao().load() }
 
     suspend fun put(data: ArrayList<AssetsModel>, md5: String) = coreCall(Unit) {
@@ -31,7 +35,9 @@ object AssetsAPI {
 
     suspend fun getByName(name: String): AssetsModel? = coreCall(null) { Db.get().assetsDao().query(name) }
 
-    suspend fun save(asset: AssetsModel): Long = coreCall(0L) { Db.get().assetsDao().save(asset) }
+    suspend fun save(asset: AssetsModel, keepOrder: Boolean = false): Long = coreCall(0L) {
+        Db.get().assetsDao().save(asset, keepOrder)
+    }
 
     suspend fun delete(assetId: Long): Long = coreCall(0L) {
         if (assetId > 0 && Db.get().assetsDao().delete(assetId) > 0) assetId else 0L

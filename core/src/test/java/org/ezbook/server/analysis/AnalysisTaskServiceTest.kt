@@ -2,32 +2,112 @@ package org.ezbook.server.analysis
 
 import com.google.gson.Gson
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import net.ankio.auto.http.api.AnalysisTaskAPI
 import net.ankio.auto.http.api.SettingAPI
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.ezbook.server.constant.AnalysisTaskStatus
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AnalysisTaskModel
+import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.runtime.CoreRuntime
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class AnalysisTaskServiceTest : CoreTestBase() {
     private val dao get() = db.analysisTaskDao()
 
+    private suspend fun enableSummary(mock: MockWebServer) {
+        CoreRuntime.setApiKeyProvider { "test" }
+        assertTrue(SettingAPI.setBatch(mapOf(
+            Setting.FEATURE_AI_AVAILABLE to "true",
+            Setting.AI_MONTHLY_SUMMARY to "true",
+            Setting.API_PROVIDER to "ChatGPT",
+            Setting.API_MODEL to "test",
+            Setting.API_URI to mock.url("/").toString().trimEnd('/'),
+        )))
+    }
+
+    private fun response(content: String) = MockResponse().setHeader("Content-Type", "application/json")
+        .setBody("""{"choices":[{"message":{"role":"assistant","content":${Gson().toJson(content)}}}]}""")
+
+    private suspend fun awaitTerminal(id: Long): AnalysisTaskModel = withTimeout(5_000) {
+        db.invalidationTracker.createFlow("AnalysisTaskModel")
+            .map { checkNotNull(dao.getById(id)) }
+            .first { it.status == AnalysisTaskStatus.COMPLETED || it.status == AnalysisTaskStatus.FAILED }
+    }
+
     @Test fun duplicateTimeRangesAreClaimedOnlyOnce() = runBlocking<Unit> {
         assertTrue(AnalysisTaskAPI.getAllTasks().isEmpty())
-        val ids = List(6) { async { AnalysisTaskAPI.createTask("本月", 1, 2) } }.awaitAll()
-        val id = ids.filterNotNull().single()
-        assertEquals("本月", AnalysisTaskAPI.getTaskById(id)!!.title)
-        withTimeout(5000) {
-            while (dao.getById(id)?.status != AnalysisTaskStatus.FAILED) delay(10)
+        MockWebServer().use { mock ->
+            val arrived = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val valid = """{"period":"本月"}"""
+            mock.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    arrived.complete(Unit)
+                    if (!release.await(15, TimeUnit.SECONDS)) return MockResponse().setResponseCode(504)
+                    return response(valid)
+                }
+            }
+            mock.start()
+            enableSummary(mock)
+            db.billInfoDao().insert(BillInfoModel(money = 3.0, time = 1L))
+
+            // 只有活动任务占用时间段。等全部申请返回后才放行首个模型响应。
+            val id = try {
+                withTimeout(10_000) {
+                    val requests = List(6) { async { AnalysisTaskAPI.createTask("本月", 1, 2) } }
+                    arrived.await()
+                    val ids = requests.awaitAll()
+                    val activeId = ids.filterNotNull().single()
+                    val task = AnalysisTaskAPI.getTaskById(activeId)!!
+                    assertEquals("本月", task.title)
+                    assertEquals(AnalysisTaskStatus.PROCESSING, task.status)
+                    assertEquals(1, dao.countByTimeRange(1, 2))
+                    assertNull(AnalysisTaskAPI.createTask("本月", 1, 2))
+                    assertEquals(activeId, AnalysisTaskAPI.getAllTasks().single().id)
+                    assertEquals(1, mock.requestCount)
+                    activeId
+                }
+            } finally {
+                release.countDown()
+            }
+            val completed = awaitTerminal(id)
+            assertEquals(AnalysisTaskStatus.COMPLETED, completed.status)
+            assertEquals(valid, completed.resultHtml)
+            assertEquals(1, mock.requestCount)
         }
-        assertEquals("AI功能未启用", dao.getById(id)!!.errorMessage)
+    }
+
+    @Test fun failedTimeRangeCanBeRetriedWithoutDeletingHistory() = runBlocking<Unit> {
+        assertTrue(SettingAPI.setBatch(mapOf(Setting.FEATURE_AI_AVAILABLE to "false")))
+        suspend fun submit(): Long {
+            val id = checkNotNull(AnalysisTaskAPI.createTask("本月", 1, 2))
+            val task = awaitTerminal(id)
+            assertEquals("本月", AnalysisTaskAPI.getTaskById(id)!!.title)
+            assertEquals(AnalysisTaskStatus.FAILED, task.status)
+            assertEquals("AI功能未启用", task.errorMessage)
+            assertEquals(0, dao.countByTimeRange(1, 2))
+            return id
+        }
+        val id = submit()
+        val retryId = submit()
+        assertNotEquals(id, retryId)
+        assertEquals(2, AnalysisTaskAPI.getAllTasks().size)
         assertTrue(AnalysisTaskAPI.deleteTask(id))
         assertNull(AnalysisTaskAPI.getTaskById(id))
+        assertEquals(retryId, AnalysisTaskAPI.getAllTasks().single().id)
         assertTrue(AnalysisTaskAPI.clearAllTasks())
+        assertTrue(AnalysisTaskAPI.getAllTasks().isEmpty())
+        assertEquals(0, dao.getCount())
     }
 
     @Test fun pageClampsBoundsAndExpiresOnlyUnfinishedTasks() = runBlocking<Unit> {
@@ -73,20 +153,11 @@ class AnalysisTaskServiceTest : CoreTestBase() {
     @Test fun pendingTaskResumesAndRetriesMalformedJsonExactlyOnce() = runBlocking<Unit> {
         MockWebServer().use { mock ->
             mock.start()
-            fun response(content: String) = MockResponse().setHeader("Content-Type", "application/json")
-                .setBody("""{"choices":[{"message":{"role":"assistant","content":${Gson().toJson(content)}}}]}""")
             val valid = """{"period":"本周"}"""
             mock.enqueue(response("""{"period":"""))
             mock.enqueue(response(valid))
-            assertTrue(SettingAPI.setBatch(mapOf(
-                Setting.FEATURE_AI_AVAILABLE to "true",
-                Setting.AI_MONTHLY_SUMMARY to "true",
-                Setting.API_PROVIDER to "ChatGPT",
-                Setting.API_MODEL to "test",
-                Setting.API_KEY to "test",
-                Setting.API_URI to mock.url("/").toString().trimEnd('/'),
-            )))
-            db.billInfoDao().insert(org.ezbook.server.db.model.BillInfoModel(money = 3.0, time = 1L))
+            enableSummary(mock)
+            db.billInfoDao().insert(BillInfoModel(money = 3.0, time = 1L))
             val id = dao.insert(AnalysisTaskModel().apply {
                 title = "本周"
                 startTime = 1
@@ -119,9 +190,7 @@ class AnalysisTaskServiceTest : CoreTestBase() {
         MockWebServer().use { mock ->
             mock.start()
             mock.enqueue(MockResponse().setResponseCode(500))
-            SettingAPI.setBatch(mapOf(Setting.FEATURE_AI_AVAILABLE to "true", Setting.AI_MONTHLY_SUMMARY to "true",
-                Setting.API_PROVIDER to "ChatGPT", Setting.API_MODEL to "test", Setting.API_KEY to "test",
-                Setting.API_URI to mock.url("/").toString().trimEnd('/')))
+            enableSummary(mock)
             val id = dao.insert(AnalysisTaskModel().apply { startTime = 10; endTime = 20 })
             AnalysisTaskService.resumePendingTasks()
             assertEquals(AnalysisTaskStatus.FAILED, dao.getById(id)!!.status)

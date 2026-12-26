@@ -40,14 +40,13 @@ class IntakePipelineTest : AppServerTestBase() {
 
     @Test fun notificationFilteringAndDedup() {
         val t = 1_700_000_000_000L + seq % 1000
-        post("com.tencent.mm", "微信支付", "支付成功 ¥31.00 #$seq", 1, t)
+        repeat(2) { post("com.tencent.mm", "微信支付", "支付成功 ¥31.00 #$seq", 1, t) }
         val r = next()!!
         assertEquals("NOTICE", r.type.name)
         assertEquals("com.tencent.mm", r.app)
         val body = r.data
         assertTrue(body, body.contains("微信支付") && body.contains("31.00"))
 
-        post("com.tencent.mm", "微信支付", "支付成功 ¥31.00 #$seq", 1, t)   // 同一事件重投
         post("com.other.app", "微信支付", "支付成功 #$seq b", 2, t)         // 不在白名单
         post("com.tencent.mm", "群消息", "今天吃什么 #$seq", 3, t)           // 无关键字
         post("com.tencent.mm", "微信支付", "支付广告 #$seq", 4, t)           // 黑名单
@@ -86,13 +85,14 @@ class IntakePipelineTest : AppServerTestBase() {
         SmsReceiver().onReceive(app, Intent("fake.action").apply { putExtras(sms(body)) })
         assertEquals("spoofed action ignored", null, next())
 
+        // 识别尚未完成时重投，首个任务完成后若未识出账单应允许重试。
+        SmsReceiver().onReceive(app, sms(body))
         SmsReceiver().onReceive(app, sms(body))
         val r = next()!!
         assertEquals("DATA", r.type.name)
         val json = r.data
         assertTrue(json, json.contains("95588") && json.contains("尾号1234"))
 
-        SmsReceiver().onReceive(app, sms(body))               // 重复投递
         SmsReceiver().onReceive(app, sms("验证码 123456 #$seq")) // 无关键字
         assertEquals(null, next())
     }

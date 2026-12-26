@@ -41,9 +41,12 @@ class McpHttpClient private constructor(
             """(?i)\b(?:bearer\s+|(?:authorization|access_token|api_key|token)\s*["']?\s*[:=])"""
         )
 
-        internal fun redactCredential(value: String, token: String): String {
-            val sensitive = containsSensitiveText(value) {
-                token.isNotBlank() && it.contains(token) || credential.containsMatchIn(it)
+        internal fun redactCredential(value: String, token: String): String =
+            redactCredential(value, org.ezbook.server.log.credentialForms(token))
+
+        private fun redactCredential(value: String, forms: Set<String>): String {
+            val sensitive = containsSensitiveText(value) { text ->
+                credential.containsMatchIn(text) || forms.any { it in text }
             }
             return if (sensitive) "***" else value
         }
@@ -73,6 +76,8 @@ class McpHttpClient private constructor(
         }
 
         // 工具名也可能来自未受信任的配置。日志仅允许本客户端已知的固定名称。
+        private val WRITES = setOf("add_bill", "add_bills", "add_transfer", "update_bill",
+            "set_bill_tags", "delete_bill", "undo_write")
         private val loggableTools = setOf(
             "list_books", "list_categories", "list_accounts", "list_tags",
             "query_bills", "query_account_flow", "list_debts", "list_reimbursements", "list_investments",
@@ -84,6 +89,7 @@ class McpHttpClient private constructor(
         private val transport = OkHttpClient.Builder()
             .eventListenerFactory { it.request().tag(McpAttempt::class.java) ?: EventListener.NONE }
             .proxy(Proxy.NO_PROXY)
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
             .followRedirects(false)
             .followSslRedirects(false)
             .retryOnConnectionFailure(false)
@@ -109,7 +115,8 @@ class McpHttpClient private constructor(
     @Volatile private var version: String? = null
     @Volatile private var initialization: JsonObject? = null
 
-    internal fun redact(value: String): String = redactCredential(value, token)
+    private val credentials = org.ezbook.server.log.credentialForms(token)
+    internal fun redact(value: String): String = redactCredential(value, credentials)
 
     // 先脱敏后序列化，避免 JSON 转义让含引号或反斜线的凭证漏过替换。
     internal fun auditJson(value: JsonElement?): String {
@@ -138,6 +145,8 @@ class McpHttpClient private constructor(
                 addProperty("version", "1.0")
             })
         }
+        session = null
+        version = null
         val result = rpc("initialize", params) { it }
         version = result.get("protocolVersion")?.takeIf { it.isJsonPrimitive }?.asString
             ?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) } ?: McpJsonRpc.VERSION
@@ -146,13 +155,33 @@ class McpHttpClient private constructor(
         result
     }
 
-    suspend fun ping() {
-        initialize()
+    // 只有确定只读的 RPC 才能在服务重启后重放。旧请求的迟到 404 不得清掉新握手。
+    private suspend fun <T> sessionCall(replay: Boolean, block: suspend () -> T): T {
+        var mayRetry = replay
+        while (true) {
+            val ready = initialize()
+            try {
+                return block()
+            } catch (e: McpException) {
+                if (e.httpCode != 404 || session == null) throw e
+                handshake.withLock {
+                    if (initialization === ready) {
+                        initialization = null
+                        version = null
+                        session = null
+                    }
+                }
+                if (!mayRetry) throw e
+                mayRetry = false
+            }
+        }
+    }
+
+    suspend fun ping() = sessionCall(true) {
         rpc("ping") { Unit }
     }
 
-    suspend fun listTools(): List<McpToolInfo> {
-        initialize()
+    suspend fun listTools(): List<McpToolInfo> = sessionCall(true) {
         val tools = mutableListOf<McpToolInfo>()
         val seen = mutableSetOf<String>()
         var cursor: String? = null
@@ -171,7 +200,7 @@ class McpHttpClient private constructor(
                 next
             }
         } while (cursor != null)
-        return tools
+        tools
     }
 
     suspend fun callTool(name: String, arguments: JsonObject = JsonObject()): JsonElement =
@@ -184,14 +213,19 @@ class McpHttpClient private constructor(
         inspectEnvelope: ((JsonObject) -> Unit)? = null,
         verifyTarget: ((JsonObject) -> Unit)? = null,
     ): JsonElement {
-        initialize()
-        beforeSend?.invoke()
         val params = JsonObject().apply {
             addProperty("name", name)
             add("arguments", arguments)
         }
-        return rpc("tools/call", params, tool = name, verifyTarget = verifyTarget) {
-            McpJsonRpc.toolData(it, inspectEnvelope)
+        if (name in WRITES && (beforeSend == null || verifyTarget == null)) {
+            throw McpException(McpException.Kind.AUDIT, "一木写入必须通过审计服务")
+        }
+        val readOnly = name in loggableTools && name !in WRITES
+        return sessionCall(readOnly) {
+            beforeSend?.invoke()
+            rpc("tools/call", params, tool = name, verifyTarget = verifyTarget) {
+                McpJsonRpc.toolData(it, inspectEnvelope)
+            }
         }
     }
 
@@ -281,12 +315,6 @@ class McpHttpClient private constructor(
 
     private fun readResult(response: Response, id: Long?): JsonObject {
         if (!response.isSuccessful) {
-            // 一木重启后会话失效。只让下次操作重新握手，避免重放本次写入。
-            if (response.code == 404 && session != null) {
-                session = null
-                version = null
-                initialization = null
-            }
             val kind = when (response.code) {
                 401, 403 -> McpException.Kind.AUTH
                 in 500..599, 408 -> McpException.Kind.CONNECTION

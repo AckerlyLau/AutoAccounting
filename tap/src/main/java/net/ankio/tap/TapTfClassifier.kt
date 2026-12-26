@@ -36,10 +36,14 @@ class TapTfClassifier(
                 "model ok: ${builtinModel.id} ${builtinModel.assetPath} v11=${builtinModel.usesColumbusPredict11()}",
             )
         }
+    } catch (_: LinkageError) {
+        null
     } catch (e: Exception) {
         TapLogger.e(SUB, "model failed: ${builtinModel.assetPath}", e)
         null
     }
+
+    val available get() = interpreter != null
 
     @Synchronized
     override fun predict(input: ArrayList<Float>, size: Int): ArrayList<ArrayList<Float>> {

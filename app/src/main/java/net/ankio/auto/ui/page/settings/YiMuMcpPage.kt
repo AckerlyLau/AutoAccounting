@@ -36,6 +36,7 @@ internal fun mcpError(error: Exception, undo: Boolean = false) = when ((error as
 class YiMuMcpPage : PrefsPage() {
     override val titleRes = R.string.yimu_title
     private var localSuggestion by mutableStateOf<String?>(null)
+    private var confirmBinding by mutableStateOf(false)
     private var confirmSync by mutableStateOf(false)
     private var pending = 0
     private var busy = false
@@ -94,8 +95,10 @@ class YiMuMcpPage : PrefsPage() {
             ToastUtils.error(R.string.yimu_invalid)
             return false
         }
-        PrefManager.yimuMcpUrl = address
-        if (token != null) PrefManager.yimuMcpToken = token
+        synchronized(PrefManager) {
+            PrefManager.yimuMcpUrl = address
+            if (token != null) PrefManager.yimuMcpToken = token
+        }
         localSuggestion = suggestion
         probeResult = null
         return true
@@ -136,6 +139,16 @@ class YiMuMcpPage : PrefsPage() {
                 onConfirm = { updateEndpoint(url); controller.invalidate() },
                 onDismiss = { localSuggestion = null },
             )
+        }
+        if (confirmBinding) {
+            ConfirmSheet(getString(R.string.yimu_confirm_binding), getString(R.string.yimu_binding_note),
+                onConfirm = {
+                    confirmBinding = false
+                    perform("bind") {
+                        YiMuMcpAPI.confirmBinding(PrefManager.yimuConfig())
+                        ToastUtils.info(R.string.yimu_binding_ok)
+                    }
+                }, onDismiss = { confirmBinding = false })
         }
         if (confirmSync) {
             ConfirmSheet(getString(R.string.yimu_sync), getString(R.string.yimu_sync_note),
@@ -218,6 +231,8 @@ class YiMuMcpPage : PrefsPage() {
             PrefSection(R.string.yimu_operations, listOf(
                 ClickPref("probe", icon, R.string.yimu_probe, { if (busy) it.getString(R.string.loading) else probeResult },
                     ::probe, available),
+                ClickPref("bind", icon, R.string.yimu_confirm_binding, { it.getString(R.string.yimu_binding_note) },
+                    { confirmBinding = true }, available),
                 ClickPref("sync", icon, R.string.yimu_sync, { it.getString(R.string.yimu_sync_note) },
                     { confirmSync = true }, available),
                 ClickPref("import", R.drawable.setting2_icon_backup, R.string.yimu_import,

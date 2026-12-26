@@ -76,7 +76,8 @@ class SettingsLifecycleTest : AppServerTestBase() {
         assertTrue(vm.testResult is AiTestResult.Failed)
         assertTrue(PrefManager.featureAiAvailable)
         assertEquals("active", PrefManager.apiModel)
-        assertEquals("saved", drive { db.settingDao().query(Setting.API_KEY)?.value })
+        assertNull(drive { db.settingDao().query(Setting.API_KEY) })
+        assertEquals("saved", PrefManager.apiKey)
     }
 
     @Test fun clearRestartsRuleDiscoveryAndResynchronizesAnEmptyVersion() {

@@ -58,10 +58,21 @@ class CustomKeepAliveTest : AppServerTestBase() {
             .putString("key_framework", "legacy").putString("framework", "obsolete").commit()
         assertTrue(PrefManager.syncAllToBackend())
         val body = net.ankio.auto.http.api.SettingAPI.list().associate { it.key to it.value }
-        assertTrue(body.size > 40)
+        val expected = setOf(
+            Setting.RULE_VERSION, Setting.LANDSCAPE_DND, Setting.AUTO_GROUP, Setting.AUTO_GROUP_TIME_THRESHOLD,
+            Setting.AUTO_TRANSFER_RECOGNITION, Setting.AUTO_TRANSFER_TIME_THRESHOLD, Setting.AI_BILL_RECOGNITION,
+            Setting.AI_VISION_RECOGNITION, Setting.NOTE_FORMAT, Setting.AI_CATEGORY_RECOGNITION,
+            Setting.SETTING_ASSET_MANAGER, Setting.SETTING_CURRENCY_MANAGER, Setting.SETTING_BASE_CURRENCY,
+            Setting.AUTO_ASSET_MAPPING, Setting.AI_ASSET_MAPPING, Setting.DEFAULT_BOOK_NAME, Setting.FEATURE_AI_AVAILABLE,
+            Setting.API_PROVIDER, Setting.API_URI, Setting.API_MODEL, Setting.AI_BILL_RECOGNITION_PROMPT,
+            Setting.AI_ASSET_MAPPING_PROMPT, Setting.AI_CATEGORY_RECOGNITION_PROMPT, Setting.AI_SUMMARY_PROMPT,
+            Setting.AI_MONTHLY_SUMMARY, Setting.RULE_MATCH_INCLUDE_DISABLED, Setting.DEBUG_MODE,
+        )
+        assertEquals(expected, body.keys)
+        assertTrue(body.isNotEmpty() && Setting.DEBUG_MODE in body)
         assertFalse("framework" in body)
         assertFalse("key_framework" in body)
-        assertEquals(PrefManager.bookApp, body[Setting.BOOK_APP_ID])
+        assertFalse(Setting.BOOK_APP_ID in body || Setting.API_KEY in body)
     }
 
     @Test
