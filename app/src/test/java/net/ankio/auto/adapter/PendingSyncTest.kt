@@ -16,7 +16,7 @@ import kotlinx.coroutines.withTimeout
 import net.ankio.auto.R
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
-import net.ankio.auto.service.PendingSyncNotification
+import net.ankio.auto.service.BillNotification
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.activity.HomeActivity
@@ -128,6 +128,8 @@ class PendingSyncTest : AppServerTestBase() {
         assertNull(shadowOf(app).nextStartedActivity)
         val notice = notifications.activeNotifications.single().notification
         val channel = notifications.getNotificationChannel(notice.channelId)
+        assertEquals(7204, notifications.activeNotifications.single().id)
+        assertEquals("bill-attention", notice.channelId)
         assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
         assertEquals(Notification.VISIBILITY_SECRET, notice.visibility)
         assertNull(channel.sound)
@@ -136,7 +138,7 @@ class PendingSyncTest : AppServerTestBase() {
         assertEquals(app.getString(R.string.pending_sync_body), notice.extras.getString(Notification.EXTRA_TEXT))
         assertTrue(notice.contentIntent.isImmutable)
         val click = shadowOf(notice.contentIntent).savedIntent
-        assertEquals(PendingSyncNotification.ACTION, click.action)
+        assertEquals(BillNotification.ACTION_PENDING_SYNC, click.action)
         assertEquals(HomeActivity::class.java.name, click.component!!.className)
         assertNull(click.extras)
         assertNull(click.data)
@@ -432,7 +434,7 @@ class PendingSyncTest : AppServerTestBase() {
         assertEquals(LedgerChannel.URI, result.channel)
         assertEquals(BillState.Edited, bill.state)
         assertEquals(bill.id, BillAPI.sync().single().id)
-        assertEquals(1, notifications.activeNotifications.size)
+        assertEquals(7204, notifications.activeNotifications.single().id)
         assertNull(shadowOf(app).nextStartedActivity)
     }
 
@@ -521,7 +523,7 @@ class PendingSyncTest : AppServerTestBase() {
         val bill = drive { save().also { assertFalse(BillTool.syncBill(it).success) } }
         val notice = notifications.activeNotifications.single().notification
         val click = shadowOf(notice.contentIntent).savedIntent
-        assertEquals(PendingSyncNotification.ACTION, click.action)
+        assertEquals(BillNotification.ACTION_PENDING_SYNC, click.action)
         home.newIntent(click)
         ShadowLooper.idleMainLooper()
         assertNull(shadowOf(app).nextStartedActivity)
@@ -536,6 +538,95 @@ class PendingSyncTest : AppServerTestBase() {
         PrefManager.yimuMcpSilentWrite = true
         PrefManager.yimuMcpFallbackUri = true
         PrefManager.allowBackgroundUriLaunch = true
+    }
+
+    private fun saveAndWait(bill: BillInfoModel) {
+        val saved = CompletableDeferred<BillTool.SaveResult>()
+        BillTool.saveBill(bill, onResult = { saved.complete(it) })
+        assertEquals(BillTool.SaveResult.Saved, drive { withTimeout(5000) { saved.await() } })
+        ShadowLooper.idleMainLooper()
+    }
+
+    private fun runBatch() {
+        val done = CompletableDeferred<Unit>()
+        BillTool.syncBills { done.complete(Unit) }
+        drive { withTimeout(5000) { done.await() } }
+    }
+
+    @Test fun immediateMcpSuccessPopupDoesNotNeedAResultNotification() {
+        val ledger = writableLedger()
+        ledger.reply = """{"success":true,"bill_id":"OK71"}"""
+        PrefManager.billResultNotification = false
+        PrefManager.showSuccessPopup = true
+        val bill = BillInfoModel(type = BillType.Expend, money = 12.34, auto = true)
+        saveAndWait(bill)
+        assertEquals(BillState.Synced, bill.state)
+        assertEquals(listOf("add_bill"), ledger.tools)
+        assertEquals(app.getString(R.string.auto_success, "12.34"), ShadowToast.getTextOfLatestToast())
+        assertTrue(notifications.activeNotifications.isEmpty())
+    }
+
+    @Test fun manualOrDelayedSaveIsNotAnAutomaticSuccessOrSubmissionFailure() {
+        val ledger = writableLedger()
+        PrefManager.showSuccessPopup = true
+        PrefManager.delayedSyncThreshold = 3
+        for (manual in listOf(true, false)) {
+            PrefManager.manualSync = manual
+            val bill = BillInfoModel(type = BillType.Expend, money = 12.34, auto = true)
+            saveAndWait(bill)
+            assertEquals(BillState.Edited, bill.state)
+            assertEquals("", bill.syncError)
+            assertEquals(app.getString(R.string.pending_sync_saved, "12.34"), ShadowToast.getTextOfLatestToast())
+        }
+        assertEquals(2, drive { BillAPI.sync().size })
+        assertTrue(ledger.tools.isEmpty())
+        assertTrue(notifications.activeNotifications.isEmpty())
+    }
+
+    @Test fun rejectedMcpSaveAndBatchRetryUseTheFailureSlotUntilQueueEmpties() {
+        val ledger = writableLedger()
+        PrefManager.showSuccessPopup = false
+        ledger.reply = """{"success":false,"message":"private mock provider response"}"""
+        val bill = BillInfoModel(type = BillType.Expend, money = 12.34, auto = true)
+        saveAndWait(bill)
+        assertEquals(BillState.Edited, bill.state)
+        assertTrue(bill.syncError.isNotBlank())
+        assertEquals(bill.syncError, drive { BillAPI.sync().single().syncError })
+        val error = notifications.activeNotifications.single()
+        assertEquals(7205, error.id)
+        val text = error.notification.extras.getString(Notification.EXTRA_TEXT)
+        assertEquals(bill.syncError, text)
+        assertFalse(text.orEmpty().contains("private mock"))
+        notifications.cancel(7205)
+        runBatch()
+        assertEquals(7205, notifications.activeNotifications.single().id)
+        BillNotification.showReview(app, duplicate = false)
+        BillNotification.showPendingUriSync(app)
+        ledger.reply = """{"success":true,"bill_id":"OK72"}"""
+        runBatch()
+        assertEquals(7203, notifications.activeNotifications.single().id)
+        assertTrue(drive { BillAPI.sync().isEmpty() })
+        assertEquals(listOf("add_bill", "add_bill", "add_bill"), ledger.tools)
+    }
+
+    @Test fun duplicateBeforeMcpWritePostsReviewOnlyAndDoesNotResend() {
+        val ledger = writableLedger()
+        app.registerBillNotifications()
+        drive { db.settingDao().set(org.ezbook.server.constant.Setting.AUTO_GROUP, "true") }
+        val now = System.currentTimeMillis()
+        ledger.rows = """[{"bill_id":"R10","time":$now,"amount":18,"type":"expense","category":"其他"}]"""
+        val bill = BillInfoModel(type = BillType.Expend, money = 18.0, time = now)
+        saveAndWait(bill)
+        assertEquals(BillState.Edited, bill.state)
+        assertEquals(app.getString(R.string.buffer_duplicate_hint), bill.syncError)
+        val review = notifications.activeNotifications.single()
+        assertEquals(7203, review.id)
+        assertEquals(app.getString(R.string.bill_duplicate_review_title),
+            review.notification.extras.getString(Notification.EXTRA_TITLE))
+        BillNotification.cancelReview(app)
+        runBatch()
+        assertTrue(notifications.activeNotifications.isEmpty())
+        assertEquals(listOf("query_bills"), ledger.tools)
     }
 
     @Test fun missingCategoryAllowsCorrectedBill() =
@@ -586,6 +677,7 @@ class PendingSyncTest : AppServerTestBase() {
         val bill = save()
         ledger.reply = """{"success":false,"message":"拒绝操作","write_log_id":"W170","bill_id":"A170"}"""
         assertFalse(BillTool.syncBill(bill).success)
+        assertEquals(7205, notifications.activeNotifications.single().id)
         val pending = BillAPI.uncommitted().single()
         assertEquals(BillState.Edited, pending.state)
         assertTrue(pending.syncError.isNotBlank())
@@ -593,6 +685,7 @@ class PendingSyncTest : AppServerTestBase() {
         assertNull(shadowOf(app).nextStartedActivity)
         ledger.reply = """{"success":true,"bill_id":"A171"}"""
         assertTrue(BillTool.syncBill(pending).success)
+        assertTrue(notifications.activeNotifications.isEmpty())
         assertEquals(listOf("add_bill", "add_bill"), ledger.tools)
         assertEquals("A171", db.mcpWriteAuditDao().activeForBill(bill.id).single().remoteBillId)
         assertEquals("", BillAPI.get(bill.id)!!.syncError)

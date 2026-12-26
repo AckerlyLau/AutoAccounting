@@ -1,8 +1,11 @@
 package net.ankio.auto.service
 
+import android.app.Notification
+import android.app.NotificationManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import net.ankio.auto.R
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.service.overlay.InProcessBillOverlayHost
 import net.ankio.auto.service.overlay.BillOverlayHost
@@ -10,9 +13,11 @@ import net.ankio.auto.service.overlay.BillWindowManager
 import net.ankio.auto.service.overlay.OverlayHostContext
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
+import net.ankio.auto.ui.screen.bill.LedgerTestServer
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.analysis.BillService
 import org.ezbook.server.constant.BillState
+import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.intent.BillInfoIntent
 import org.junit.After
@@ -24,6 +29,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
@@ -68,6 +74,30 @@ class BillDispatchTest : AppServerTestBase() {
         val intent = autoBill()
         assertTrue(BillService.inProcessIntentHandler!!.invoke(intent))
         assertSaved(intent, viaService)
+    }
+
+    @Test fun backgroundAutoBillPostsResultAfterMcpReceiptWithPopupsOff() {
+        PrefManager.manualSync = false
+        PrefManager.yimuMcpSilentWrite = true
+        drive { db.settingDao().set(Setting.AUTO_GROUP, "false") }
+        val server = LedgerTestServer(license)
+        server.reply = """{"success":true,"bill_id":"R80"}"""
+        val manager = app.getSystemService(NotificationManager::class.java)
+        BillNotification.showReview(app, duplicate = false)
+        val intent = autoBill()
+        assertTrue(BillService.inProcessIntentHandler!!.invoke(intent))
+        drive {
+            withTimeout(5000) {
+                while (manager.activeNotifications.none { it.id == 7201 }) delay(10)
+            }
+            assertEquals(BillState.Synced, BillAPI.get(intent.billInfoModel.id)?.state)
+        }
+        assertEquals(listOf("add_bill"), server.tools)
+        assertEquals(setOf(7201, 7203), manager.activeNotifications.map { it.id }.toSet())
+        val result = manager.activeNotifications.single { it.id == 7201 }.notification
+        assertEquals(app.getString(R.string.bill_result_title), result.extras.getString(Notification.EXTRA_TITLE))
+        assertNull(ShadowToast.getTextOfLatestToast())
+        assertNull(shadowOf(app).nextStartedActivity)
     }
 
     @Test fun foregroundServiceReceivesBillDirectly() {

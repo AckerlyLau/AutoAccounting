@@ -30,6 +30,8 @@ import kotlinx.coroutines.withContext
 import net.ankio.auto.App
 import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
+import net.ankio.auto.autoApp
+import net.ankio.auto.service.BillNotification
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.ui.utils.ToastUtils
@@ -152,6 +154,11 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
             failed = result.isFailure
             entries = result.getOrDefault(emptyList())
             selected = selected.intersect(selectable.map { it.key }.toSet())
+            // 完整查询包含跨保留期的全部待复核项。折叠的本地草稿仍要按真实同步队列核对。
+            if (result.isSuccess) {
+                if (entries.none { it.filter == BufferFilter.PENDING_REVIEW }) BillNotification.cancelReview(autoApp)
+                BillNotification.cancelPendingSyncIfEmpty(autoApp)
+            }
         }
     }
 

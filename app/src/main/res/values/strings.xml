@@ -340,7 +340,7 @@
     <string name="rule_testing">Testing rule…</string>
     <string name="loading">Loading…</string>
     <string name="setting_bill_one_api_uri">API address</string>
-    <string name="setting_bill_auto_record">Show notification for auto-recorded bills</string>
+    <string name="setting_bill_auto_record">Bubbles for auto-recorded bills</string>
     <string name="setting_clear_database">Clear database</string>
     <string name="clear_db_desc">Irreversible operation, only use when uninstalling auto accounting.</string>
     <string name="clear_db_msg">Are you sure you want to clear the database? Please ensure backup before clearing database.</string>
@@ -393,8 +393,8 @@
     <string name="un_group_message">Are you sure you want to split this order from the current order into an independent order?</string>
     <string name="assets_map_title">Unrecognized asset found</string>
     <string name="assets_map_description">Accounting app cannot handle unrecognized assets, please map the following assets to ensure correct asset names.</string>
-    <string name="setting_duplicated">Duplicate bill alert</string>
-    <string name="setting_duplicated_summary">Show a popup when a duplicate bill is detected</string>
+    <string name="setting_duplicated">Duplicate bill alerts</string>
+    <string name="setting_duplicated_summary">Show an option to undo the merge when duplicate bills are combined.</string>
     <string name="income_reimbursement_info">Reimbursement - %s</string>
     <string name="income_refund_info">Refund - %s</string>
     <string name="refund">Refund</string>
@@ -772,7 +772,7 @@
         <item quantity="one">Income and expense bills with the same amount within %d second will be identified as transfer</item>
         <item quantity="other">Income and expense bills with the same amount within %d seconds will be identified as transfer</item>
     </plurals>
-    <string name="setting_bill_auto_record_summary">Show notification when auto recording bills</string>
+    <string name="setting_bill_auto_record_summary">Show a brief message when a bill is recorded automatically.</string>
     <string name="setting_default_book">Default Book</string>
     <string name="setting_default_book_summary">Default book for new bills</string>
 
@@ -797,10 +797,18 @@
     <string name="float_position_left">Left</string>
     <string name="float_position_right">Right</string>
     <string name="float_position_top">Top</string>
+    <string name="setting_toast_style">Bubble style</string>
+    <string name="toast_style_system">System toast</string>
+    <string name="toast_style_overlay">Floating color bubble</string>
+    <string name="setting_toast_style_summary">System toasts may be hidden in the background. Floating bubbles fall back to system toasts without overlay permission.</string>
+    <string name="setting_toast_position_summary">Applies to floating bubbles and duplicate bill alerts.</string>
+    <string name="setting_bill_result_notification">Notify when a bill is recorded</string>
+    <string name="setting_bill_result_notification_summary">Show a system notification when a bill is recorded. Tap it to see submitted bills.</string>
+    <string name="setting_bill_attention_notification_summary">Notify me about bills that need review, pending sync and sync failures.</string>
     <string name="toast_position_top">Top</string>
     <string name="toast_position_center">Center</string>
     <string name="toast_position_bottom">Bottom</string>
-    <string name="setting_toast_position">Toast Position</string>
+    <string name="setting_toast_position">Alert position</string>
     <!-- Float action display names -->
     <string name="float_action_dismiss">Dismiss</string>
     <string name="float_action_auto_record">Auto Record</string>
@@ -952,6 +960,13 @@
     <string name="setting_allow_background_uri_launch_summary">Enable only if the system permits background pop-ups and linked app launches. Otherwise, bills wait for foreground sync. Silent MCP sync is unaffected.</string>
     <string name="sync_changed">This bill has changed. Check the latest entry before syncing.</string>
     <string name="sync_partial">Synced %1$d. Pending sync: %2$d.</string>
+    <string name="bill_result_channel">Bill confirmations</string>
+    <string name="bill_attention_channel">Pending actions and reviews</string>
+    <string name="bill_result_title">Bill recorded</string>
+    <string name="bill_result_transfer">Transfer</string>
+    <string name="bill_review_title">Bill needs review</string>
+    <string name="bill_duplicate_review_title">Review a possible duplicate bill</string>
+    <string name="bill_sync_failed_title">Bill sync failed</string>
     <string name="pending_sync_title">Bills pending sync</string>
     <string name="pending_sync_body">Tap to open the app and sync saved bills.</string>
     <string name="pending_sync_reason">Background app launch blocked. Open the app to sync saved bills.</string>

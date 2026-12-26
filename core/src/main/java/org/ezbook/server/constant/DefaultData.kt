@@ -75,7 +75,10 @@ object DefaultData {
     // 交互设置 (settings_interaction.xml)
     // ===================================================================
 
-    // -------- 提醒设置 --------
+    // -------- 通知设置 --------
+    const val TOAST_STYLE = "system"
+    const val BILL_RESULT_NOTIFICATION = true
+    const val BILL_ATTENTION_NOTIFICATION = true
     val TOAST_POSITION: String = "bottom"                           // 提醒默认位置：底部
     val SHOW_SUCCESS_POPUP = true                                   // 成功提示弹窗默认开启
     val SHOW_DUPLICATED_POPUP: Boolean = true                       // 重复提示弹窗默认开启

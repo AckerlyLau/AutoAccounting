@@ -2,7 +2,12 @@ package net.ankio.auto.utils
 
 import android.app.Application
 import android.content.Context
+import android.content.res.Configuration
 import androidx.test.core.app.ApplicationProvider
+import net.ankio.auto.R
+import net.ankio.auto.ui.screen.prefs.ChoicePref
+import net.ankio.auto.ui.screen.prefs.InteractionPrefs
+import org.ezbook.server.constant.Setting
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -12,6 +17,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.lang.reflect.Method
+import java.util.Locale
 
 /**
  * 逐个设置项写入非默认值再读回：发现 getter/setter 键或类型不一致（复制粘贴错误），
@@ -53,6 +59,7 @@ class PrefManagerTest {
             "WebdavUrl" -> "https://example.org/dav"
             "AgentTemperature" -> "1.1"
             "AgentToolMode" -> "react"
+            "ToastStyle" -> "overlay"
             else -> "v_${p.name}"
         }
     }
@@ -74,6 +81,68 @@ class PrefManagerTest {
         assertEquals("getter/setter 不一致的设置项", emptyList<String>(), mismatched)
         val reused = keyOwners.keys.filter { it.startsWith("<reused") }
         assertEquals("与其他设置项共用存储键的设置项", emptyList<String>(), reused)
+    }
+
+    @Test fun notificationPreferencesKeepLegacyFlagsAndPersistIndependently() {
+        assertEquals("system", PrefManager.toastStyle)
+        assertTrue(PrefManager.showSuccessPopup)
+        assertTrue(PrefManager.billResultNotification)
+        assertTrue(PrefManager.billAttentionNotification)
+
+        prefs.edit()
+            .putBoolean("setting_show_success_popup", false)
+            .putBoolean("show_duplicated_popup", false)
+            .putString("setting_toast_position", "top")
+            .commit()
+        val store = InteractionPrefs.store()
+        assertEquals(false, store.bool("showSuccessPopup"))
+        assertEquals(false, store.bool("showDuplicatedPopup"))
+        assertEquals("top", store.str("toastPosition"))
+        assertTrue(store.bool("billResultNotification"))
+        assertTrue(store.bool("billAttentionNotification"))
+        store.setStr("toastStyle", "overlay")
+        store.setBool("billResultNotification", false)
+        assertTrue(store.bool("billAttentionNotification"))
+        store.setBool("billAttentionNotification", false)
+        assertEquals("overlay", prefs.getString("setting_toast_style", null))
+        assertEquals(false, prefs.getBoolean("setting_bill_result_notification", true))
+        assertEquals(false, prefs.getBoolean("setting_bill_attention_notification", true))
+
+        PrefManager.useForTest(prefs)
+        assertEquals("overlay", PrefManager.toastStyle)
+        assertEquals("top", PrefManager.toastPosition)
+        assertEquals(false, PrefManager.billResultNotification)
+        assertEquals(false, PrefManager.billAttentionNotification)
+        PrefManager.showSuccessPopup = true
+        assertEquals(false, PrefManager.billResultNotification)
+    }
+
+    @Test fun localizedBubbleChoicesStoreTheSameStyleValues() {
+        val controller = InteractionPrefs.controller(InteractionPrefs.store(), {}, {})
+        val pref = controller.find("toastStyle") as ChoicePref
+        for (locale in listOf(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)) {
+            val context = app.createConfigurationContext(Configuration().apply { setLocale(locale) })
+            val options = pref.options(context)
+            assertEquals(listOf(
+                context.getString(R.string.toast_style_system) to "system",
+                context.getString(R.string.toast_style_overlay) to "overlay",
+            ), options)
+            for ((_, value) in options) {
+                controller.choose(pref, value)
+                assertEquals(value, prefs.getString(Setting.TOAST_STYLE, null))
+            }
+        }
+    }
+
+    @Test fun unknownToastStylesAlwaysUseTheSystemDefault() {
+        prefs.edit().putString(Setting.TOAST_STYLE, "future").commit()
+        assertEquals("system", PrefManager.toastStyle)
+        prefs.edit().putBoolean(Setting.TOAST_STYLE, true).commit()
+        assertEquals("system", PrefManager.toastStyle)
+        PrefManager.toastStyle = "overlay"
+        PrefManager.toastStyle = "unknown"
+        assertEquals("system", PrefManager.toastStyle)
+        assertEquals("system", prefs.getString(Setting.TOAST_STYLE, null))
     }
 
     @Test fun independentAgentDefaultsAndBounds() {

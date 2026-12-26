@@ -2,6 +2,8 @@ package org.ezbook.server.ledger.yimu
 
 import androidx.room.withTransaction
 import com.google.gson.JsonParser
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.mcp.McpJsonRpc
@@ -75,11 +77,17 @@ class YiMuReviewPipeline(
                 else row.copy(id = dao.upsert(row))
             }
         } ?: return null
-        notifyReview(saved)
         if (mode == "auto_apply" && saved.reviewState == "pending" && (suggestion?.confidence ?: 0.0) >= 0.85) {
-            runCatchingExceptCancel { applyReviewSuggestion(saved.id) }
-            return dao.byId(saved.id)
+            val latest: ExternalBillModel?
+            try {
+                runCatchingExceptCancel { applyReviewSuggestion(saved.id) }
+            } finally {
+                // 待办已落库。即使写入被取消，也只按最终状态提醒，包含仅剩标签未完成的情况。
+                latest = withContext(NonCancellable) { dao.byId(saved.id)?.also { notifyReview(it) } }
+            }
+            return latest
         }
+        notifyReview(saved)
         return saved
     }
 

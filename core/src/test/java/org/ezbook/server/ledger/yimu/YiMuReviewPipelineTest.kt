@@ -1,8 +1,13 @@
 package org.ezbook.server.ledger.yimu
 
+import com.google.gson.JsonParser
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
@@ -82,24 +87,67 @@ class YiMuReviewPipelineTest : CoreTestBase() {
     @Test fun popupNoDifferenceLowConfidenceAndAutomaticWrites() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
             val client = YiMuMcpClient(fake.config())
-            var notices = 0
-            YiMuReviewPipeline.onPending = { notices++ }
+            val notices = mutableListOf<Pair<String, Int>>()
+            YiMuReviewPipeline.onPending = { notices += it.remoteId to fake.calls.size }
             try {
                 val popup = YiMuReviewPipeline(client, "popup") { ReviewSuggestion(category = it.category, tags = listOf("旧")) }
                 assertEquals("none", popup.process(remote)?.reviewState)
-                assertEquals(0, notices)
+                assertTrue(notices.isEmpty())
                 val notify = YiMuReviewPipeline(client, "popup") { ReviewSuggestion(book = "家庭") }
                 assertEquals("pending", notify.process(remote.copy(remoteId = "popup"))?.reviewState)
-                assertEquals(1, notices)
+                assertEquals(listOf("popup" to 0), notices)
                 val auto = YiMuReviewPipeline(client, "auto_apply") {
                     ReviewSuggestion(tags = listOf("新"), confidence = if (it.remoteId == "low") 0.8 else 1.0)
                 }
                 assertEquals("pending", auto.process(remote.copy(remoteId = "low"))?.reviewState)
                 assertEquals("applied", auto.process(remote.copy(remoteId = "high"))?.reviewState)
                 assertEquals("set_bill_tags", fake.calls.single().first)
+                assertEquals(listOf("popup" to 0, "low" to 0), notices)
                 fake.nextToolResponse = """{"success":false}"""
                 assertEquals("pending", auto.process(remote.copy(remoteId = "failed"))?.reviewState)
-                assertEquals(4, notices)
+                assertEquals(listOf("popup" to 0, "low" to 0, "failed" to 2), notices)
+            } finally { YiMuReviewPipeline.onPending = null }
+        }
+    }
+
+    @Test fun partialAutoApplyNotifiesOnlyTheRemainingTagChange() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            fake.respond = { tool, _ -> if (tool == "set_bill_tags") """{"success":false}""" else null }
+            val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config()), "auto_apply") {
+                ReviewSuggestion(category = "早餐", tags = listOf("新"))
+            }
+            val notices = mutableListOf<ExternalBillModel>()
+            YiMuReviewPipeline.onPending = { notices += it }
+            try {
+                val result = pipe.process(remote)!!
+                assertEquals(listOf("update_bill", "set_bill_tags"), fake.calls.map { it.first })
+                assertEquals("pending", result.reviewState)
+                assertEquals("早餐", result.category)
+                val patch = JsonParser.parseString(result.suggestedPatchJson).asJsonObject
+                assertEquals(setOf("tags", "appDataId"), patch.keySet())
+                assertEquals(result, notices.single())
+            } finally { YiMuReviewPipeline.onPending = null }
+        }
+    }
+
+    @Test fun cancellingAutoApplyAfterSavingStillNotifiesThePendingRow() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            val ready = CompletableDeferred<Unit>()
+            val client = YiMuMcpClient(fake.config()).forSync {
+                ready.complete(Unit)
+                awaitCancellation()
+            }
+            val pipe = YiMuReviewPipeline(client, "auto_apply") { ReviewSuggestion(category = "早餐") }
+            val notices = mutableListOf<ExternalBillModel>()
+            YiMuReviewPipeline.onPending = { notices += it }
+            try {
+                val job = async { pipe.process(remote) }
+                withTimeout(5000) { ready.await() }
+                assertTrue(notices.isEmpty())
+                job.cancelAndJoin()
+                assertTrue(job.isCancelled)
+                assertEquals(YiMuMcpAPI.pendingReviews().single(), notices.single())
+                assertTrue(fake.calls.isEmpty())
             } finally { YiMuReviewPipeline.onPending = null }
         }
     }

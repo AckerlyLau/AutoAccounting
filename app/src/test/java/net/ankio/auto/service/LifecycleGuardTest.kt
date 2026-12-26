@@ -10,16 +10,32 @@ import android.hardware.SensorManager
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import net.ankio.auto.BuildConfig
+import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.activity.FloatingWindowTriggerActivity
+import net.ankio.auto.ui.activity.HomeActivity
 import net.ankio.auto.ui.activity.MainActivity
+import net.ankio.auto.ui.screen.bill.BufferFilter
+import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
 import net.ankio.tap.TapBackDetector
 import net.ankio.tap.TapBuiltinModel
 import net.ankio.tap.TapTfClassifier
 import net.ankio.tap.samsung.SamsungBackTapDetectionService
+import org.ezbook.server.constant.BillState
+import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.ExternalBillModel
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -35,6 +51,8 @@ import org.robolectric.util.ReflectionHelpers.getField
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class LifecycleGuardTest : AppServerTestBase() {
+    @get:Rule val compose = createEmptyComposeRule()
+
     @Implements(Service::class)
     class Denied : ShadowService() {
         companion object { var error: RuntimeException = SecurityException() }
@@ -140,15 +158,68 @@ class LifecycleGuardTest : AppServerTestBase() {
     @Test fun reviewTargetsTheExistingTaskAndDoesNotReplayInHistory() {
         PrefManager.yimuReviewMode = "suggest"
         val manager = app.getSystemService(NotificationManager::class.java)
-        YiMuReviewNotification.show(app)
+        BillNotification.showReview(app, duplicate = false)
         val intent = shadowOf(shadowOf(manager).getNotification(7203).contentIntent).savedIntent
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         assertEquals(flags, intent.flags and flags)
-        val home = Robolectric.buildActivity(net.ankio.auto.ui.activity.HomeActivity::class.java)
+        val home = Robolectric.buildActivity(HomeActivity::class.java)
         val history = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
         home.newIntent(history)
-        assertEquals(YiMuReviewNotification.ACTION, home.get().intent.action)
+        assertEquals(BillNotification.ACTION_REVIEW, home.get().intent.action)
         home.newIntent(intent)
         assertNull(home.get().intent.action)
+    }
+
+    @Test fun notificationTapsReachTheRequestedBufferEvenOnReentry() {
+        PrefManager.autoCheckRuleUpdate = false
+        PrefManager.helpDocumentationOpened = true
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        ToastUtils.init(app)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        fun tap(id: Int) = Intent(shadowOf(shadowOf(manager).getNotification(id).contentIntent).savedIntent)
+        val row = BillInfoModel(state = BillState.Synced, money = 12.0, time = System.currentTimeMillis())
+        val saved = drive { BillAPI.put(row) }
+        val draft = drive { BillAPI.put(row.copy(state = BillState.Edited)) }
+        val review = drive {
+            db.externalBillDao().insert(ExternalBillModel(source = "yimu_mcp", remoteId = "review",
+                origin = "external_auto", reviewState = "pending", time = row.time, type = "expense", money = 12.0))
+        }
+        BillNotification.showReview(app, duplicate = false)
+        BillNotification.showPendingUriSync(app)
+        BillNotification.showSyncFailed(app, "Offline")
+        BillNotification.showResult(app, row)
+        val home = Robolectric.buildActivity(HomeActivity::class.java, tap(7201)).setup()
+        fun expect(filter: BufferFilter, entry: String? = null) {
+            compose.waitUntil(6000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.onAllNodes(hasTestTag("buffer:filter:$filter") and isSelected()).fetchSemanticsNodes(false).size == 1 &&
+                    (entry == null || compose.onAllNodesWithTag("buffer:$entry").fetchSemanticsNodes(false).size == 1)
+            }
+        }
+        try {
+            expect(BufferFilter.COMMITTED, "local:$saved")
+            compose.onNodeWithTag("buffer:filter:ALL").performScrollTo().performClick()
+            home.newIntent(tap(7201))
+            expect(BufferFilter.COMMITTED, "local:$saved")
+            home.newIntent(tap(7203))
+            expect(BufferFilter.PENDING_REVIEW, "review:$review")
+            val failure = tap(7205)
+            home.newIntent(Intent(failure))
+            expect(BufferFilter.UNCOMMITTED, "local:$draft")
+            home.newIntent(tap(7201).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+            expect(BufferFilter.UNCOMMITTED, "local:$draft")
+            compose.onNodeWithTag("buffer:filter:ALL").performScrollTo().performClick()
+            home.recreate()
+            expect(BufferFilter.ALL)
+            home.newIntent(failure)
+            expect(BufferFilter.UNCOMMITTED, "local:$draft")
+            home.pause().newIntent(tap(7204))
+            assertEquals(BillState.Edited, drive { BillAPI.get(draft)?.state })
+            home.resume()
+            compose.waitUntil(6000) { drive { BillAPI.get(draft)?.state == BillState.Synced } }
+            assertEquals(0, license.requestCount)
+        } finally {
+            home.pause().stop().destroy()
+        }
     }
 }

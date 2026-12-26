@@ -27,6 +27,8 @@ object InteractionPrefs {
     fun store(): PrefStore = TablePrefStore(
         bools = mapOf(
             "showSuccessPopup" to b({ PrefManager.showSuccessPopup }, { PrefManager.showSuccessPopup = it }),
+            "billResultNotification" to b({ PrefManager.billResultNotification }, { PrefManager.billResultNotification = it }),
+            "billAttentionNotification" to b({ PrefManager.billAttentionNotification }, { PrefManager.billAttentionNotification = it }),
             "showDuplicatedPopup" to b({ PrefManager.showDuplicatedPopup }, { PrefManager.showDuplicatedPopup = it }),
             "ocrBackTapTrigger" to b({ PrefManager.ocrBackTapTrigger }, { PrefManager.ocrBackTapTrigger = it }),
             "ocrAccessibilityAutoTrigger" to b({ PrefManager.ocrAccessibilityAutoTrigger }, { PrefManager.ocrAccessibilityAutoTrigger = it }),
@@ -42,6 +44,7 @@ object InteractionPrefs {
             "floatClick" to s({ PrefManager.floatClick }, { PrefManager.floatClick = it }),
             "floatLongClick" to s({ PrefManager.floatLongClick }, { PrefManager.floatLongClick = it }),
             "floatGravityPosition" to s({ PrefManager.floatGravityPosition }, { PrefManager.floatGravityPosition = it }),
+            "toastStyle" to s({ PrefManager.toastStyle }, { PrefManager.toastStyle = it }),
             "toastPosition" to s({ PrefManager.toastPosition }, { PrefManager.toastPosition = it }),
         ),
         ints = mapOf(
@@ -55,12 +58,21 @@ object InteractionPrefs {
     fun controller(store: PrefStore, onBackTapChanged: () -> Unit, openPageSignatures: () -> Unit): PrefsController {
         fun sw(key: String, icon: Int, title: Int, summary: Int, after: () -> Unit = {}) =
             SwitchPref(key, icon, title, summary, { store.bool(key) }, { store.setBool(key, it); after() })
-        fun choice(key: String, icon: Int, title: Int, entries: Int, values: Int) =
-            ChoicePref(key, icon, title, entries, values, { store.str(key) }, { store.setStr(key, it) })
+        fun choice(key: String, icon: Int, title: Int, entries: Int, values: Int, summary: Int? = null) =
+            ChoicePref(key, icon, title, { ctx ->
+                ctx.resources.getStringArray(entries).zip(ctx.resources.getStringArray(values))
+            }, { store.str(key) }, { store.setStr(key, it) }, summaryRes = summary)
         return PrefsController(listOf(
             PrefSection(R.string.setting_category_notification_settings, listOf(
-                choice("toastPosition", R.drawable.ic_notifications, R.string.setting_toast_position, R.array.toast_position_texts, R.array.toast_position_values),
+                choice("toastStyle", R.drawable.ic_notifications, R.string.setting_toast_style,
+                    R.array.toast_style_texts, R.array.toast_style_values, R.string.setting_toast_style_summary),
+                choice("toastPosition", R.drawable.ic_notifications, R.string.setting_toast_position,
+                    R.array.toast_position_texts, R.array.toast_position_values, R.string.setting_toast_position_summary),
                 sw("showSuccessPopup", R.drawable.ic_notifications, R.string.setting_bill_auto_record, R.string.setting_bill_auto_record_summary),
+                sw("billResultNotification", R.drawable.ic_notifications, R.string.setting_bill_result_notification,
+                    R.string.setting_bill_result_notification_summary),
+                sw("billAttentionNotification", R.drawable.ic_notifications, R.string.bill_attention_channel,
+                    R.string.setting_bill_attention_notification_summary),
                 sw("showDuplicatedPopup", R.drawable.ic_notifications, R.string.setting_duplicated, R.string.setting_duplicated_summary),
             )),
             PrefSection(R.string.setting_category_ocr, listOf(

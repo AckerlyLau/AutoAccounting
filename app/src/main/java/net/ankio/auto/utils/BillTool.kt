@@ -28,7 +28,7 @@ import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
-import net.ankio.auto.service.PendingSyncNotification
+import net.ankio.auto.service.BillNotification
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.utils.ToastUtils
 import org.ezbook.server.constant.BillState
@@ -172,7 +172,7 @@ object BillTool {
             return
         }
         if (billsToSync.isEmpty()) {
-            PendingSyncNotification.cancel(autoApp)
+            BillNotification.cancelPendingSync(autoApp)
             ToastUtils.info(R.string.sync_no_bills)
             return
         }
@@ -202,7 +202,7 @@ object BillTool {
             ToastUtils.error(R.string.bill_queue_failed)
             return
         }.size
-        if (pendingCount == 0) PendingSyncNotification.cancel(autoApp)
+        if (pendingCount == 0) BillNotification.cancelPendingSync(autoApp)
         if (duplicate) {
             ToastUtils.info(R.string.buffer_duplicate_hint)
         } else if (pendingCount == 0) {
@@ -247,7 +247,10 @@ object BillTool {
     suspend fun syncBill(billInfoModel: BillInfoModel): LedgerSyncResult {
         val adapter = AppAdapterManager.adapter()
         val result = adapter.syncBill(billInfoModel, ::prepareBillForSync)
-        if (result.success) delay(adapter.sleep())
+        if (result.success) {
+            BillNotification.cancelPendingSyncIfEmpty(autoApp)
+            delay(adapter.sleep())
+        }
         return result
     }
 
@@ -339,10 +342,17 @@ object BillTool {
                                 original.id = bill.id
                                 original.state = bill.state
                                 original.syncError = bill.syncError
-                                if (messageId == R.string.yimu_refund_pending_check || messageId == R.string.buffer_duplicate_hint) {
-                                    ToastUtils.warn(messageId)
-                                } else if (PrefManager.showSuccessPopup) {
-                                    ToastUtils.info(autoApp.getString(messageId, bill.money.toString()))
+                                when (messageId) {
+                                    R.string.auto_success -> {
+                                        BillNotification.showResult(autoApp, bill)
+                                        if (PrefManager.showSuccessPopup) {
+                                            ToastUtils.success(autoApp.getString(messageId, bill.money.toString()))
+                                        }
+                                    }
+                                    R.string.yimu_refund_pending_check, R.string.buffer_duplicate_hint -> ToastUtils.warn(messageId)
+                                    else -> if (PrefManager.showSuccessPopup) {
+                                        ToastUtils.info(autoApp.getString(messageId, bill.money.toString()))
+                                    }
                                 }
                             }
                             SaveResult.Changed -> ToastUtils.warn(

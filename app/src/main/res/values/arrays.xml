@@ -123,6 +123,16 @@
         <item>top</item>
     </string-array>
 
+    <string-array name="toast_style_texts" translatable="false">
+        <item>@string/toast_style_system</item>
+        <item>@string/toast_style_overlay</item>
+    </string-array>
+
+    <string-array name="toast_style_values" translatable="false">
+        <item>system</item>
+        <item>overlay</item>
+    </string-array>
+
     <!-- Toast position options -->
     <string-array name="toast_position_texts" translatable="false">
         <item>@string/toast_position_top</item>

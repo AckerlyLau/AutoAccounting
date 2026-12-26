@@ -25,7 +25,7 @@ import net.ankio.auto.autoApp
 import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.toast.ThemeToast
 
-/** 非交互提示只使用系统文字 Toast，不为提示创建悬浮窗。 */
+/** 默认使用系统短提示。彩色气泡由 ThemeToast 处理悬浮窗权限和回退。 */
 object ToastUtils {
     private val main by lazy { Handler(Looper.getMainLooper()) }
     @Volatile private var appContext: Context? = null
@@ -37,21 +37,28 @@ object ToastUtils {
         ThemeToast.init(application)
     }
 
+    fun success(resId: Int) = success(context.getString(resId))
     fun info(resId: Int) = info(context.getString(resId))
     fun warn(resId: Int) = warn(context.getString(resId))
     fun error(resId: Int) = error(context.getString(resId))
 
-    fun info(msg: String) = show(msg)
-    fun warn(msg: String) = show(msg)
-    fun error(msg: String) = show(msg)
+    fun success(msg: String) = show(msg, ThemeToast.Style.Success)
+    fun info(msg: String) = show(msg, ThemeToast.Style.Info)
+    fun warn(msg: String) = show(msg, ThemeToast.Style.Warning)
+    fun error(msg: String) = show(msg, ThemeToast.Style.Error)
 
-    private fun show(msg: String) {
+    private fun show(msg: String, style: ThemeToast.Style) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            main.post { show(msg) }
+            main.post { show(msg, style) }
             return
         }
         current?.cancel()
-        current = Toast.makeText(context, msg, Toast.LENGTH_SHORT).also { it.show() }
+        if (PrefManager.toastStyle == "overlay") {
+            current = null
+            ThemeToast.show(msg, style, ThemeToast.Config.fromPosition(PrefManager.toastPosition))
+        } else {
+            current = Toast.makeText(context, msg, Toast.LENGTH_SHORT).also { it.show() }
+        }
     }
 
     /** 交互式 RepeatToast 仍遵循用户的位置设置。 */

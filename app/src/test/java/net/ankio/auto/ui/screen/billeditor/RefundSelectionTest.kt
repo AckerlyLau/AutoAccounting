@@ -1,5 +1,7 @@
 package net.ankio.auto.ui.screen.billeditor
 
+import android.app.Notification
+import android.app.NotificationManager
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -426,6 +428,16 @@ class RefundSelectionTest : AppServerTestBase() {
         staleAtSource(50.0) { online = false }
     }
 
+    private val notifications get() = app.getSystemService(NotificationManager::class.java)
+
+    private fun assertFailureNotice() {
+        val error = notifications.activeNotifications.single()
+        assertEquals(7205, error.id)
+        val reason = queued().single().syncError
+        assertTrue(reason.isNotBlank())
+        assertEquals(reason, error.notification.extras.getString(Notification.EXTRA_TEXT))
+    }
+
     private fun syncBatch() {
         val done = CompletableDeferred<Unit>()
         BillTool.syncBills { done.complete(Unit) }
@@ -450,6 +462,7 @@ class RefundSelectionTest : AppServerTestBase() {
         remoteAmount = 80.0
         syncBatch()
         assertPreserved(saved)
+        assertFailureNotice()
         assertTrue("batch sync must not replace the chosen version", selection(saved) == chosen)
         val notice = ShadowToast.getTextOfLatestToast().orEmpty()
         assertTrue(app.getString(R.string.sync_partial, 0, 1) in notice)
@@ -465,6 +478,7 @@ class RefundSelectionTest : AppServerTestBase() {
         assertEquals(listOf(65.0), updates)
         assertEquals(BillState.Synced, drive { BillAPI.get(selected.id) }?.state)
         assertTrue(queued().isEmpty())
+        assertTrue(notifications.activeNotifications.isEmpty())
     }
 
     @Test fun explicitDeletionRefusalAllowsOnlyOneFallbackRefundIncome() {
@@ -508,6 +522,8 @@ class RefundSelectionTest : AppServerTestBase() {
 
     @Test fun immediateSyncStoresErrorEvenWhenSuccessPopupsAreOff() {
         val pending = immediateRefund { deleteError = "Server timeout waiting for write confirmation" }
+        assertFailureNotice()
+        assertFalse("Server timeout" in pending.syncError)
         assertEquals("330", pending.extendData)
         assertEquals(listOf("/A delete_bill 330"), writes)
         assertTrue(pending.syncError.isNotBlank())
@@ -515,6 +531,7 @@ class RefundSelectionTest : AppServerTestBase() {
 
     @Test fun immediateSyncRejectsChangedExpenseEvenWhenSuccessPopupsAreOff() {
         val pending = immediateRefund { revision++ }
+        assertFailureNotice()
         assertPreserved(pending)
         assertEquals(app.getString(R.string.yimu_refund_pending_check), ShadowToast.getTextOfLatestToast())
     }

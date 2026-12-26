@@ -28,6 +28,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
+import net.ankio.auto.autoApp
+import net.ankio.auto.service.BillNotification
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.ui.models.OrderGroup
@@ -82,10 +84,22 @@ interface BillRepository {
 
         override suspend fun removeRemote(link: RemoteBillRef): Boolean {
             if (!capabilities.supportsDirectRemoteEdit) return false
-            return YiMuMcpAPI.deleteRemoteBill(PrefManager.yimuConfig(), link.remoteId, link.localBillId).success
+            val deleted = YiMuMcpAPI.deleteRemoteBill(PrefManager.yimuConfig(), link.remoteId, link.localBillId).success
+            if (deleted && runCatchingExceptCancel { YiMuMcpAPI.pendingReviews().isEmpty() }.getOrDefault(false)) {
+                BillNotification.cancelReview(autoApp)
+            }
+            return deleted
         }
-        override suspend fun remove(id: Long) { check(BillAPI.removeConfirmed(id)) }
-        override suspend fun clear() { BillAPI.clear() }
+
+        override suspend fun remove(id: Long) {
+            check(BillAPI.removeConfirmed(id))
+            BillNotification.cancelPendingSyncIfEmpty(autoApp)
+        }
+
+        override suspend fun clear() {
+            BillAPI.clear()
+            BillNotification.cancelPendingSyncIfEmpty(autoApp)
+        }
     }
 }
 

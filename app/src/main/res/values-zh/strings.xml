@@ -323,7 +323,7 @@
     <string name="rule_testing">测试规则…</string>
     <string name="loading">加载中…</string>
     <string name="setting_bill_one_api_uri">API 地址</string>
-    <string name="setting_bill_auto_record">自动记录账单时显示提醒</string>
+    <string name="setting_bill_auto_record">自动记账气泡提醒</string>
     <string name="setting_clear_database">清除数据库</string>
     <string name="clear_db_desc">不可逆操作，仅在卸载自动记账时使用。</string>
     <string name="clear_db_msg">您确定要清除数据库吗？请确保在清除数据库前进行备份。</string>
@@ -375,8 +375,8 @@
     <string name="un_group_message">您确定要将此账单从当前账单中拆分为独立账单吗？</string>
     <string name="assets_map_title">发现未识别资产</string>
     <string name="assets_map_description">记账应用无法处理未识别的资产，请映射以下资产以确保正确的资产名称。</string>
-    <string name="setting_duplicated">检测到重复账单弹出提醒</string>
-    <string name="setting_duplicated_summary">当检测到重复账单时，弹出提醒窗口</string>
+    <string name="setting_duplicated">重复账单提示</string>
+    <string name="setting_duplicated_summary">自动合并重复账单时显示提示，可点按撤销合并。</string>
     <string name="income_reimbursement_info">报销 - %s</string>
     <string name="income_refund_info">退款 - %s</string>
     <string name="refund">退款</string>
@@ -677,7 +677,7 @@
     <string name="setting_category_bill_management">账单管理</string>
     <string name="setting_category_bill_mark">账单标记</string>
     <string name="setting_category_category_management">分类管理</string>
-    <string name="setting_category_notification_settings">提醒设置</string>
+    <string name="setting_category_notification_settings">通知设置</string>
     <string name="setting_category_popup_style_settings">弹窗风格</string>
     <string name="setting_category_recording_panel">记账面板</string>
     <string name="setting_category_prompt_management">提示词管理</string>
@@ -702,7 +702,7 @@
     <plurals name="setting_auto_transfer_time_threshold_summary">
         <item quantity="other">前后 %d 秒内的相同金额收入和支出账单会被识别为转账</item>
     </plurals>
-    <string name="setting_bill_auto_record_summary">自动记录账单时显示提醒</string>
+    <string name="setting_bill_auto_record_summary">自动记账成功后短暂显示提示气泡。</string>
     <string name="setting_default_book">默认账本</string>
     <string name="setting_default_book_summary">新账单的默认账本</string>
 
@@ -719,6 +719,14 @@
     <string name="float_position_left">左侧</string>
     <string name="float_position_right">右侧</string>
     <string name="float_position_top">顶部</string>
+    <string name="setting_toast_style">气泡样式</string>
+    <string name="toast_style_system">系统原生 Toast</string>
+    <string name="toast_style_overlay">彩色悬浮气泡</string>
+    <string name="setting_toast_style_summary">系统提示在后台可能不显示。彩色气泡需要悬浮窗权限，未授权时改用系统提示。</string>
+    <string name="setting_toast_position_summary">仅影响彩色悬浮气泡和重复账单提示。</string>
+    <string name="setting_bill_result_notification">记账结果系统通知</string>
+    <string name="setting_bill_result_notification_summary">记账成功后发送系统通知，点击查看已提交的账单。</string>
+    <string name="setting_bill_attention_notification_summary">有账单待复核、待前台同步或同步失败时发送系统通知。</string>
     <string name="toast_position_top">顶部</string>
     <string name="toast_position_center">中间</string>
     <string name="toast_position_bottom">底部</string>
@@ -814,6 +822,13 @@
     <string name="setting_allow_background_uri_launch_summary">仅在系统已授予「后台弹出界面」和「关联启动」权限时开启。关闭时，后台账单会保留到前台同步，不影响 MCP 静默记账。</string>
     <string name="sync_changed">账单已变更，请核对最新记录后再同步。</string>
     <string name="sync_partial">已同步 %1$d 条，仍有 %2$d 条待同步</string>
+    <string name="bill_result_channel">记账结果通知</string>
+    <string name="bill_attention_channel">待处理与复核通知</string>
+    <string name="bill_result_title">记账成功</string>
+    <string name="bill_result_transfer">转账</string>
+    <string name="bill_review_title">账单待复核</string>
+    <string name="bill_duplicate_review_title">疑似重复账单待复核</string>
+    <string name="bill_sync_failed_title">账单同步失败</string>
     <string name="pending_sync_title">账单待同步</string>
     <string name="pending_sync_body">点击打开自动记账，同步已保存的账单。</string>
     <string name="pending_sync_reason">后台未拉起记账软件，请在前台同步已保存的账单。</string>

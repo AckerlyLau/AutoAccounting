@@ -631,7 +631,14 @@ object PrefManager {
     // 交互设置 (settings_interaction.xml)
     // ===================================================================
 
-    // -------- 提醒设置 --------
+    // -------- 通知设置 --------
+    private fun validToastStyle(value: String) =
+        if (value == "overlay") value else DefaultData.TOAST_STYLE
+
+    var toastStyle: String
+        get() = validToastStyle(getString(Setting.TOAST_STYLE, DefaultData.TOAST_STYLE))
+        set(value) = putString(Setting.TOAST_STYLE, validToastStyle(value))
+
     /** 提醒位置 - top/center/bottom */
     var toastPosition: String
         get() = getString(Setting.TOAST_POSITION, DefaultData.TOAST_POSITION)
@@ -641,6 +648,14 @@ object PrefManager {
     var showSuccessPopup: Boolean
         get() = getBoolean(Setting.SHOW_SUCCESS_POPUP, DefaultData.SHOW_SUCCESS_POPUP)
         set(value) = putBoolean(Setting.SHOW_SUCCESS_POPUP, value)
+
+    var billResultNotification: Boolean
+        get() = getBoolean(Setting.BILL_RESULT_NOTIFICATION, DefaultData.BILL_RESULT_NOTIFICATION)
+        set(value) = putBoolean(Setting.BILL_RESULT_NOTIFICATION, value)
+
+    var billAttentionNotification: Boolean
+        get() = getBoolean(Setting.BILL_ATTENTION_NOTIFICATION, DefaultData.BILL_ATTENTION_NOTIFICATION)
+        set(value) = putBoolean(Setting.BILL_ATTENTION_NOTIFICATION, value)
 
     /** 重复提示弹窗开关 - 检测到重复记录时是否提示 */
     var showDuplicatedPopup: Boolean

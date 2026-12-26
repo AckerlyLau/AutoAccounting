@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.prefs
 
+import net.ankio.auto.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -31,6 +32,24 @@ class InteractionPrefsTest {
         assertEquals(1, restarts)
         c.toggle(c.find("ocrShowAnimation") as SwitchPref, true)
         assertEquals(1, restarts)
+    }
+
+    @Test fun notificationControlsAreGroupedInOrderAndWorkIndependently() {
+        val section = c.sections.single { it.title == R.string.setting_category_notification_settings }
+        val switches = listOf("showSuccessPopup", "billResultNotification", "billAttentionNotification", "showDuplicatedPopup")
+        assertEquals(listOf("toastStyle", "toastPosition") + switches, section.items.map { it.key })
+        c.choose(c.find("toastStyle") as ChoicePref, "overlay")
+        c.choose(c.find("toastPosition") as ChoicePref, "center")
+        for (key in switches) {
+            val pref = c.find(key) as SwitchPref
+            assertNotNull(pref.summary)
+            c.toggle(pref, true)
+            assertEquals(listOf(key), switches.filter(store::bool))
+            c.toggle(pref, false)
+        }
+        assertEquals("overlay", store.str("toastStyle"))
+        assertEquals("center", store.str("toastPosition"))
+        assertEquals(0, restarts)
     }
 
     @Test fun timeoutValidation() {

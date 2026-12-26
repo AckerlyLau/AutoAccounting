@@ -41,7 +41,8 @@ class BillBufferPage : ComposePage(), BufferActions {
     companion object {
         const val ARG_FILTER = "filter"
         const val FILTER_PENDING_REVIEW = "pending_review"
-        fun pendingArgs() = Bundle().apply { putString(ARG_FILTER, FILTER_PENDING_REVIEW) }
+        fun filterArgs(filter: BufferFilter) = Bundle().apply { putString(ARG_FILTER, filter.name.lowercase()) }
+        fun pendingArgs() = filterArgs(BufferFilter.PENDING_REVIEW)
     }
 
     private val dialogs = DataDialogs(this)
@@ -56,8 +57,9 @@ class BillBufferPage : ComposePage(), BufferActions {
     override fun Content() {
         val vm = viewModel<BillBufferViewModel>(factory = viewModelFactory {
             initializer {
-                val pending = arguments?.getString(ARG_FILTER) == FILTER_PENDING_REVIEW
-                BillBufferViewModel(if (pending) BufferFilter.PENDING_REVIEW else BufferFilter.ALL)
+                val requested = arguments?.getString(ARG_FILTER)
+                val filter = BufferFilter.entries.firstOrNull { it.name.equals(requested, ignoreCase = true) }
+                BillBufferViewModel(filter ?: BufferFilter.ALL)
             }
         })
         model = vm

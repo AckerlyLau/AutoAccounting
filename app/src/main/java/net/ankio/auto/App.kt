@@ -25,7 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import net.ankio.auto.http.LicenseNetwork
 import net.ankio.auto.export.BillExportScheduler
 import net.ankio.auto.service.YiMuSyncScheduler
-import net.ankio.auto.service.YiMuReviewNotification
+import net.ankio.auto.service.BillNotification
 import org.ezbook.server.ledger.yimu.YiMuReviewPipeline
 import net.ankio.auto.service.OverlayService
 import net.ankio.auto.service.overlay.InProcessBillOverlayHost
@@ -107,8 +107,15 @@ open class App : Application() {
         initNetwork()
         BillExportSignal.register { BillExportScheduler.enqueueImmediate(this) }
         BillExportScheduler.configure(this)
-        YiMuReviewPipeline.onPending = { YiMuReviewNotification.show(this) }
+        registerBillNotifications()
         YiMuSyncScheduler.configure(this)
+    }
+
+    internal fun registerBillNotifications() {
+        BillNotification.cleanupLegacyChannels(this)
+        YiMuReviewPipeline.onPending = { row ->
+            BillNotification.showReview(this, duplicate = row.reviewState == "duplicate_suspected")
+        }
     }
 
     /** 分发始终在进程内完成。服务未就绪时也无需从后台启动 Activity。 */

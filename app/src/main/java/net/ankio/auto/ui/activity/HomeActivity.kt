@@ -26,14 +26,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
-import net.ankio.auto.service.PendingSyncNotification
+import net.ankio.auto.service.BillNotification
 import net.ankio.auto.service.YiMuSentinelCoordinator
-import net.ankio.auto.service.YiMuReviewNotification
 import net.ankio.auto.R
 import net.ankio.auto.ui.page.BillBufferPage
 import net.ankio.auto.ui.api.BaseComposeActivity
@@ -44,6 +44,7 @@ import net.ankio.auto.ui.nav.AppNavigatorOwner
 import net.ankio.auto.ui.nav.ComposeNavigator
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
+import net.ankio.auto.ui.screen.bill.BufferFilter
 import net.ankio.auto.ui.screen.home.HomeScreen
 import net.ankio.auto.ui.vm.HomeActivityVm
 import net.ankio.auto.update.RuleUpdateHelper
@@ -58,25 +59,26 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setupUpdateListeners()
-        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
-            readNotification(intent)
-        }
+        if (savedInstanceState == null) readNotification(intent)
     }
 
     private var syncRequested = false
 
-    private var reviewRequested by mutableStateOf(false)
+    private var navigationToken = 0
+    private var pendingNavigation by mutableStateOf<Pair<Int, BufferFilter>?>(null)
 
     private fun readNotification(intent: Intent) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        if (intent.action == YiMuReviewNotification.ACTION) {
-            reviewRequested = true
-            intent.action = null
+        val filter = when (intent.action) {
+            BillNotification.ACTION_RESULT -> BufferFilter.COMMITTED
+            BillNotification.ACTION_REVIEW -> BufferFilter.PENDING_REVIEW
+            BillNotification.ACTION_UNCOMMITTED -> BufferFilter.UNCOMMITTED
+            BillNotification.ACTION_PENDING_SYNC -> null
+            else -> return
         }
-        if (intent.action == PendingSyncNotification.ACTION) {
-            syncRequested = true
-            intent.action = null
-        }
+        intent.action = null
+        if (filter == null) syncRequested = true
+        else pendingNavigation = ++navigationToken to filter
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -135,10 +137,14 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
 
         val controller = rememberNavController()
         navController = controller
-        LaunchedEffect(controller, reviewRequested) {
-            if (reviewRequested) {
-                reviewRequested = false
-                navigator.navigate(R.id.billBufferPage, BillBufferPage.pendingArgs())
+        // 导航图由 HomeScreen 安装。只消费前台最新的一次点击，同一筛选也能再次到达。
+        val request = pendingNavigation
+        LaunchedEffect(controller, request) {
+            if (request != null) lifecycle.withResumed {
+                if (pendingNavigation == request) {
+                    navigator.navigate(R.id.billBufferPage, BillBufferPage.filterArgs(request.second))
+                    pendingNavigation = null
+                }
             }
         }
         CompositionLocalProvider(LocalAppNavigator provides navigator) { HomeScreen(controller) }

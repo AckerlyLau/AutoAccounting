@@ -37,7 +37,7 @@ import net.ankio.auto.http.api.AssetsAPI
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.BookNameAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
-import net.ankio.auto.service.PendingSyncNotification
+import net.ankio.auto.service.BillNotification
 import net.ankio.auto.utils.AppForegroundTracker
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils
@@ -162,7 +162,13 @@ object AppAdapterManager {
                             autoApp.getString(R.string.yimu_refund_pending_check)
                         else -> result.reason.ifBlank { autoApp.getString(R.string.buffer_submit_failed) }
                     }
-                    if (source.id > 0 && BillAPI.get(source.id) == source) BillAPI.setSyncError(source.id, reason)
+                    if (source.id > 0 && BillAPI.get(source.id) == source) {
+                        BillAPI.setSyncError(source.id, reason)
+                        // 共享请求只提醒一次。URI 受限和疑重分别有自己的入口，过时的队列项不提醒。
+                        val mcpFailure = result.channel == LedgerChannel.MCP ||
+                            (result.channel == null && ledger is YiMuAdapter && PrefManager.yimuMcpEnabled)
+                        if (mcpFailure && !result.duplicateSuspected) BillNotification.showSyncFailed(autoApp, reason)
+                    }
                     billInfoModel.state = BillState.Edited
                     billInfoModel.syncError = reason
                     return@withLock result.copy(reason = reason)
@@ -186,7 +192,7 @@ object AppAdapterManager {
                         rejected = staleBill()
                         false
                     } else if (!AppForegroundTracker.isForeground() && !PrefManager.allowBackgroundUriLaunch) {
-                        PendingSyncNotification.show(autoApp)
+                        BillNotification.showPendingUriSync(autoApp)
                         rejected = LedgerSyncResult.failed(autoApp.getString(R.string.pending_sync_reason), LedgerChannel.URI)
                         false
                     } else {
