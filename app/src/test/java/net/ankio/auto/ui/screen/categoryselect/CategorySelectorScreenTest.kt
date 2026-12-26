@@ -15,10 +15,20 @@
 package net.ankio.auto.ui.screen.categoryselect
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.testing.TestTheme
 import org.ezbook.server.db.model.CategoryModel
@@ -56,6 +66,21 @@ class CategorySelectorScreenTest {
         assertEquals(emptyList<CategoryModel>(), s.children)
     }
 
+    @Test fun lateChildrenDoNotReplaceNewlySelectedParentIcons() = runBlocking {
+        val pending = CompletableDeferred<Unit>()
+        val state = CategorySelectorState {
+            if (it == "p1") pending.await()
+            data[it].orEmpty()
+        }
+        state.refresh()
+        val previous = launch(start = CoroutineStart.UNDISPATCHED) { state.selectParent(state.parents[0]) }
+        state.selectParent(state.parents[1])
+        pending.complete(Unit)
+        previous.join()
+        assertEquals(2L, state.parent?.id)
+        assertEquals(emptyList<CategoryModel>(), state.children)
+    }
+
     @Test fun pickParentChildAndConfirm() {
         val s = state()
         var got: Pair<Long?, Long?>? = null
@@ -65,6 +90,25 @@ class CategorySelectorScreenTest {
         compose.onNodeWithTag(CategorySelectorTags.child(11)).performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag(CategorySelectorTags.OK).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(1L to 11L, got)
+    }
+
+    @Test fun narrowSheetKeepsConfirmVisibleWhileScrollingPaintedChildren() {
+        val parent = cat(1L, "p").apply { icon = "builtin:cate_icon_dining" }
+        val children = (10L..30L).map { cat(it, "s$it", "p").apply { icon = "builtin:cate_icon_meal" } }
+        val state = CategorySelectorState { if (it == "-1") listOf(parent) else children }
+        runBlocking { state.refresh() }
+        var selected: Long? = null
+        compose.setContent {
+            TestTheme {
+                Box(Modifier.size(280.dp, 380.dp)) {
+                    CategorySelector(state) { _, c -> selected = c?.id }
+                }
+            }
+        }
+        compose.onNodeWithTag(CategorySelectorTags.parent(1)).performClick()
+        compose.onNodeWithTag(CategorySelectorTags.child(30)).performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag(CategorySelectorTags.OK).assertIsDisplayed().performClick()
+        assertEquals(30L, selected)
     }
 
     @Test fun titleAndTypeToggle() {

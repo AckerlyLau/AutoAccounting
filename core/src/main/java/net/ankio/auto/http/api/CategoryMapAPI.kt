@@ -16,6 +16,9 @@
 package net.ankio.auto.http.api
 
 import androidx.room.withTransaction
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flow
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.CategoryMapModel
 
@@ -26,6 +29,14 @@ object CategoryMapAPI {
             if (pageSize == 0) dao.loadWithoutLimit()
             else dao.loadWithLimit(pageSize, (page - 1) * pageSize, search.ifEmpty { null })
         }
+
+    /** 订阅时取得当前库。Room 先发初始事件，此后只在映射表提交变更时重新读取。 */
+    fun observeAll(): Flow<List<CategoryMapModel>> = flow {
+        val db = Db.currentOrNull() ?: return@flow emit(emptyList())
+        db.invalidationTracker.createFlow("CategoryMapModel").collect {
+            emit(if (db.isOpen && db === Db.currentOrNull()) list(1, 0) else emptyList())
+        }
+    }.catch { emit(emptyList()) } // 恢复备份期间连接可能已关闭。
 
     suspend fun put(model: CategoryMapModel): Long = coreCall(0L) {
         val db = Db.get()

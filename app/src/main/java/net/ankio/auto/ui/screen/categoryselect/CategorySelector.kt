@@ -15,6 +15,8 @@
 package net.ankio.auto.ui.screen.categoryselect
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import org.ezbook.server.constant.BillType
 import net.ankio.auto.ui.screen.common.Segmented
 import net.ankio.auto.ui.screen.common.SheetTitle
@@ -50,7 +52,6 @@ import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.TagChip
-import net.ankio.auto.ui.screen.common.UrlIcon
 import net.ankio.auto.ui.screen.common.CategoryUrlIcon
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeLinearProgressIndicator
@@ -93,7 +94,8 @@ class CategorySelectorState(private val load: suspend (String) -> List<CategoryM
     suspend fun selectParent(p: CategoryModel) {
         if (parent?.id == p.id) return
         parent = p; child = null; children = emptyList()
-        children = safe(p.remoteId)
+        val rows = safe(p.remoteId)
+        if (parent?.id == p.id) children = rows
     }
 
     /** 再次点击已选二级分类则取消 */
@@ -109,8 +111,6 @@ fun CategorySelector(
     onTypeChange: ((BillType) -> Unit)? = null,
     onConfirm: (CategoryModel?, CategoryModel?) -> Unit,
 ) {
-    val c = AnkioTheme.colorScheme
-    val t = AnkioTheme.textStyles
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 设计稿：标题 + 支出/收入 分段切换
@@ -123,7 +123,10 @@ fun CategorySelector(
         when {
             state.loading -> ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             state.parents.isEmpty() -> EmptyHint()
-            else -> LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+            else -> LazyVerticalGrid(
+                GridCells.Fixed(4),
+                Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 360.dp),
+            ) {
                 items(state.parents, key = { it.id }) { p ->
                     val sel = state.parent?.id == p.id
                     val d = AnkioTheme.design
@@ -137,7 +140,7 @@ fun CategorySelector(
                             Modifier.size(d.dimens.quickIcon).clip(RoundedCornerShape(d.dimens.quickIconRadius))
                                 .background(if (sel) d.colors.accent else d.colors.accentSoft).padding(9.dp),
                             contentAlignment = Alignment.Center,
-                        ) { CategoryUrlIcon(p.icon, Modifier.fillMaxSize()) }
+                        ) { CategoryUrlIcon(p.icon, Modifier.fillMaxSize(), p.name.orEmpty(), p.type) }
                         Spacer(Modifier.height(6.dp))
                         ThemeText(p.name.orEmpty(), d.type.caption, if (sel) d.colors.accent else d.colors.text, maxLines = 1)
                     }
@@ -145,10 +148,18 @@ fun CategorySelector(
             }
         }
         if (state.children.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                Modifier.heightIn(max = 128.dp).verticalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 state.children.forEach { ch ->
                     TagChip(ch.name.orEmpty(), Modifier.testTag(CategorySelectorTags.child(ch.id)),
-                        selected = state.child?.id == ch.id, onClick = { state.toggleChild(ch) })
+                        selected = state.child?.id == ch.id, onClick = { state.toggleChild(ch) },
+                        leadingIcon = {
+                            val path = "${state.parent?.name.orEmpty()} - ${ch.name.orEmpty()}"
+                            CategoryUrlIcon(ch.icon, Modifier.size(20.dp), path, ch.type)
+                        })
                 }
             }
         }

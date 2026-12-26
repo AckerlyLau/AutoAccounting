@@ -187,7 +187,7 @@ class YiMuMcpPage : PrefsPage() {
                     ctx.getString(R.string.yimu_suggest) to "suggest",
                     ctx.getString(R.string.yimu_auto) to "auto_apply",
                 ) }, { if (PrefManager.yimuReviewMode == "auto_apply") "auto_apply" else "suggest" }, { PrefManager.yimuReviewMode = it }, mcp),
-                ClickPref("reviews", R.drawable.ic_history, R.string.yimu_reviews,
+                ClickPref("reviews", R.drawable.ic_receipt_long, R.string.yimu_reviews,
                     { it.getString(R.string.yimu_pending_count, pending) }, { appNav().navigate(R.id.billBufferPage, BillBufferPage.pendingArgs()) }, available),
                 ClickPref("pull", icon, R.string.yimu_pull, { it.getString(R.string.yimu_pull_note) }, ::pull, mcp),
             )),

@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.page
 
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -28,10 +29,29 @@ import net.ankio.auto.ui.screen.categoryedit.CategoryEditEvent
 import net.ankio.auto.ui.screen.categoryedit.CategoryEditRepository
 import net.ankio.auto.ui.screen.categoryedit.CategoryEditScreen
 import net.ankio.auto.ui.screen.categoryedit.CategoryEditViewModel
+import net.ankio.auto.ui.screen.common.CategoryIconResolver
 import net.ankio.auto.ui.utils.CategoryUtils
 import net.ankio.auto.ui.utils.ToastUtils
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.CategoryModel
+
+/** 内置图标始终在前，保留原有网络图标库供选择。 */
+internal class LocalCategoryEditRepository(context: Context) : CategoryEditRepository {
+    private val app = context.applicationContext
+
+    override suspend fun icons(): List<CategoryModel> = withContext(Dispatchers.IO) {
+        val builtin = CategoryIconResolver.icons.map { entry ->
+            CategoryModel().apply {
+                name = app.getString(entry.label)
+                icon = entry.value
+            }
+        }
+        builtin + CategoryUtils().list(app)
+    }
+
+    override suspend fun get(id: Long) = CategoryAPI.getById(id)
+    override suspend fun save(model: CategoryModel) = CategoryAPI.save(model)
+}
 
 /** 分类编辑 —— nav_graph 宿主 */
 class CategoryEditPage : ComposePage() {
@@ -46,15 +66,10 @@ class CategoryEditPage : ComposePage() {
             parentId = b?.getString("parentId", "-1") ?: "-1",
             parentName = b?.getString("parentCategoryName", "") ?: "",
         )
-        val ctx = requireContext().applicationContext
-        val repo = object : CategoryEditRepository {
-            override suspend fun icons() = withContext(Dispatchers.IO) { CategoryUtils().list(ctx) }
-            override suspend fun get(id: Long) = CategoryAPI.getById(id)
-            override suspend fun save(model: CategoryModel) = CategoryAPI.save(model)
-        }
+        val ctx = requireContext()
         val vm = viewModel<CategoryEditViewModel>(factory = viewModelFactory {
             initializer {
-                CategoryEditViewModel(args, repo) { e ->
+                CategoryEditViewModel(args, LocalCategoryEditRepository(ctx)) { e ->
                     when (e) {
                         is CategoryEditEvent.Toast -> if (e.error) ToastUtils.error(getString(e.res)) else ToastUtils.info(getString(e.res))
                         CategoryEditEvent.Close -> navigateUp()

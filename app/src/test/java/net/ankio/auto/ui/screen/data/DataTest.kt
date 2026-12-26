@@ -16,6 +16,20 @@
 package net.ankio.auto.ui.screen.data
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertTextEquals
@@ -112,6 +126,28 @@ class DataScreenTest {
         }) } }
         compose.waitForIdle()
         compose.onNodeWithText("Raw content captured after a payment shows up here").assertExists()
+    }
+
+    @Test fun narrowFeedbackButtonsWrapAndEachActionGetsTheTouch() {
+        val vm = DataViewModel(FakeDataRepo(data(1, rule = "[shop]matched")), 0)
+        val calls = mutableListOf<String>()
+        val actions = object : DataActions {
+            override fun test(item: AppDataModel) { calls += "test" }
+            override fun content(item: AppDataModel) { calls += "raw" }
+            override fun image(item: AppDataModel) { calls += "image" }
+            override fun createRule(item: AppDataModel) { calls += "create" }
+            override fun upload(item: AppDataModel) { calls += "upload" }
+        }
+        compose.setContent { TestTheme { Box(Modifier.width(260.dp)) { DataScreen(vm, actions) } } }
+        val raw = compose.onNodeWithTag(DataTags.raw(1))
+        val test = compose.onNodeWithTag(DataTags.test(1))
+        assertTrue(test.getUnclippedBoundsInRoot().top > raw.getUnclippedBoundsInRoot().top)
+        for (button in listOf(raw, compose.onNodeWithTag(DataTags.upload(1)), compose.onNodeWithTag(DataTags.create(1)), test)) {
+            button.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                .assertHeightIsAtLeast(40.dp).assertWidthIsAtLeast(48.dp)
+                .performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        }
+        assertEquals(listOf("raw", "upload", "create", "test"), calls)
     }
 
     @Test fun actions() {

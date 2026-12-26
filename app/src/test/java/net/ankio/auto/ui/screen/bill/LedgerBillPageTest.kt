@@ -1,6 +1,7 @@
 package net.ankio.auto.ui.screen.bill
 
 import android.os.Looper
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -75,6 +76,8 @@ class LedgerBillPageTest : AppServerTestBase() {
         openPage()
         await { compose.onAllNodesWithTag("bill.retry").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(app.getString(R.string.yimu_ledger_offline)).assertExists()
+        compose.onNodeWithTag("bill.retry").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        compose.onNodeWithTag(BillTags.BUFFER).assertContentDescriptionEquals(app.getString(R.string.buffer_title))
         compose.onNodeWithTag("bill_row_$cached").assertDoesNotExist()
         compose.onNodeWithTag(BillTags.CLEAR).assertDoesNotExist()
         compose.onNode(remoteRow).performClick()

@@ -31,7 +31,6 @@ import net.ankio.auto.ui.screen.bill.BillBufferViewModel
 import net.ankio.auto.ui.screen.bill.BufferActions
 import net.ankio.auto.ui.screen.bill.BufferEntry
 import net.ankio.auto.ui.screen.bill.BufferFilter
-import net.ankio.auto.ui.screen.bill.bufferSummary
 import net.ankio.auto.ui.utils.ToastUtils
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.AppDataModel
@@ -77,13 +76,12 @@ class BillBufferPage : ComposePage(), BufferActions {
             is BufferEntry.Local -> lifecycleScope.launch {
                 val item = if (entry.appDataId > 0) AppDataAPI.get(entry.appDataId) else null
                 when {
-                    item == null -> dialogs.summary(entry.bill.bufferSummary())
+                    item == null -> dialogs.summary(entry.bill)
                     item.image.isNotBlank() -> dialogs.image(item)
                     else -> dialogs.content(item)
                 }
             }
-            is BufferEntry.CategoryReview -> dialogs.summary(entry.external.bufferSummary())
-            is BufferEntry.DuplicateReview -> dialogs.summary(entry.external.bufferSummary())
+            is BufferEntry.CategoryReview, is BufferEntry.DuplicateReview -> dialogs.summary(entry.displayBill)
         }
     }
 

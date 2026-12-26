@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -62,9 +63,9 @@ fun CategoryMapScreen(
                         ThemeText(item.name, text.body1, colors.onSurface, modifier = Modifier.weight(1f))
                         ThemeText("→", text.body1, colors.onSurfaceVariant)
                         Spacer(Modifier.width(12.dp))
-                        CategoryIconByName(item.mapName)
+                        CategoryIconByName(item.mapName.ifBlank { item.name }, Modifier.size(28.dp))
                         Spacer(Modifier.width(8.dp))
-                        ThemeText(item.mapName, text.body1, colors.primary)
+                        ThemeText(item.mapName, text.body1, colors.primary, Modifier.weight(1f))
                     }
                 }
             }

@@ -44,6 +44,7 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.DuplicateResolution
 import org.ezbook.server.ledger.LedgerSyncResult
+import org.ezbook.server.ledger.yimu.toDisplayBill
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 enum class BufferFilter(val label: Int) {
@@ -70,14 +71,26 @@ internal fun ExternalBillModel.reviewPatch(): ReviewPatch? = runCatching {
     fun id(name: String) = patch[name]?.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull() ?: 0L
     ReviewPatch(
         id("localBillId"), id("appDataId"), patch["recommended"]?.asString.orEmpty(),
-        listOf("book", "category", "sub_category", "account", "type").mapNotNull { patch[it]?.asString } +
-            patch["tags"]?.asJsonArray?.map { it.asString }.orEmpty(),
+        buildList {
+            fun change(before: String, after: String?) {
+                if (!after.isNullOrBlank() && before != after) add(if (before.isBlank()) after else "$before → $after")
+            }
+            fun categoryPath(parent: String, child: String) =
+                listOf(parent, child).filter(String::isNotBlank).joinToString(" - ")
+            change(bookName, patch["book"]?.asString)
+            change(categoryPath(category, subCategory),
+                categoryPath(patch["category"]?.asString ?: category, patch["sub_category"]?.asString ?: subCategory))
+            change(account, patch["account"]?.asString)
+            change(type, patch["type"]?.asString)
+            patch["tags"]?.asJsonArray?.forEach { add("+ ${it.asString}") }
+        },
     )
 }.getOrNull()
 
 sealed class BufferEntry(
-    val key: String, val time: Long, val appDataId: Long, val status: BufferStatus,
+    val key: String, val displayBill: BillInfoModel, val appDataId: Long, val status: BufferStatus,
 ) {
+    val time get() = displayBill.time
     val filter get() = when (status) {
         BufferStatus.UNCOMMITTED, BufferStatus.FAILED -> BufferFilter.UNCOMMITTED
         BufferStatus.DUPLICATE, BufferStatus.CATEGORY -> BufferFilter.PENDING_REVIEW
@@ -85,14 +98,14 @@ sealed class BufferEntry(
     }
     val actionable get() = filter != BufferFilter.COMMITTED
 
-    class Local(val bill: BillInfoModel) : BufferEntry("local:${bill.id}", bill.time, bill.appDataId, when (bill.state) {
+    class Local(val bill: BillInfoModel) : BufferEntry("local:${bill.id}", bill, bill.appDataId, when (bill.state) {
         BillState.Synced -> BufferStatus.COMMITTED
         BillState.Wait2Edit -> BufferStatus.UNCOMMITTED
         BillState.Edited -> BufferStatus.FAILED
     })
 
     class CategoryReview(val external: ExternalBillModel, val suggestedPatch: ReviewPatch) :
-        BufferEntry("review:${external.id}", external.time, suggestedPatch.appDataId, when (external.reviewState) {
+        BufferEntry("review:${external.id}", external.toDisplayBill(), suggestedPatch.appDataId, when (external.reviewState) {
             "ignored" -> BufferStatus.IGNORED
             "applied" -> BufferStatus.APPLIED
             else -> BufferStatus.CATEGORY
@@ -100,7 +113,7 @@ sealed class BufferEntry(
 
     class DuplicateReview(
         val external: ExternalBillModel, val local: BillInfoModel?, val recommendedSide: String, sourceId: Long,
-    ) : BufferEntry("review:${external.id}", external.time, sourceId, BufferStatus.DUPLICATE) {
+    ) : BufferEntry("review:${external.id}", external.toDisplayBill(), sourceId, BufferStatus.DUPLICATE) {
         val recommendation get() = if (local != null && recommendedSide == "local")
             DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL else DuplicateResolution.KEEP_REMOTE
     }

@@ -23,6 +23,7 @@ import net.ankio.auto.ui.screen.common.billRowData
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.CurrencyModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -104,7 +105,23 @@ class BillViewModelTest {
         assertEquals("${R.string.float_transfer}:", t.category)
         assertEquals("银行卡", t.toAccount); assertEquals("", t.sign); assertNull(t.book); assertTrue(t.flagNotCount)
         val r = billRowData(bill(3, BillType.IncomeRefund), prefs.copy(assetManage = false), "x", "", str)
-        assertEquals("+ ", r.sign); assertNull(r.fromAccount); assertNull(r.categoryIconName)
+        assertEquals("+ ", r.sign); assertNull(r.fromAccount); assertEquals("餐饮", r.categoryIconName)
+    }
+
+    @Test fun everyBillTypeKeepsTheOriginalIconNameAndShowsOnlyCurrencyCodes() {
+        val prefs = BillRowPrefs(true, "CNY", true, true, false, true, true)
+        val currency = CurrencyModel(code = "USD", rate = 7.0).toJson()
+        for (type in BillType.entries) {
+            val row = bill(1, type).copy(currency = currency, cateName = "餐饮 - 咖啡")
+            val data = billRowData(row, prefs, "", "12:34") { _, _ -> "title" }
+            assertEquals(row.cateName, data.categoryIconName)
+            assertEquals(" USD", data.currencySuffix)
+            assertTrue(data.conversion!!.endsWith(" CNY"))
+        }
+        val legacy = bill(2).copy(currency = "USD")
+        assertEquals(" USD", billRowData(legacy, prefs, "", "") { _, _ -> "" }.currencySuffix)
+        val damaged = legacy.copy(currency = """{"code":"USD","rate":""")
+        assertEquals("", billRowData(damaged, prefs, "", "") { _, _ -> "" }.currencySuffix)
     }
 
     @Test fun inPlaceEditRequeriesDateGroupsAndFilters() {

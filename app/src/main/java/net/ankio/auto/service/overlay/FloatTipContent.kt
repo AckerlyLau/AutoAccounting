@@ -40,7 +40,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,12 +50,12 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import net.ankio.auto.http.api.BookNameAPI
 import net.ankio.auto.ui.screen.common.AssetIconByName
 import net.ankio.auto.ui.screen.common.CategoryIconByName
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCard
 import net.ankio.theme.compat.ThemeText
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import java.util.Locale
 
@@ -136,7 +135,7 @@ private fun SideTip(state: FloatTipState, modifier: Modifier) {
                 color = c.primary, trackColor = Color.Transparent, strokeWidth = 3.dp,
             )
             Box(Modifier.size(36.dp).clip(CircleShape).background(c.surfaceContainer).padding(6.dp)) {
-                TintedCategory(m, color)
+                TipCategory(m)
             }
         }
         if (!left) { Spacer(Modifier.width(12.dp)); money() }
@@ -157,7 +156,7 @@ private fun TopTip(state: FloatTipState, modifier: Modifier) {
         Column(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(d.dimens.rowAvatar).clip(RoundedCornerShape(d.dimens.rowAvatarRadius)).background(d.colors.accentSoft).padding(8.dp)) {
-                    TintedCategory(m, d.colors.accent)
+                    TipCategory(m)
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -198,11 +197,10 @@ private fun TipRow(label: String, value: String, modifier: Modifier = Modifier) 
     }
 }
 
-/** 分类图标统一着色（与旧版 ImageView tint 一致）；账本 id 异步解析 */
 @Composable
-private fun TintedCategory(m: FloatTipModel, tint: Color) {
-    val bookId by produceState("", m.bookName, m.cateName) {
-        if (m.cateName.isNotEmpty()) value = runCatching { BookNameAPI.getBook(m.bookName).remoteId }.getOrDefault("")
-    }
-    CategoryIconByName(m.cateName, Modifier.fillMaxSize(), bookId, m.type, tint)
+private fun TipCategory(m: FloatTipModel) {
+    CategoryIconByName(
+        m.cateName, Modifier.fillMaxSize(),
+        billType = BillType.entries.find { it.name == m.type }, bookName = m.bookName,
+    )
 }

@@ -20,150 +20,145 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import net.ankio.auto.R
 import net.ankio.auto.http.api.AiAPI
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.ai.AiManager
+import org.ezbook.server.log.redactSensitiveFields
 
 /** 测试结果，UI 层负责本地化文案 */
 sealed class AiTestResult {
     object NoConfig : AiTestResult()
     data class Success(val response: String) : AiTestResult()
-    data class Failed(val error: String) : AiTestResult()
+    object Failed : AiTestResult()
     /** 已连通，但回复未描述测试图片：模型不支持视觉 */
     data class VisionUnsupported(val response: String) : AiTestResult()
 }
 
-/** AI 设置页 ViewModel */
-class AiViewModel : ViewModel() {
-
-    var provider by mutableStateOf(PrefManager.apiProvider)
+/** 通用配置测试通过才保存。独立配置即时生效，两份表单各自持有请求和模型列表。 */
+class AiViewModel(internal val assistant: Boolean = false) : ViewModel() {
+    internal var draft by mutableStateOf(savedConfig(assistant))
         private set
-    var token by mutableStateOf(PrefManager.apiKey)
-        private set
-    var apiUri by mutableStateOf(PrefManager.apiUri)
-        private set
-    var model by mutableStateOf(PrefManager.apiModel)
-        private set
-    var providerList by mutableStateOf<List<String>>(emptyList())
-        private set
+    val provider get() = draft.provider
+    val token get() = draft.apiKey
+    val apiUri get() = draft.apiUri
+    val model get() = draft.model
+    val providerList = AiManager.getInstance().getProviderNames()
     var models by mutableStateOf<List<String>>(emptyList())
         private set
     var createKeyUri by mutableStateOf("")
         private set
-
-    var tokenErrorResId by mutableStateOf<Int?>(null)
+    var fetchError by mutableStateOf<Int?>(null)
         private set
     var testResult by mutableStateOf<AiTestResult?>(null)
         private set
     var isLoading by mutableStateOf(false)
         private set
-
-    private var revision = 0
-
-    private fun request(block: suspend () -> Unit) {
-        if (isLoading) return
-        isLoading = true
-        viewModelScope.launch {
-            try {
-                block()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                testResult = AiTestResult.Failed("Connection failed")
-            } finally {
-                isLoading = false
-            }
-        }
-    }
+    private var requestJob: Job? = null
 
     init {
-        refreshProviders()
+        // 空服务商是自定义端点。不能让 SDK 将它回退到默认厂商。
+        if (provider in providerList) loadDefaults(draft)
+        else if (provider.isNotBlank()) draft = draft.copy(provider = "")
     }
 
-    fun updateProvider(value: String) {
-        revision++
-        if (provider != value) {
-            token = ""
-            apiUri = ""
-            models = emptyList()
-            createKeyUri = ""
-        }
-        provider = value
-        model = ""
-        tokenErrorResId = null
-        viewModelScope.launch { loadProviderInfo(value) }
-    }
-
-    fun updateToken(value: String) {
-        revision++
-        token = value
-        tokenErrorResId = null
-    }
-
-    fun updateApiUri(value: String) {
-        revision++
-        if (PrefManager.origin(apiUri) != PrefManager.origin(value)) token = ""
-        apiUri = value
-    }
-
-    fun updateModel(value: String) {
-        revision++
-        model = value
-    }
-
-    private suspend fun loadProviderInfo(providerName: String) {
-        val generation = revision
-        val info = AiAPI.getInfo(providerName)
-        if (provider != providerName || generation != revision) return
-        run {
-            val r = resolveFormValues(savedConfig(), providerName, info)
-            apiUri = r.apiUri
-            model = r.model
-            token = r.apiKey
+    private fun loadDefaults(selected: AiSavedConfig) {
+        // 注册表只提供本地默认值，不联网。
+        viewModelScope.launch {
+            val info = AiManager.getInstance().getProviderInfo(selected.provider)
+            if (draft != selected) return@launch
+            draft = resolveFormValues(selected, selected.provider, info)
             createKeyUri = info["createKeyUri"].orEmpty()
         }
     }
 
-    fun refreshProvidersIfNeeded() {
-        if (providerList.isNotEmpty() || isLoading) return
-        refreshProviders()
+    internal fun cancelRequest() {
+        requestJob?.cancel()
+        isLoading = false
     }
 
-    fun refreshProviders() {
-        request {
-            val generation = revision
-            val providers = AiAPI.getProviders()
-            providerList = providers
-            if (generation != revision) return@request
-
-            val selectedProvider = when {
-                provider.isNotBlank() && providers.contains(provider) -> provider
-                providers.isNotEmpty() -> providers.first()
-                else -> ""
-            }
-
-            if (provider != selectedProvider) {
-                provider = selectedProvider
-            }
-
-            if (selectedProvider.isNotEmpty()) {
-                loadProviderInfo(selectedProvider)
+    private fun request(onFailure: () -> Unit, block: suspend () -> Unit) {
+        if (isLoading) return
+        isLoading = true
+        requestJob = viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (isActive) onFailure()
+            } finally {
+                if (isActive) isLoading = false
             }
         }
     }
 
+    private fun change(value: AiSavedConfig, clearModels: Boolean = true) {
+        cancelRequest()
+        testResult = null
+        fetchError = null
+        if (clearModels) models = emptyList()
+        draft = value
+    }
+
+    fun updateProvider(value: String) {
+        if (provider == value) return
+        val selected = if (assistant) {
+            synchronized(PrefManager) {
+                PrefManager.agentApiProvider = value // 同时清掉原服务商密钥
+                PrefManager.agentApiUri = ""
+                PrefManager.agentApiModel = ""
+            }
+            AiSavedConfig(value, "", "", "")
+        } else {
+            savedConfig(false).takeIf { it.provider == value } ?: AiSavedConfig(value, "", "", "")
+        }
+        createKeyUri = ""
+        change(selected)
+        if (value in providerList) loadDefaults(selected)
+    }
+
+    fun updateToken(value: String) {
+        val key = value.trim()
+        if (assistant) PrefManager.agentApiKey = key
+        change(draft.copy(apiKey = key))
+    }
+
+    fun updateApiUri(value: String) {
+        val uri = value.trim()
+        val key = if (assistant) synchronized(PrefManager) {
+            PrefManager.agentApiUri = uri
+            PrefManager.agentApiKey
+        } else if (PrefManager.origin(apiUri) == PrefManager.origin(uri)) token else ""
+        change(draft.copy(apiUri = uri, apiKey = key))
+    }
+
+    fun updateModel(value: String) {
+        if (assistant) PrefManager.agentApiModel = value.trim()
+        change(draft.copy(model = value), clearModels = false)
+    }
+
     fun fetchModels() {
-        // 令牌可为空：本地 OpenAI 兼容服务无需密钥
-        request {
-            val generation = revision
-            tokenErrorResId = null
-            val loaded = AiAPI.getModels(
-                provider = provider,
-                apiKey = token,
-                apiUri = apiUri
-            )
-            if (generation == revision) models = loaded
+        if (isLoading) return
+        models = emptyList()
+        fetchError = null
+        val config = draft
+        if (config.provider.isBlank() && config.apiUri.isBlank()) {
+            fetchError = R.string.ai_endpoint_required
+            return
+        }
+        request(onFailure = { fetchError = R.string.ai_models_unavailable }) {
+            models = withContext(Dispatchers.Default) {
+                AiAPI.getModels(config.sdkProvider, config.apiKey, config.apiUri)
+                    .filter { it.isNotBlank() && config.redact(it) == it }.distinct()
+            }
+            if (models.isEmpty()) fetchError = R.string.ai_models_unavailable
         }
     }
 
@@ -192,34 +187,33 @@ class AiViewModel : ViewModel() {
     }
 
     private fun performTest(userPrompt: String, image: String?, validate: ((String) -> Boolean)? = null) {
-        if (!canTestAi(provider, model)) {
+        val config = draft
+        if (assistant || !canTestAi(config.sdkProvider, config.model) ||
+            config.provider.isBlank() && config.apiUri.isBlank()) {
             testResult = AiTestResult.NoConfig
             return
         }
-        request {
+        request(onFailure = { testResult = AiTestResult.Failed }) {
+            fetchError = null
             testResult = null
-            val draft = AiSavedConfig(provider, token, apiUri, model)
             val result = AiAPI.request(
                 systemPrompt = "You are a helpful assistant. Please respond briefly.",
                 userPrompt = userPrompt,
-                provider = provider,
-                apiKey = token,
-                apiUri = apiUri,
-                model = model,
+                provider = config.sdkProvider,
+                apiKey = config.apiKey,
+                apiUri = config.apiUri,
+                model = config.model.trim(),
                 image = image
             )
-            if (draft != AiSavedConfig(provider, token, apiUri, model)) return@request
             if (result.isSuccess) {
-                val response = result.getOrNull().orEmpty()
+                val response = config.redact(result.getOrNull().orEmpty())
                 val short = response.take(100) + if (response.length > 100) "..." else ""
                 testResult = if (validate != null && !validate(response)) AiTestResult.VisionUnsupported(short)
                 else AiTestResult.Success(short)
-                // 注意：不能在 PrefManager.apply 内赋值，apiUri/token 会被解析为 PrefManager 自身字段
-                persist(draft)
+                persist(config)
                 PrefManager.featureAiAvailable = true
             } else {
-                val errMsg = result.exceptionOrNull()?.message ?: "Empty response"
-                testResult = AiTestResult.Failed(errMsg)
+                testResult = AiTestResult.Failed
             }
         }
     }
@@ -229,8 +223,10 @@ class AiViewModel : ViewModel() {
     }
 }
 
-private fun savedConfig() = synchronized(PrefManager) {
-    AiSavedConfig(
+private fun savedConfig(assistant: Boolean) = synchronized(PrefManager) {
+    if (assistant) AiSavedConfig(
+        PrefManager.agentApiProvider, PrefManager.agentApiKey, PrefManager.agentApiUri, PrefManager.agentApiModel,
+    ) else AiSavedConfig(
         PrefManager.apiProvider,
         PrefManager.apiKey,
         PrefManager.apiUri,
@@ -239,10 +235,10 @@ private fun savedConfig() = synchronized(PrefManager) {
 }
 
 private fun persist(c: AiSavedConfig) = synchronized(PrefManager) {
-    PrefManager.apiProvider = c.provider
+    PrefManager.apiProvider = c.sdkProvider
     PrefManager.apiUri = c.apiUri
     PrefManager.apiKey = c.apiKey
-    PrefManager.apiModel = c.model
+    PrefManager.apiModel = c.model.trim()
 }
 
 /** 已保存的 AI 配置 */
@@ -252,6 +248,9 @@ internal data class AiSavedConfig(
     val apiUri: String,
     val model: String,
 ) {
+    // 通用模型的 SDK 需要已注册的协议，兼容端点沿用 OpenAI 的收发和模型列表实现。
+    val sdkProvider get() = provider.ifBlank { "ChatGPT" }
+    fun redact(text: String) = redactSensitiveFields(text, diagnostics = true, registered = listOf(apiKey))
     override fun toString(): String = "AiSavedConfig(redacted)"
 }
 

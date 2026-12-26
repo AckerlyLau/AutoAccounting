@@ -63,6 +63,7 @@ class YiMuCatalogSyncer(private val client: YiMuMcpClient) {
         return db.withTransaction {
             val current = db.settingDao().query(Setting.DEFAULT_BOOK_NAME)?.value
             val default = source.firstOrNull { it.name == current } ?: source.firstOrNull { it.isDefault } ?: source.first()
+            preserveIcons(db.categoryDao().all(), categories)
             db.bookNameDao().put(books.toTypedArray())
             db.settingDao().set(Setting.DEFAULT_BOOK_NAME, default.name)
             db.categoryDao().put(categories.toTypedArray())
@@ -74,6 +75,30 @@ class YiMuCatalogSyncer(private val client: YiMuMcpClient) {
         }.also {
             ServerLog.i("YiMu syncCatalog books=${it.books} categories=${it.categories} accounts=${it.accounts} " +
                 "tags=${it.tags} ms=${(System.nanoTime() - started) / 1_000_000}")
+        }
+    }
+
+    private data class CategoryPath(val book: String, val type: BillType, val parent: String?, val name: String)
+
+    /** 同名二级分类可能分别属于不同父类，且重拉后远端分类编号可能变化。 */
+    private fun preserveIcons(previous: List<CategoryModel>, incoming: List<CategoryModel>) {
+        fun CategoryModel.isRoot() = remoteParentId == "-1" || remoteParentId.isBlank()
+        fun paths(rows: List<CategoryModel>): Sequence<Pair<CategoryModel, CategoryPath>> {
+            val parents = rows.filter { it.isRoot() }
+                .associate { Triple(it.remoteBookId, it.type, it.remoteId) to it.name }
+            return rows.asSequence().mapNotNull { row ->
+                val name = row.name ?: return@mapNotNull null
+                val parent = if (row.isRoot()) null
+                else parents[Triple(row.remoteBookId, row.type, row.remoteParentId)] ?: return@mapNotNull null
+                row to CategoryPath(row.remoteBookId, row.type, parent, name)
+            }
+        }
+
+        val icons = paths(previous).filterNot { (row, _) -> row.icon.isNullOrBlank() }
+            .associate { (row, path) -> path to row.icon }
+        if (icons.isEmpty()) return
+        for ((row, path) in paths(incoming)) {
+            if (row.icon.isNullOrBlank()) icons[path]?.let { row.icon = it }
         }
     }
 }

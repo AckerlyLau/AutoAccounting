@@ -175,7 +175,8 @@ fun BillEditor(
         Column(Modifier.fillMaxWidth()) {
             if (main != BillType.Transfer) {
                 Field(stringResource(R.string.be_label_category), BillEditorTags.CATEGORY, b.cateName, host::pickCategory) {
-                    CategoryIconByName(b.cateName, Modifier.size(20.dp), type = main.name)
+                    CategoryIconByName(b.cateName, Modifier.size(24.dp), type = main.name,
+                        billType = b.type, bookName = b.bookName)
                 }
                 RowDivider(0.dp)
             }

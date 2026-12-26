@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,8 +45,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.ActionTone
 import net.ankio.auto.ui.screen.common.BillRow
 import net.ankio.auto.ui.screen.common.BillRowPrefs
+import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.DesignChip
@@ -95,7 +98,7 @@ fun BillScreen(
             ThemeIcon(R.drawable.ic_sync2, stringResource(R.string.item_sync), tint = colors.onSurface)
         }
         ThemeIconButton(onClick = onBuffer, modifier = Modifier.testTag(BillTags.BUFFER)) {
-            ThemeIcon(R.drawable.ic_history, stringResource(R.string.buffer_title), tint = colors.primary)
+            ThemeIcon(Icons.Outlined.Inbox, stringResource(R.string.buffer_title), tint = colors.onSurface)
         }
         if (!vm.bidirectional) ThemeIconButton(onClick = vm::requestClear, modifier = Modifier.testTag(BillTags.CLEAR)) {
             ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.item_clear), tint = colors.onSurface)
@@ -127,15 +130,14 @@ fun BillScreen(
                 if (vm.degraded) ThemeIcon(Icons.Filled.Warning, null, tint = warning)
                 ThemeText(stringResource(if (vm.degraded) R.string.yimu_ledger_offline else R.string.yimu_ledger_window),
                     AnkioTheme.textStyles.body2, colors.onSurface, modifier = Modifier.weight(1f))
-                if (vm.degraded) ThemeText(stringResource(R.string.yimu_ledger_retry), AnkioTheme.textStyles.body1,
-                    colors.primary, modifier = Modifier.testTag("bill.retry").clickable { vm.reload() }.padding(8.dp))
+                if (vm.degraded) CompactActionButton(R.string.yimu_ledger_retry, ActionTone.PRIMARY, "bill.retry") { vm.reload() }
             }
         }
         val groups = vm.groups
         var expanded by remember(vm, vm.pending.isEmpty()) { mutableStateOf(true) }
         if (vm.loaded && groups.isEmpty() && vm.pending.isEmpty()) EmptyHint(
             title = stringResource(R.string.empty_bill_title), hint = stringResource(R.string.empty_bill_hint),
-            icon = androidx.compose.material.icons.Icons.Outlined.ReceiptLong,
+            icon = Icons.Outlined.ReceiptLong,
         )
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -150,12 +152,12 @@ fun BillScreen(
                                 ThemeIcon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                                     null, tint = colors.onSurface)
                             }
-                            BufferAction(R.string.buffer_all, "bill.pending.all", onClick = onBuffer)
+                            CompactActionButton(R.string.buffer_all, ActionTone.SECONDARY, "bill.pending.all", onClick = onBuffer)
                         }
                     }
                 }
                 if (expanded) items(vm.pending, key = { "pending_${it.bill.id}" }) { row ->
-                    DesignCard { PendingBillRow(row, vm.submitting == null, onEditPending, vm::submit, onReview) }
+                    DesignCard { PendingBillRow(row, vm.submitting == null, onEditPending, vm::submit, onReview, prefs) }
                 }
             }
             // 设计稿：按日期分组，每天一张卡片，行间细分隔线

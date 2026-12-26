@@ -113,7 +113,7 @@ class YiMuLedgerReader private constructor(private val enabled: Boolean, private
         val bills = visible.mapNotNull { row ->
             val local = contexts[row.remoteId]
             val tags = row.tags()
-            val display = row.display(local, tags)
+            val display = row.toDisplayBill(local, tags)
             if (!display.matches(keyword)) return@mapNotNull null
             links[display.id] = RemoteBillRef(row.remoteId, tags, local?.id ?: 0L, row.type)
             display
@@ -146,23 +146,27 @@ class YiMuLedgerReader private constructor(private val enabled: Boolean, private
     private fun BillInfoModel.matches(keyword: String) = keyword.isEmpty() ||
         listOf(remark, cateName, shopName, shopItem, tags, accountNameFrom, accountNameTo, bookName)
             .any { it.contains(keyword, ignoreCase = true) }
-
-    private fun ExternalBillModel.display(local: BillInfoModel?, tags: List<String>) = BillInfoModel(
-        // String.hashCode 容易让 Aa 和 BB 等不同编号共用展示 ID。
-        id = -1L - fingerprint(remoteId).take(15).toLong(16),
-        type = when (type) {
-            "expense" -> BillType.Expend
-            "income" -> BillType.Income
-            "repayment" -> BillType.ExpendRepayment
-            else -> BillType.Transfer
-        },
-        state = BillState.Synced, money = money, time = time, bookName = bookName,
-        fee = if ((type == "transfer" || type == "repayment") && fee > 0) -fee else fee,
-        cateName = listOf(category, subCategory).filter(String::isNotBlank).joinToString(" - "),
-        accountNameFrom = account, accountNameTo = toAccount, remark = remark,
-        flag = if (isExcluded) BillInfoModel.FLAG_NOT_COUNT else BillInfoModel.FLAG_NONE,
-        shopName = local?.shopName.orEmpty(), shopItem = local?.shopItem.orEmpty(),
-        rawAccountNameFrom = local?.rawAccountNameFrom.orEmpty(), rawAccountNameTo = local?.rawAccountNameTo.orEmpty(),
-        channel = local?.channel.orEmpty(), extendData = local?.extendData.orEmpty(), ruleName = local?.ruleName.orEmpty(),
-    ).apply { setTagList(tags) }
 }
+
+/** 账本与缓冲区共用的只读展示投影。负值 ID 仅供界面使用，不能据此操作本地或远端账单。 */
+fun ExternalBillModel.toDisplayBill(
+    local: BillInfoModel? = null,
+    tags: List<String> = this.tags(),
+): BillInfoModel = BillInfoModel(
+    // String.hashCode 容易让 Aa 和 BB 等不同编号共用展示 ID。
+    id = -1L - fingerprint(remoteId).take(15).toLong(16),
+    type = when (type) {
+        "expense" -> BillType.Expend
+        "income" -> BillType.Income
+        "repayment" -> BillType.ExpendRepayment
+        else -> BillType.Transfer
+    },
+    state = BillState.Synced, money = money, time = time, bookName = bookName,
+    fee = if ((type == "transfer" || type == "repayment") && fee > 0) -fee else fee,
+    cateName = listOf(category, subCategory).filter(String::isNotBlank).joinToString(" - "),
+    accountNameFrom = account, accountNameTo = toAccount, remark = remark,
+    flag = if (isExcluded) BillInfoModel.FLAG_NOT_COUNT else BillInfoModel.FLAG_NONE,
+    shopName = local?.shopName.orEmpty(), shopItem = local?.shopItem.orEmpty(),
+    rawAccountNameFrom = local?.rawAccountNameFrom.orEmpty(), rawAccountNameTo = local?.rawAccountNameTo.orEmpty(),
+    channel = local?.channel.orEmpty(), extendData = local?.extendData.orEmpty(), ruleName = local?.ruleName.orEmpty(),
+).apply { setTagList(tags) }

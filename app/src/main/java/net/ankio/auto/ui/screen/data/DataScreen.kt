@@ -39,6 +39,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +52,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.ActionRow
+import net.ankio.auto.ui.screen.common.ActionTone
+import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.DesignChip
@@ -59,6 +63,7 @@ import net.ankio.auto.ui.screen.common.FilterDropdown
 import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.PagedLazyColumn
+import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.auto.ui.screen.common.SearchField
 import net.ankio.auto.utils.DateUtils
 import net.ankio.theme.AnkioTheme
@@ -106,7 +111,7 @@ fun DataScreen(
     val c = AnkioTheme.colorScheme
     ListPage(stringResource(R.string.title_data), onBack, actions = {
         if (onBuffer != null) ThemeIconButton(onClick = onBuffer, modifier = Modifier.testTag(DataTags.BUFFER)) {
-            ThemeIcon(R.drawable.ic_history, stringResource(R.string.buffer_title), tint = AnkioTheme.colorScheme.onSurface)
+            ThemeIcon(Icons.Outlined.Inbox, stringResource(R.string.buffer_title), tint = c.onSurface)
         }
         ThemeIconButton(onClick = { if (vm.searching) vm.closeSearch() else vm.openSearch() }, modifier = Modifier.testTag(DataTags.SEARCH)) {
             if (vm.searching) ThemeIcon(Icons.Filled.Close, stringResource(R.string.close), tint = c.onSurface)
@@ -176,8 +181,12 @@ private fun DataRow(item: AppDataModel, label: AppLabel?, actions: DataActions, 
     val d = AnkioTheme.design
     var expanded by androidx.compose.runtime.saveable.rememberSaveable(item.id) { androidx.compose.runtime.mutableStateOf(false) }
     val matched = item.isMatched()
+    fun preview() {
+        if (item.image.isBlank()) expanded = !expanded else actions.image(item)
+    }
     DesignCard {
-        Column(Modifier.fillMaxWidth().testTag(DataTags.row(item.id)).combinedClickable(onClick = {}, onLongClick = onLongClick).padding(d.dimens.cardPadding),
+        Column(Modifier.fillMaxWidth().testTag(DataTags.row(item.id))
+            .combinedClickable(onClick = ::preview, onLongClick = onLongClick).padding(d.dimens.cardPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // 头部：应用头像（38dp/12dp 圆角）+ 名称，副行为时间 · 来源类型；右侧为识别状态胶囊
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -199,18 +208,18 @@ private fun DataRow(item: AppDataModel, label: AppLabel?, actions: DataActions, 
             }
             if (item.image.isNotBlank()) {
                 AsyncImage(item.image, null, Modifier.fillMaxWidth().heightIn(max = 160.dp).clip(RoundedCornerShape(12.dp))
-                    .testTag(DataTags.content(item.id)).clickable { actions.image(item) }, contentScale = ContentScale.Fit)
+                    .testTag(DataTags.content(item.id)).clickable(onClick = ::preview), contentScale = ContentScale.Fit)
             } else {
-                val preview = remember(item.data) { dataPreview(item.data) }
+                val text = remember(item.data) { dataPreview(item.data) }
                 // 原文摘要：页面底色浅块
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(d.colors.bg)
-                        .testTag(DataTags.content(item.id)).clickable { expanded = !expanded }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        .testTag(DataTags.content(item.id)).clickable(onClick = ::preview).padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    if (preview.title.isNotEmpty()) ThemeText(preview.title, d.type.rowSub, d.colors.muted, maxLines = 1)
+                    if (text.title.isNotEmpty()) ThemeText(text.title, d.type.rowSub, d.colors.muted, maxLines = 1)
                     ThemeText(
-                        preview.body, d.type.body, d.colors.muted,
+                        text.body, d.type.body, d.colors.muted,
                         Modifier.testTag(DataTags.preview(item.id)),
                         maxLines = if (expanded) Int.MAX_VALUE else 2,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -218,16 +227,19 @@ private fun DataRow(item: AppDataModel, label: AppLabel?, actions: DataActions, 
                 }
             }
             if (matched) ThemeText(extractRuleName(item.rule), d.type.rowSub, d.colors.accent, maxLines = 1)
-            // 操作：右对齐文字按钮；未识别时主操作为「创建规则」，已识别时为「测试」
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                if (item.image.isBlank()) ActionText(R.string.data_view_raw, DataTags.raw(item.id), primary = false) { actions.content(item) }
-                ActionText(if (item.hasValidMatch()) R.string.btn_upload_feedback else R.string.btn_upload_adapter, DataTags.upload(item.id), primary = false) { actions.upload(item) }
+            RowDivider(0.dp)
+            ActionRow {
+                if (item.image.isBlank()) CompactActionButton(R.string.data_view_raw, ActionTone.SECONDARY, DataTags.raw(item.id)) {
+                    actions.content(item)
+                }
+                val upload = if (item.hasValidMatch()) R.string.btn_upload_feedback else R.string.btn_upload_adapter
+                CompactActionButton(upload, ActionTone.SECONDARY, DataTags.upload(item.id)) { actions.upload(item) }
                 if (matched) {
-                    ActionText(R.string.btn_create_rule, DataTags.create(item.id), primary = false) { actions.createRule(item) }
-                    ActionText(R.string.btn_test_rule, DataTags.test(item.id), primary = true) { actions.test(item) }
+                    CompactActionButton(R.string.btn_create_rule, ActionTone.SECONDARY, DataTags.create(item.id)) { actions.createRule(item) }
+                    CompactActionButton(R.string.btn_test_rule, ActionTone.PRIMARY, DataTags.test(item.id)) { actions.test(item) }
                 } else {
-                    ActionText(R.string.btn_test_rule, DataTags.test(item.id), primary = false) { actions.test(item) }
-                    ActionText(R.string.btn_create_rule, DataTags.create(item.id), primary = true) { actions.createRule(item) }
+                    CompactActionButton(R.string.btn_test_rule, ActionTone.SECONDARY, DataTags.test(item.id)) { actions.test(item) }
+                    CompactActionButton(R.string.btn_create_rule, ActionTone.PRIMARY, DataTags.create(item.id)) { actions.createRule(item) }
                 }
             }
         }
@@ -253,16 +265,5 @@ private fun StatusChip(matched: Boolean, modifier: Modifier = Modifier) {
         if (matched) d.colors.success else d.colors.warning,
         if (matched) d.colors.successSoft else d.colors.warningSoft,
         modifier,
-    )
-}
-
-@Composable
-private fun ActionText(res: Int, tag: String, primary: Boolean, onClick: () -> Unit) {
-    val d = AnkioTheme.design
-    ThemeText(
-        stringResource(res),
-        if (primary) d.type.rowSub.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) else d.type.rowSub,
-        if (primary) d.colors.accent else d.colors.muted,
-        Modifier.clip(RoundedCornerShape(8.dp)).testTag(tag).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp),
     )
 }

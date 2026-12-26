@@ -16,9 +16,10 @@
 package net.ankio.auto.ui.screen.bill
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,7 +30,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,71 +46,30 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.google.gson.JsonParser
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.ActionRow
+import net.ankio.auto.ui.screen.common.ActionTone
+import net.ankio.auto.ui.screen.common.BillRow
+import net.ankio.auto.ui.screen.common.BillRowPrefs
+import net.ankio.auto.ui.screen.common.BillRowTags
+import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.DesignChip
 import net.ankio.auto.ui.screen.common.ListPage
+import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.auto.ui.screen.common.StatusTag
-import net.ankio.auto.utils.BillTool
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
+import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.sheet.ThemeBottomSheet
 import org.ezbook.server.constant.BillState
-import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
-import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.DuplicateResolution
-
-private val timestamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-private fun whenRecorded(time: Long) = timestamp.format(Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()))
-private fun details(vararg values: String) = values.filter { it.isNotBlank() }.distinct().joinToString(" · ")
-
-private fun amount(value: Double, direction: BillType?): String {
-    val sign = when (direction) {
-        BillType.Income -> "+"
-        BillType.Expend -> "−"
-        BillType.Transfer -> "⇄ "
-        else -> ""
-    }
-    return sign + BillTool.formatAmount(value)
-}
-
-internal fun BillInfoModel.bufferSummary(): String = listOf(
-    details(amount(money, BillTool.getType(type)), currency, cateName, shopName, shopItem),
-    details(whenRecorded(time), bookName, accountNameFrom, accountNameTo),
-    details(remark, tags, channel, ruleName),
-).filter { it.isNotBlank() }.joinToString("\n")
-
-internal fun ExternalBillModel.bufferSummary(): String {
-    val tags = runCatching { JsonParser.parseString(tagsJson).asJsonArray.joinToString { it.asString } }.getOrDefault("")
-    val direction = when (type) {
-        "income" -> BillType.Income
-        "expense" -> BillType.Expend
-        "transfer" -> BillType.Transfer
-        else -> null
-    }
-    return listOf(
-        details(amount(money, direction), category, subCategory),
-        details(whenRecorded(time), bookName, account, toAccount),
-        details(remark, tags),
-    ).filter { it.isNotBlank() }.joinToString("\n")
-}
-
-@Composable
-internal fun BufferAction(label: Int, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
-    val d = AnkioTheme.design
-    ThemeText(stringResource(label), d.type.rowSub, if (enabled) d.colors.accent else d.colors.muted,
-        Modifier.testTag(tag).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp))
-}
 
 @Composable
 private fun EntryStatus(entry: BufferEntry, duplicate: Boolean = false) {
@@ -126,28 +89,56 @@ private fun EntryStatus(entry: BufferEntry, duplicate: Boolean = false) {
 }
 
 @Composable
-private fun LocalDetails(row: BufferEntry.Local) {
+private fun EntryBody(
+    entry: BufferEntry,
+    prefs: BillRowPrefs,
+    duplicate: Boolean = false,
+    rowTag: String = BillRowTags.row(entry.displayBill.id),
+    selection: (@Composable () -> Unit)? = null,
+) {
     val d = AnkioTheme.design
-    ThemeText(row.bill.bufferSummary(), d.type.rowSub, d.colors.text)
-    if (row.actionable && row.bill.syncError.isNotBlank()) {
-        ThemeText(row.bill.syncError, d.type.rowSub, d.colors.warning)
+    Row(
+        Modifier.padding(horizontal = d.dimens.cardPadding, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        selection?.invoke()
+        EntryStatus(entry, duplicate)
     }
+    RowDivider(0.dp)
+    BillRow(entry.displayBill, prefs = prefs, container = false, detailed = true, rowTag = rowTag)
+    if (!entry.actionable) return
+    val error = entry is BufferEntry.Local && entry.bill.syncError.isNotBlank()
+    val message = when {
+        error -> entry.displayBill.syncError
+        entry is BufferEntry.CategoryReview && entry.suggestedPatch.changes.isNotEmpty() ->
+            stringResource(R.string.yimu_patch, entry.suggestedPatch.changes.joinToString(" · "))
+        else -> return
+    }
+    RowDivider(0.dp)
+    ThemeText(message, d.type.rowSub, if (error) d.colors.warning else d.colors.accent,
+        Modifier.fillMaxWidth().padding(horizontal = d.dimens.cardPadding, vertical = 8.dp)
+            .background(if (error) d.colors.warningSoft else d.colors.accentSoft, RoundedCornerShape(10.dp))
+            .testTag("buffer:notice:${entry.key}").padding(horizontal = 12.dp, vertical = 8.dp))
+}
+
+@Composable
+private fun CardActions(content: @Composable () -> Unit) {
+    RowDivider(0.dp)
+    ActionRow(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), content)
 }
 
 @Composable
 internal fun PendingBillRow(
-    row: PendingBill, enabled: Boolean, edit: (BillInfoModel) -> Unit, submit: (BillInfoModel) -> Unit, review: () -> Unit,
+    row: PendingBill, enabled: Boolean, edit: (BillInfoModel) -> Unit, submit: (BillInfoModel) -> Unit,
+    review: () -> Unit, prefs: BillRowPrefs,
 ) {
     val bill = row.bill
-    val local = BufferEntry.Local(bill)
-    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        EntryStatus(local, row.duplicate)
-        LocalDetails(local)
-        FlowRow {
-            if (row.duplicate) BufferAction(R.string.buffer_review, "bill.review:${bill.id}", onClick = review)
-            else BufferAction(submitLabel(bill), "bill.submit:${bill.id}", enabled) { submit(bill) }
-            BufferAction(R.string.edit, "bill.edit:${bill.id}", enabled) { edit(bill) }
-        }
+    EntryBody(BufferEntry.Local(bill), prefs, row.duplicate, BillRowTags.pending(bill.id))
+    CardActions {
+        CompactActionButton(R.string.edit, ActionTone.SECONDARY, "bill.edit:${bill.id}", enabled) { edit(bill) }
+        if (row.duplicate) CompactActionButton(R.string.buffer_review, ActionTone.PRIMARY, "bill.review:${bill.id}", onClick = review)
+        else CompactActionButton(submitLabel(bill), ActionTone.PRIMARY, "bill.submit:${bill.id}", enabled) { submit(bill) }
     }
 }
 
@@ -176,11 +167,15 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
     }
     var compare by remember { mutableStateOf<BufferEntry.DuplicateReview?>(null) }
     val d = AnkioTheme.design
+    val prefs = BillRowPrefs()
     ListPage(stringResource(R.string.buffer_title), onBack, actions = {
         ThemeIconButton(onClick = actions::data, modifier = Modifier.testTag("buffer:data")) {
-            ThemeIcon(R.drawable.data_filter, stringResource(R.string.buffer_data), tint = d.colors.accent)
+            ThemeIcon(Icons.Outlined.Description, stringResource(R.string.buffer_data), tint = AnkioTheme.colorScheme.onSurface)
         }
-        BufferAction(if (vm.multi) R.string.cancel else R.string.buffer_select, "buffer:multi", !vm.busy, vm::toggleMulti)
+        Box(Modifier.padding(end = 8.dp)) {
+            CompactActionButton(if (vm.multi) R.string.cancel else R.string.buffer_select,
+                ActionTone.SECONDARY, "buffer:multi", !vm.busy, vm::toggleMulti)
+        }
     }) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -196,11 +191,14 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
                 }
             }
             val rows = vm.visible
-            if (vm.failed) BufferAction(R.string.yimu_ledger_retry, "buffer:retry", onClick = vm::reload)
-            if (vm.multi) Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (vm.failed) ActionRow(Modifier.padding(horizontal = 16.dp)) {
+                CompactActionButton(R.string.yimu_ledger_retry, ActionTone.PRIMARY, "buffer:retry", onClick = vm::reload)
+            }
+            if (vm.multi) Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val count = vm.selectable.size
-                BufferAction(if (vm.selected.size == count && count > 0) R.string.cancel_select_all else R.string.select_all,
-                    "buffer:all", count > 0 && !vm.busy, vm::toggleAll)
+                CompactActionButton(if (vm.selected.size == count && count > 0) R.string.cancel_select_all else R.string.select_all,
+                    ActionTone.SECONDARY, "buffer:all", count > 0 && !vm.busy, vm::toggleAll)
                 ThemeText(stringResource(R.string.buffer_selected, vm.selected.size), d.type.rowSub, d.colors.muted)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
@@ -216,35 +214,26 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
                         else -> null
                     }
                     DesignCard(Modifier.testTag("buffer:${row.key}"), onClick = clickable) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (vm.multi && row.actionable) ThemeCheckbox(row.key in vm.selected, { vm.toggle(row) },
-                                    Modifier.testTag("buffer:select:${row.key}"))
-                                EntryStatus(row)
+                        EntryBody(row, prefs) {
+                            if (vm.multi && row.actionable) {
+                                ThemeCheckbox(row.key in vm.selected, { vm.toggle(row) },
+                                    Modifier.testTag("buffer:select:${row.key}"), enabled = !vm.busy)
                             }
-                            when (row) {
-                                is BufferEntry.Local -> LocalDetails(row)
-                                is BufferEntry.CategoryReview -> {
-                                    ThemeText(row.external.bufferSummary(), d.type.rowSub, d.colors.text)
-                                    if (row.actionable) ThemeText(stringResource(R.string.yimu_patch,
-                                        row.suggestedPatch.changes.joinToString(" · ")), d.type.rowSub, d.colors.accent)
-                                }
-                                is BufferEntry.DuplicateReview -> ThemeText(row.external.bufferSummary(), d.type.rowSub, d.colors.text)
-                            }
-                            if (!vm.multi && !vm.busy) EntryActions(row, actions, { vm.process(listOf(row)) },
-                                { if (row is BufferEntry.Local) discard = listOf(row) else vm.process(listOf(row), reject = true) },
-                                { if (row is BufferEntry.DuplicateReview) compare = row })
                         }
+                        if (!vm.multi && !vm.busy) EntryActions(row, actions, { vm.process(listOf(row)) },
+                            { if (row is BufferEntry.Local) discard = listOf(row) else vm.process(listOf(row), reject = true) },
+                            { if (row is BufferEntry.DuplicateReview) compare = row })
                     }
                 }
             }
             if (vm.busy) ThemeText(stringResource(R.string.buffer_processing), d.type.rowSub, d.colors.muted, Modifier.padding(16.dp))
             else if (vm.multi) {
                 val chosen = vm.chosen
-                FlowRow(Modifier.fillMaxWidth().background(d.colors.card).padding(horizontal = 6.dp)) {
-                    BufferAction(R.string.buffer_recommend, "buffer:recommend", chosen.isNotEmpty()) { approve(chosen) }
-                    BufferAction(R.string.buffer_approve, "buffer:approve", chosen.isNotEmpty()) { approve(chosen) }
-                    BufferAction(R.string.buffer_reject, "buffer:reject", chosen.isNotEmpty()) { discard = chosen }
+                RowDivider(0.dp)
+                ActionRow(Modifier.background(d.colors.card).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    CompactActionButton(R.string.buffer_recommend, ActionTone.PRIMARY, "buffer:recommend", chosen.isNotEmpty()) { approve(chosen) }
+                    CompactActionButton(R.string.buffer_approve, ActionTone.SECONDARY, "buffer:approve", chosen.isNotEmpty()) { approve(chosen) }
+                    CompactActionButton(R.string.buffer_reject, ActionTone.DANGER, "buffer:reject", chosen.isNotEmpty()) { discard = chosen }
                 }
             }
         }
@@ -254,7 +243,7 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
     if (confirmRemote.isNotEmpty()) ConfirmSheet(stringResource(R.string.buffer_duplicate), stringResource(R.string.buffer_duplicate_synced),
         onConfirm = { vm.process(confirmRemote); confirmRemote = emptyList() }, onDismiss = { confirmRemote = emptyList() })
     compare?.let { row ->
-        CompareSheet(row, onDismiss = { compare = null }, onResolve = {
+        CompareSheet(row, prefs, onDismiss = { compare = null }, onResolve = {
             compare = null
             vm.process(listOf(row), resolution = it)
         }, onSource = { actions.source(BufferEntry.Local(it)) })
@@ -264,34 +253,34 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
 @Composable
 private fun EntryActions(row: BufferEntry, actions: BufferActions, accept: () -> Unit, reject: () -> Unit, compare: () -> Unit) {
     val key = row.key
-    FlowRow {
-        BufferAction(R.string.buffer_source, "buffer:source:$key") { actions.source(row) }
+    CardActions {
+        CompactActionButton(R.string.buffer_source, ActionTone.SECONDARY, "buffer:source:$key") { actions.source(row) }
         when {
             !row.actionable -> {
                 if (row.appDataId > 0) {
-                    BufferAction(R.string.btn_test_rule, "buffer:test:$key") { actions.test(row) }
-                    BufferAction(R.string.btn_create_rule, "buffer:create:$key") { actions.create(row) }
+                    CompactActionButton(R.string.btn_test_rule, ActionTone.SECONDARY, "buffer:test:$key") { actions.test(row) }
+                    CompactActionButton(R.string.btn_create_rule, ActionTone.SECONDARY, "buffer:create:$key") { actions.create(row) }
                 }
-                BufferAction(R.string.title_mapping, "buffer:mapping:$key", onClick = actions::mapping)
-                BufferAction(R.string.agent_title, "buffer:agent:$key", onClick = actions::assistant)
+                CompactActionButton(R.string.title_mapping, ActionTone.SECONDARY, "buffer:mapping:$key", onClick = actions::mapping)
+                CompactActionButton(R.string.agent_title, ActionTone.SECONDARY, "buffer:agent:$key", onClick = actions::assistant)
             }
             row is BufferEntry.Local -> {
-                BufferAction(R.string.edit, "buffer:edit:$key") { actions.edit(row.bill) }
-                BufferAction(submitLabel(row.bill), "buffer:submit:$key", onClick = accept)
-                BufferAction(R.string.delete, "buffer:delete:$key", onClick = reject)
+                CompactActionButton(R.string.edit, ActionTone.SECONDARY, "buffer:edit:$key") { actions.edit(row.bill) }
+                CompactActionButton(submitLabel(row.bill), ActionTone.PRIMARY, "buffer:submit:$key", onClick = accept)
+                CompactActionButton(R.string.delete, ActionTone.DANGER, "buffer:delete:$key", onClick = reject)
             }
             row is BufferEntry.CategoryReview -> {
-                BufferAction(R.string.yimu_apply, "buffer:apply:$key", onClick = accept)
-                BufferAction(R.string.yimu_ignore, "buffer:ignore:$key", onClick = reject)
+                CompactActionButton(R.string.yimu_apply, ActionTone.PRIMARY, "buffer:apply:$key", onClick = accept)
+                CompactActionButton(R.string.yimu_ignore, ActionTone.DANGER, "buffer:ignore:$key", onClick = reject)
             }
-            else -> BufferAction(R.string.buffer_compare, "buffer:compare:$key", onClick = compare)
+            else -> CompactActionButton(R.string.buffer_compare, ActionTone.PRIMARY, "buffer:compare:$key", onClick = compare)
         }
     }
 }
 
 @Composable
 private fun CompareSheet(
-    row: BufferEntry.DuplicateReview, onDismiss: () -> Unit,
+    row: BufferEntry.DuplicateReview, prefs: BillRowPrefs, onDismiss: () -> Unit,
     onResolve: (DuplicateResolution) -> Unit, onSource: (BillInfoModel) -> Unit,
 ) {
     val d = AnkioTheme.design
@@ -300,21 +289,28 @@ private fun CompareSheet(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ThemeText(stringResource(R.string.buffer_compare), d.type.rowTitle, d.colors.text)
-            @Composable fun side(label: Int, text: String, recommended: Boolean) {
-                val title = stringResource(label) + if (recommended) " · " + stringResource(R.string.buffer_best) else ""
-                Column(Modifier.fillMaxWidth().background(if (recommended) d.colors.accentSoft else d.colors.bg).padding(12.dp)) {
-                    ThemeText(title, d.type.rowTitle, if (recommended) d.colors.accent else d.colors.muted)
-                    ThemeText(text, d.type.rowSub, d.colors.text)
+            @Composable fun side(label: Int, bill: BillInfoModel, recommended: Boolean, tag: String) {
+                val outline = if (recommended) Modifier.border(1.dp, d.colors.accent, RoundedCornerShape(d.dimens.cardRadius)) else Modifier
+                DesignCard(Modifier.testTag(tag).then(outline)) {
+                    FlowRow(Modifier.padding(horizontal = d.dimens.cardPadding, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ThemeText(stringResource(label), d.type.rowTitle, d.colors.text)
+                        if (recommended) StatusTag(stringResource(R.string.buffer_best), d.colors.accent, d.colors.accentSoft)
+                    }
+                    RowDivider(0.dp)
+                    BillRow(bill, prefs = prefs, container = false, detailed = true)
                 }
             }
-            side(R.string.buffer_remote, row.external.bufferSummary(), row.recommendedSide != "local")
+            val localBest = row.recommendation == DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL
+            side(R.string.buffer_remote, row.displayBill, !localBest, "buffer:compare:remote")
             if (local != null) {
-                side(R.string.buffer_local, local.bufferSummary(), row.recommendedSide == "local")
+                side(R.string.buffer_local, local, localBest, "buffer:compare:local")
                 if (local.state == BillState.Synced) {
                     ThemeText(stringResource(R.string.buffer_duplicate_synced), d.type.rowSub, d.colors.warning)
                 }
-                BufferAction(R.string.buffer_source, "buffer:localSource") { onSource(local) }
+                CompactActionButton(R.string.buffer_source, ActionTone.SECONDARY, "buffer:localSource") { onSource(local) }
             }
+            RowDivider(0.dp)
             for (choice in DuplicateResolution.entries) {
                 val title = when (choice) {
                     DuplicateResolution.KEEP_REMOTE -> R.string.buffer_keep_remote
@@ -322,10 +318,10 @@ private fun CompareSheet(
                     DuplicateResolution.KEEP_BOTH -> R.string.buffer_keep_both
                 }
                 val recommended = choice == row.recommendation
-                ThemeSecondaryButton({ onResolve(choice) }, stringResource(title),
-                    Modifier.fillMaxWidth().testTag("buffer:resolve:$choice").semantics { selected = recommended }.then(
-                        if (recommended) Modifier.background(d.colors.accentSoft) else Modifier),
-                    enabled = local != null || choice == DuplicateResolution.KEEP_REMOTE)
+                val modifier = Modifier.fillMaxWidth().testTag("buffer:resolve:$choice").semantics { selected = recommended }
+                val enabled = local != null || choice == DuplicateResolution.KEEP_REMOTE
+                if (recommended) ThemePrimaryButton({ onResolve(choice) }, stringResource(title), modifier, enabled)
+                else ThemeSecondaryButton({ onResolve(choice) }, stringResource(title), modifier, enabled)
             }
         }
     }

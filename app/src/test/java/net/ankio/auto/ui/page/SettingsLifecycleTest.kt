@@ -14,6 +14,7 @@ import net.ankio.auto.http.license.ActivateAPI
 import net.ankio.auto.storage.CacheManager
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
+import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.ui.nav.AppNavigator
 import net.ankio.auto.ui.nav.NavDest
 import net.ankio.auto.ui.nav.NavRegistry
@@ -25,6 +26,9 @@ import net.ankio.auto.ui.page.settings.YiMuMcpPage
 import net.ankio.auto.ui.screen.bill.BillTags
 import net.ankio.auto.ui.screen.bill.LedgerTestServer
 import net.ankio.auto.ui.screen.common.BackTopBarTags
+import net.ankio.auto.ui.screen.intro.IntroViewModel
+import net.ankio.auto.ui.screen.intro.ai.AiFormTags
+import net.ankio.auto.ui.screen.intro.ai.AiScreen
 import net.ankio.auto.ui.screen.intro.ai.AiTestResult
 import net.ankio.auto.ui.screen.intro.ai.AiViewModel
 import net.ankio.auto.ui.screen.prefs.PrefsTags
@@ -67,6 +71,33 @@ class SettingsLifecycleTest : AppServerTestBase() {
         }
         item("agentOpen").performClick()
         assertEquals(R.id.aiAssistantChatPage, destination)
+    }
+
+    @Test fun onboardingKeepsOnlyTheGeneralModelFormAndCanFetchModels() {
+        PrefManager.agentUseCustomModel = true
+        PrefManager.agentApiModel = "separate"
+        PrefManager.apiProvider = "ChatGPT"
+        PrefManager.apiUri = license.url("/intro/v1").toString()
+        PrefManager.apiModel = "current"
+        val intro = IntroViewModel()
+        val vm = AiViewModel()
+        var next = false
+        compose.setContent {
+            TestTheme { AiScreen(intro, onBack = { returned = true }, onNext = { next = true }, aiVm = vm) }
+        }
+        item("agentCustom").assertDoesNotExist()
+        item("agentFetch").assertDoesNotExist()
+        license.enqueue(MockResponse().setBody("""{"data":[{"id":"from-list"}]}"""))
+        compose.onNodeWithTag(AiFormTags.FETCH).performScrollTo().performClick()
+        drive { withTimeout(5000) { while (vm.isLoading) delay(10) } }
+        compose.onNodeWithText("from-list").performClick()
+        assertEquals("/intro/v1/models", license.takeRequest().path)
+        assertEquals("from-list", vm.model)
+        assertEquals("current", PrefManager.apiModel)
+        assertEquals("separate", PrefManager.agentApiModel)
+        compose.onNodeWithText(app.getString(R.string.action_back)).performClick()
+        compose.onNodeWithText(app.getString(R.string.action_next)).performClick()
+        assertTrue(returned && next)
     }
 
     @Test fun unifiedPageSavesOnlyTheBaseConfigurationThatPassedTesting() {

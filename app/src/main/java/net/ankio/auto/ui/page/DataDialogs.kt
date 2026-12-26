@@ -16,6 +16,12 @@
 package net.ankio.auto.ui.page
 
 import android.os.Bundle
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
@@ -26,21 +32,52 @@ import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.dialog.BillEditorDialog
 import net.ankio.auto.ui.dialog.BottomSheetDialogBuilder
-import net.ankio.auto.ui.screen.bill.bufferSummary
+import net.ankio.auto.ui.screen.common.BillRow
 import net.ankio.auto.ui.screen.common.ImagePreview
+import net.ankio.auto.ui.screen.common.displayCurrencyCode
 import net.ankio.auto.ui.utils.LoadingUtils
 import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.utils.BillTool
+import net.ankio.auto.utils.DateUtils
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.AppDataModel
+import org.ezbook.server.db.model.BillInfoModel
 
 /** 原始数据与账单缓冲区共用的查看、测试和规则编辑入口。 */
 internal class DataDialogs(private val host: ComposePage) {
-    fun summary(text: String) = with(host) {
+    private fun details() = with(host) {
         BaseSheetDialog.create<BottomSheetDialogBuilder>(requireContext())
             .setTitle(getString(R.string.buffer_details))
-            .setMessage(text)
-            .setNegativeButton(getString(R.string.close)) { _, _ -> }.show()
+            .setNegativeButton(getString(R.string.close)) { _, _ -> }
+    }
+
+    /** 本地旧单或一木来源没有通知原文，用带标签的只读详情，避免直接展示序列化字段。 */
+    fun summary(bill: BillInfoModel) = with(host) {
+        val text = buildList {
+            fun line(label: Int, value: String) {
+                if (value.isNotBlank()) add("${getString(label)}  $value")
+            }
+            val direction = when (BillTool.getType(bill.type)) {
+                BillType.Income -> R.string.float_income
+                BillType.Expend -> R.string.float_expend
+                else -> R.string.bill_result_transfer
+            }
+            line(direction, "${BillTool.formatAmount(bill.money)} ${bill.displayCurrencyCode()}".trim())
+            line(R.string.be_label_category, bill.cateName)
+            line(R.string.be_label_time, DateUtils.stampToDate(bill.time))
+            line(R.string.book_info_label, bill.bookName)
+            line(R.string.be_label_account, listOf(bill.accountNameFrom, bill.accountNameTo).filter(String::isNotBlank).joinToString(" → "))
+            line(R.string.type_shop, bill.shopName)
+            line(R.string.type_item, bill.shopItem)
+            line(R.string.float_remark, bill.remark)
+            line(R.string.be_label_tags, bill.getTagList().joinToString(" · "))
+            line(R.string.bill_detail_channel, bill.channel)
+            line(R.string.title_rule, bill.ruleName)
+        }.joinToString("\n")
+
+        details().setMessage(text).show()
     }
 
     fun testRule(item: AppDataModel, readOnly: Boolean = false) = with(host) {
@@ -52,7 +89,11 @@ internal class DataDialogs(private val host: ComposePage) {
                 val result = JsAPI.analysis(item.type, input, item.app, fromAppData = true, manual = true)
                 result.data?.let {
                     val bill = it.parentInfoModel ?: it.billInfoModel
-                    if (readOnly) summary(bill.bufferSummary())
+                    if (readOnly) details().addContent {
+                        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                            BillRow(bill, container = false, detailed = true)
+                        }
+                    }.show()
                     else BaseSheetDialog.create<BillEditorDialog>(requireContext())
                         .setBillInfo(bill)
                         .setOnConfirm { }.setOnCancel { _ -> }.show()

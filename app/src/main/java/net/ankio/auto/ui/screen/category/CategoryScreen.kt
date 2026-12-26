@@ -45,7 +45,6 @@ import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.TagChip
-import net.ankio.auto.ui.screen.common.UrlIcon
 import net.ankio.auto.ui.screen.common.CategoryUrlIcon
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCard
@@ -103,7 +102,7 @@ fun CategoryScreen(
                     ThemeCard(Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().testTag(CategoryTags.parent(p.id)).clickable { vm.toggle(p) }
                             .padding(start = 16.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            CategoryUrlIcon(p.icon, Modifier.size(32.dp))
+                            CategoryUrlIcon(p.icon, Modifier.size(32.dp), p.name.orEmpty(), p.type)
                             Spacer(Modifier.width(12.dp))
                             ThemeText(p.name.orEmpty(), text.body1, c.onSurface, Modifier.weight(1f))
                             ThemeIconButton(onClick = { onEdit(vm.editTarget(p)) }, modifier = Modifier.testTag(CategoryTags.edit(p.id))) {
@@ -119,7 +118,10 @@ fun CategoryScreen(
                             kids.forEach { k ->
                                 TagChip(k.name.orEmpty(), Modifier.testTag(CategoryTags.child(k.id)),
                                     onClick = { onEdit(vm.editTarget(k, p)) }, onClose = { vm.requestDelete(k) },
-                                    closeModifier = Modifier.testTag(CategoryTags.childDelete(k.id)))
+                                    closeModifier = Modifier.testTag(CategoryTags.childDelete(k.id)),
+                                    leadingIcon = {
+                                        CategoryUrlIcon(k.icon, Modifier.size(20.dp), "${p.name.orEmpty()} - ${k.name.orEmpty()}", k.type)
+                                    })
                             }
                             Row(Modifier.testTag(CategoryTags.addChild(p.id)).clickable { onEdit(vm.editTarget(null, p)) }.padding(6.dp),
                                 verticalAlignment = Alignment.CenterVertically) {

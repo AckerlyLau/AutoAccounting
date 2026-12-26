@@ -22,7 +22,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
-import net.ankio.auto.http.api.CategoryAPI
+import net.ankio.auto.ui.screen.common.CategoryIconResolver
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.CategoryModel
 
@@ -49,8 +49,14 @@ sealed interface CategoryEditEvent {
     data object Close : CategoryEditEvent
 }
 
-fun filterIcons(icons: List<CategoryModel>, query: String): List<CategoryModel> =
-    if (query.isBlank()) icons else icons.filter { it.name?.contains(query.trim(), ignoreCase = true) == true }
+fun filterIcons(icons: List<CategoryModel>, query: String): List<CategoryModel> {
+    val search = query.trim()
+    if (search.isEmpty()) return icons
+    return icons.filter {
+        it.name.orEmpty().contains(search, ignoreCase = true) ||
+            CategoryIconResolver.builtin(it.icon)?.matches(search) == true
+    }
+}
 
 class CategoryEditViewModel(
     val args: CategoryEditArgs,
@@ -92,10 +98,10 @@ class CategoryEditViewModel(
     fun updateName(v: String) { name = v }
     fun updateQuery(v: String) { query = v }
 
-    /** 选择图标；名称为空或仍是上一个图标名时，用图标名填充 */
+    /** 新建时可用图标名填充，编辑已有分类换图时保留原名。 */
     fun selectIcon(icon: CategoryModel) {
         val prev = selected?.name
-        if (name.isBlank() || name == prev) name = icon.name.orEmpty()
+        if (name.isBlank() || (!isEditing && name == prev)) name = icon.name.orEmpty()
         selected = icon
     }
 
@@ -105,9 +111,11 @@ class CategoryEditViewModel(
         val icon = selected ?: run { onEvent(CategoryEditEvent.Toast(R.string.category_icon_empty, true)); return }
         model.apply {
             this.name = n
-            remoteBookId = args.bookRemoteId
-            type = args.billType
-            remoteParentId = args.parentId
+            if (!isEditing) {
+                remoteBookId = args.bookRemoteId
+                type = args.billType
+                remoteParentId = args.parentId
+            }
             this.icon = icon.icon
         }
         viewModelScope.launch {

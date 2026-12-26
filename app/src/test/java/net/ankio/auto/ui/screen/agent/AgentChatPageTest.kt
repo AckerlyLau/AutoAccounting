@@ -5,7 +5,9 @@ import android.os.Looper
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.R
 import net.ankio.auto.storage.Logger
@@ -37,6 +39,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowToast
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -274,6 +277,149 @@ class AgentChatPageTest : AppServerTestBase() {
         }
     }
 
+    private fun editSetting(tag: String, value: String) {
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(PrefsTags.item(tag))), useUnmergedTree = true)
+            .performScrollTo().performTextReplacement(value)
+    }
+
+    private fun chooseSetting(tag: String, option: String) {
+        click(PrefsTags.item(tag))
+        selectOption(option)
+    }
+
+    private fun selectOption(option: String) {
+        waitUntil { compose.onAllNodesWithText(option).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(option).performClick()
+    }
+
+    @Config(qualifiers = "zh-rCN-w320dp-h640dp-night")
+    @Test fun independentCustomEndpointListsSelectsPersistsAndProbesOnlyItsOwnModel() {
+        PrefManager.apiProvider = "ChatGPT"
+        PrefManager.apiUri = license.url("/base/v1").toString()
+        PrefManager.apiModel = "base-model"
+        PrefManager.apiKey = "base-test-key"
+        val page = AiConfigPage()
+        compose.setContent { page.Render(nav) }
+        chooseSetting("agentProvider", "DeepSeek")
+        assertTrue(PrefManager.agentApiKey.isEmpty())
+        chooseSetting("agentProvider", app.getString(R.string.agent_custom_endpoint))
+        click(PrefsTags.item("agentFetch"))
+        compose.onNodeWithText(app.getString(R.string.ai_endpoint_required)).assertExists()
+        assertEquals(0, license.requestCount)
+
+        val url = license.url("/assistant/v1").toString()
+        val key = "loopback-key-custom"
+        editSetting("agentUri", url)
+        editSetting("agentKey", key)
+        editSetting("agentModel", "manual")
+        assertTrue(PrefManager.agentApiKey == key)
+        assertEquals("manual", PrefManager.agentApiModel)
+        compose.onNodeWithText(key, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        license.enqueue(MockResponse().setBody("""{"data":[{"id":"small"},{"id":"assistant-2"},{"id":"$key"}]}"""))
+        click(PrefsTags.item("agentFetch"))
+        selectOption("assistant-2")
+        assertEquals("assistant-2", PrefManager.agentApiModel)
+        val list = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS))
+        assertEquals("/assistant/v1/models", list.path)
+        assertTrue(list.getHeader("Authorization") == "Bearer $key")
+        compose.onNodeWithContentDescription(app.getString(R.string.ai_choose_model)).performClick()
+        compose.onNodeWithText(key, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        selectOption("small")
+
+        editSetting("agentTemp", "2.0")
+        compose.onNodeWithTag(PrefsTags.item("agentProbe")).assertIsNotEnabled()
+        assertEquals("0.2", PrefManager.agentTemperature)
+        editSetting("agentTemp", "0.7")
+        click(PrefsTags.item("agentThinking"))
+        chooseSetting("agentMode", app.getString(R.string.agent_native))
+        tool("list_catalog")
+        click(PrefsTags.item("agentProbe"))
+        waitUntil { compose.onAllNodesWithText(app.getString(R.string.agent_native_ok)).fetchSemanticsNodes().isNotEmpty() }
+        val probe = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS))
+        assertEquals("/assistant/v1/chat/completions", probe.path)
+        assertTrue(probe.getHeader("Authorization") == "Bearer $key")
+        val body = probe.body.readUtf8()
+        assertFalse(key in body)
+        assertEquals("small", com.google.gson.JsonParser.parseString(body).asJsonObject["model"].asString)
+        val active = drive { AgentSettings.client().profile }
+        assertTrue(active.custom)
+        assertEquals(url, active.endpoint)
+        assertEquals("small", active.model)
+        assertEquals("native", active.mode)
+        assertFalse(active.thinking)
+        assertEquals(0.7, active.temperature, 0.0)
+        assertEquals("base-model", PrefManager.apiModel)
+        assertEquals(license.url("/base/v1").toString(), PrefManager.apiUri)
+        assertTrue(PrefManager.apiKey == "base-test-key")
+        editSetting("agentUri", "http://127.0.0.1:1/v1")
+        assertTrue(PrefManager.agentApiKey.isEmpty())
+        compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
+    }
+
+    @Test fun changingEndpointDropsLateModelsAndAllowsImmediateRefresh() {
+        PrefManager.agentApiProvider = "ChatGPT"
+        val release = CountDownLatch(1)
+        license.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val old = request.path == "/v1/models"
+                if (old) release.await(10, TimeUnit.SECONDS)
+                val id = if (old) "old-model" else "current-model"
+                return MockResponse().setBody("""{"data":[{"id":"$id"}]}""")
+            }
+        }
+        val page = AiConfigPage()
+        compose.setContent { page.Render(nav) }
+        click(PrefsTags.item("agentFetch"))
+        waitUntil { license.requestCount == 1 }
+        val firstLoad = compose.runOnIdle {
+            ViewModelProvider(page.requireActivity())["assistant", AiViewModel::class.java]
+                .viewModelScope.coroutineContext.job.children.single()
+        }
+        try {
+            compose.onNodeWithTag(PrefsTags.item("agentFetch")).assertIsNotEnabled()
+            editSetting("agentUri", license.url("/new/v1").toString())
+            click(PrefsTags.item("agentFetch"))
+            selectOption("current-model")
+        } finally {
+            release.countDown()
+        }
+        drive { firstLoad.join() }
+        assertTrue(firstLoad.isCancelled)
+        assertEquals(2, license.requestCount)
+        assertEquals("/v1/models", license.takeRequest().path)
+        assertEquals("/new/v1/models", license.takeRequest().path)
+        compose.onNodeWithContentDescription(app.getString(R.string.ai_choose_model)).performClick()
+        compose.onNodeWithText("old-model").assertDoesNotExist()
+        assertEquals("current-model", PrefManager.agentApiModel)
+    }
+
+    @Test fun switchingToSharedWhileProbingDropsOldResultAndAllowsReactFallback() {
+        PrefManager.apiProvider = "ChatGPT"
+        PrefManager.apiUri = license.url("/base/v1").toString()
+        PrefManager.apiModel = "shared"
+        val page = AiConfigPage()
+        compose.setContent { page.Render(nav) }
+        license.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        click(PrefsTags.item("agentProbe"))
+        waitUntil { license.requestCount == 1 }
+        compose.onNodeWithTag(PrefsTags.item("agentProbe")).assertIsNotEnabled()
+        click(PrefsTags.item("agentCustom"))
+        compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
+        license.enqueue(MockResponse().setResponseCode(400).setBody("tools not supported"))
+        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"OK"}}]}"""))
+        click(PrefsTags.item("agentProbe"))
+        waitUntil { compose.onAllNodesWithText(app.getString(R.string.agent_react_ok)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("/v1/chat/completions", license.takeRequest().path)
+        repeat(2) {
+            val current = license.takeRequest()
+            assertEquals("/base/v1/chat/completions", current.path)
+            assertNull(current.getHeader("Authorization"))
+        }
+        assertEquals("custom-m", PrefManager.agentApiModel)
+        assertFalse(PrefManager.agentUseCustomModel)
+        assertTrue(PrefManager.agentToolsCapabilityCache.contains("false"))
+    }
+
     @Test fun sharedProbeUsesUnsavedFormAndSwitchingPreservesBothProfiles() {
         val independentKey = PrefManager.agentApiKey
         PrefManager.agentUseCustomModel = false
@@ -337,6 +483,12 @@ class AgentChatPageTest : AppServerTestBase() {
         val page = AiConfigPage()
         compose.setContent { page.Render(nav) }
         compose.onNodeWithText("test-agent-", substring = true).assertDoesNotExist()
+        license.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"银行敏感标记"}}"""))
+        click(PrefsTags.item("agentFetch"))
+        waitUntil { compose.onAllNodesWithText(app.getString(R.string.ai_models_unavailable)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("银行敏感标记", substring = true).assertDoesNotExist()
+        assertEquals("custom-m", PrefManager.agentApiModel)
+        editSetting("agentModel", "manual-after-failure")
         license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"tool_calls":[{"id":"t","function":{"name":"list_catalog","arguments":"{}"}}]}}]}"""))
         click(PrefsTags.item("agentProbe"))
         waitUntil { PrefManager.agentToolsCapabilityCache.contains("true") }
@@ -347,6 +499,8 @@ class AgentChatPageTest : AppServerTestBase() {
         license.enqueue(MockResponse().setResponseCode(500).setBody("Authorization: Bearer ${PrefManager.agentApiKey} 银行敏感标记"))
         click(PrefsTags.item("agentProbe"))
         waitUntil { ShadowToast.getTextOfLatestToast() == app.getString(R.string.agent_connection_error) }
+        compose.onNodeWithText(app.getString(R.string.agent_connection_error)).assertExists()
+        compose.onNodeWithText("银行敏感标记", substring = true).assertDoesNotExist()
         val report = drive { Logger.packageLogs(app).readText() } +
             ShadowLog.getLogs().joinToString { it.msg } + runBlocking { db.logDao().loadPage(1000, 0).joinToString { it.message } }
         for (s in listOf("test-agent", "credential\\escape", "银行敏感标记", "Authorization", "Bearer ")) assertFalse(s in report)

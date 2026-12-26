@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,10 +67,10 @@ internal fun AgentChatScreen(vm: AgentChatViewModel, back: () -> Unit, settings:
     Column(Modifier.fillMaxSize().imePadding().background(color.surface)) {
         BackTopBar(stringResource(R.string.agent_title), back) {
             ThemeIconButton({ vm.history() }, Modifier.testTag("agent:history"), ready) {
-                ThemeIcon(R.drawable.ic_history, stringResource(R.string.agent_history), tint = color.primary)
+                ThemeIcon(Icons.Outlined.History, stringResource(R.string.agent_history), tint = color.onSurface)
             }
             ThemeIconButton(vm::clear, Modifier.testTag("agent:clear"), !vm.saving) {
-                ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.agent_clear), tint = color.primary)
+                ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.agent_clear), tint = color.onSurface)
             }
         }
         Row(Modifier.padding(horizontal = 16.dp).clip(RoundedCornerShape(50))

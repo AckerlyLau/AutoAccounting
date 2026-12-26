@@ -44,6 +44,7 @@ fun TagChip(
     onClick: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
     closeModifier: Modifier = Modifier,
+    leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     // 设计稿胶囊：选中为强调色底 + 白字，未选中为页面底色
     val d = AnkioTheme.design
@@ -56,7 +57,14 @@ fun TagChip(
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ThemeText(text, d.type.rowSub, if (selected) d.colors.onAccent else d.colors.text)
+        if (leadingIcon != null) {
+            leadingIcon()
+            Spacer(Modifier.width(4.dp))
+        }
+        ThemeText(
+            text, d.type.rowSub, if (selected) d.colors.onAccent else d.colors.text,
+            modifier = if (leadingIcon != null && onClose != null) Modifier.weight(1f, fill = false) else Modifier,
+        )
         if (onClose != null) {
             Spacer(Modifier.width(4.dp))
             ThemeIcon(Icons.Filled.Close, null, tint = if (selected) d.colors.onAccent else d.colors.muted,

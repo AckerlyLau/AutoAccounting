@@ -1,6 +1,7 @@
 package net.ankio.auto.http.api
 
 import kotlinx.coroutines.runBlocking
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.AssetsType
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AssetsMapModel
@@ -9,6 +10,9 @@ import org.ezbook.server.db.model.CategoryMapModel
 import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.db.model.SettingModel
+import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
+import org.ezbook.server.ledger.yimu.YiMuCatalogSyncer
+import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.runtime.CoreRuntime
 import org.ezbook.server.settings.SettingUtils
@@ -204,5 +208,57 @@ class CatalogIntegrityTest : CoreTestBase() {
         assertEquals(42, AssetsAPI.getById(asset.id)?.sort)
         db.assetsDao().delete(asset.id)
         assertEquals(0L, AssetsAPI.save(asset, keepOrder = true))
+    }
+
+    @Test fun yimuRefreshKeepsOnlyMatchingLocalIconsAndHonorsExplicitRemoteImages() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            fun catalog(prefix: String, supplied: String = "") {
+                server.respond = { tool, _ ->
+                    if (tool != "list_categories") null else """
+                        {"expense":[
+                            {"id":"${prefix}a","name":"餐饮","icon":" ","children":[{"name":"日常"}]},
+                            {"id":"${prefix}b","name":"办公","children":[{"name":"日常","icon":"$supplied"}]},
+                            {"name":"其他"}],
+                         "income":[{"name":"餐饮"}]}
+                    """.trimIndent()
+                }
+            }
+            val syncer = YiMuCatalogSyncer(YiMuMcpClient(server.config()))
+            catalog("old")
+            syncer.sync()
+            val chosen = mapOf(
+                "olda" to "builtin:cate_icon_dining",
+                "oldb" to "builtin:cate_icon_office",
+            )
+            for (row in db.categoryDao().all().filter { it.remoteBookId == "9" }) {
+                row.icon = when {
+                    row.type == BillType.Income -> "builtin:cate_icon_salary"
+                    row.name == "日常" -> chosen.getValue(row.remoteParentId)
+                    row.name == "餐饮" -> "https://example.invalid/local.png"
+                    else -> continue
+                }
+                assertEquals(row.id, CategoryAPI.save(row))
+            }
+            catalog("new")
+            syncer.sync()
+            val rows = db.categoryDao().all()
+            assertTrue(rows.filter { it.remoteBookId == "10" }.all { it.icon.isNullOrBlank() })
+            val expense = rows.filter { it.remoteBookId == "9" && it.type == BillType.Expend }
+            assertEquals("https://example.invalid/local.png", expense.single { it.name == "餐饮" }.icon)
+            assertEquals(chosen["olda"], expense.single { it.remoteParentId == "newa" }.icon)
+            assertEquals(chosen["oldb"], expense.single { it.remoteParentId == "newb" }.icon)
+            assertTrue(expense.single { it.name == "其他" }.icon.isNullOrBlank())
+            assertEquals("builtin:cate_icon_salary", rows.single { it.remoteBookId == "9" && it.type == BillType.Income }.icon)
+
+            catalog("latest", "https://example.invalid/remote.png")
+            server.brokenCatalog = true
+            assertTrue(runCatching { syncer.sync() }.isFailure)
+            assertEquals(rows.associate { it.id to it.icon }, db.categoryDao().all().associate { it.id to it.icon })
+            server.brokenCatalog = false
+            syncer.sync()
+            val updated = db.categoryDao().all().filter { it.remoteBookId == "9" }
+            assertEquals(chosen["olda"], updated.single { it.remoteParentId == "latesta" }.icon)
+            assertEquals("https://example.invalid/remote.png", updated.single { it.remoteParentId == "latestb" }.icon)
+        }
     }
 }

@@ -31,6 +31,25 @@ class YiMuLedgerReaderTest : CoreTestBase() {
     private val LedgerBillView.rows get() = groups.flatMap { it.bills }
     private suspend fun YiMuLedgerReader.feb(key: String = "") = listGrouped(year = 2024, month = 2, keyword = key)
 
+    @Test fun bufferProjectionUsesLedgerFieldsWithoutTouchingStorage() = runBlocking<Unit> {
+        val external = ExternalBillModel(id = 27, source = "yimu_mcp", remoteId = "receipt", type = "repayment",
+            time = time, money = 30.25, fee = 1.5, bookName = "家庭", category = "金融", subCategory = "还款",
+            account = "现金", toAccount = "信用卡", remark = "还款", isExcluded = true, tagsJson = """["日常","备用"]""")
+        val shown = external.toDisplayBill()
+        assertTrue(shown.id < 0)
+        assertEquals(BillInfoModel(id = shown.id, type = BillType.ExpendRepayment, state = BillState.Synced,
+            time = time, money = 30.25, fee = -1.5, bookName = "家庭", cateName = "金融 - 还款",
+            accountNameFrom = "现金", accountNameTo = "信用卡", remark = "还款", flag = BillInfoModel.FLAG_NOT_COUNT,
+            tags = "日常,备用"), shown)
+        assertEquals(shown, external.toDisplayBill(local = null, tags = listOf("日常", "备用")))
+        val legacy = external.copy(type = "income", category = "", tagsJson = "")
+        assertEquals(shown.id, legacy.toDisplayBill().id)
+        assertEquals("还款", legacy.toDisplayBill().cateName)
+        assertTrue(legacy.toDisplayBill().tags.isEmpty())
+        assertTrue(BillAPI.range().isEmpty())
+        assertEquals(0, db.externalBillDao().count())
+    }
+
     @Test fun remoteFieldsWinAndDeletedBillsDisappearWithoutCreatingLocalRows() = scenario { reader ->
         val id = BillAPI.put(local)
         link(id)
