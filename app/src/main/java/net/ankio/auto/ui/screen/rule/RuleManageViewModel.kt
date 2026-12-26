@@ -15,6 +15,10 @@
 
 package net.ankio.auto.ui.screen.rule
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.ezbook.server.tools.runCatchingExceptCancel
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -36,6 +40,7 @@ interface RuleRepository {
     suspend fun delete(id: Int)
     suspend fun categoryRules(page: Int, limit: Int): List<CategoryRuleModel>
     suspend fun putCategoryRule(rule: CategoryRuleModel)
+    suspend fun updateCategoryOrder(rows: List<CategoryRuleModel>) { rows.forEach { putCategoryRule(it) } }
     suspend fun removeCategoryRule(id: Long)
 }
 
@@ -101,7 +106,8 @@ class DataRulesViewModel(private val repo: RuleRepository, private val toast: (I
 }
 
 class CategoryRulesViewModel(private val repo: RuleRepository) : ViewModel() {
-    val list = PagedList(viewModelScope) { p, s -> repo.categoryRules(p, s) }
+    private val writes = Mutex()
+    val list = PagedList(viewModelScope) { p, s -> writes.withLock { repo.categoryRules(p, s) } }
     var selecting by mutableStateOf(false); private set
     var selected by mutableStateOf<Set<Long>>(emptySet()); private set
     var pendingDelete by mutableStateOf<CategoryRuleModel?>(null); private set
@@ -110,11 +116,40 @@ class CategoryRulesViewModel(private val repo: RuleRepository) : ViewModel() {
     fun reload() = list.reload()
 
     /** 上下移动并持久化所有排序（替代拖拽） */
+    private fun CategoryRuleModel.snapshot(order: Int = sort, on: Boolean = enabled) = CategoryRuleModel().also {
+        it.id = id
+        it.creator = creator
+        it.js = js
+        it.element = element
+        it.sort = order
+        it.enabled = on
+    }
+
+    private fun persist(write: suspend () -> Unit) {
+        viewModelScope.launch {
+            runCatchingExceptCancel { writes.withLock { write() } }.onFailure { reload() }
+        }
+    }
+
+    fun setEnabled(r: CategoryRuleModel, on: Boolean) {
+        val current = list.items.firstOrNull { it.id == r.id } ?: return
+        if (current.enabled == on) return
+        val updated = current.snapshot(on = on)
+        list.replace({ it.id == current.id }, updated)
+        persist { repo.putCategoryRule(updated) }
+    }
+
     fun move(from: Int, to: Int) {
-        if (to !in list.items.indices) return
+        val left = minOf(from, to)
+        val right = maxOf(from, to)
+        if (left !in list.items.indices || right !in list.items.indices || right != left + 1) return
+        val a = list.items[left]
+        val b = list.items[right]
+        val changed = listOf(b.snapshot(a.sort), a.snapshot(b.sort))
+        list.replace({ it.id == a.id }, changed[1])
+        list.replace({ it.id == b.id }, changed[0])
         list.move(from, to)
-        val snapshot = list.items
-        viewModelScope.launch { snapshot.forEachIndexed { i, r -> r.sort = i; repo.putCategoryRule(r) } }
+        persist { repo.updateCategoryOrder(changed) }
     }
 
     fun enterSelection() { selecting = true; selected = emptySet() }
@@ -129,7 +164,7 @@ class CategoryRulesViewModel(private val repo: RuleRepository) : ViewModel() {
         val ids = selected
         list.removeWhere { it.id in ids }
         exitSelection()
-        viewModelScope.launch { ids.forEach { repo.removeCategoryRule(it) } }
+        persist { ids.forEach { repo.removeCategoryRule(it) } }
     }
 
     fun requestDelete(r: CategoryRuleModel) { pendingDelete = r }
@@ -138,6 +173,6 @@ class CategoryRulesViewModel(private val repo: RuleRepository) : ViewModel() {
         val r = pendingDelete ?: return
         pendingDelete = null
         list.removeWhere { it.id == r.id }
-        viewModelScope.launch { repo.removeCategoryRule(r.id) }
+        persist { repo.removeCategoryRule(r.id) }
     }
 }

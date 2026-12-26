@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.screen.ruleedit
 
+import org.ezbook.server.tools.runCatchingExceptCancel
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -47,6 +49,8 @@ class RuleEditV3ViewModel(
     var busy by mutableStateOf<Int?>(null); private set
     var runJs: ((String) -> Unit)? = null; private set
 
+    fun onWebReleased() { runJs = null }
+
     fun onWebReady(js: (String) -> Unit) { runJs = js; js("webviewCallback.setData(${rule.struct})") }
 
     private fun form(raw: String?): JsonObject? {
@@ -54,16 +58,20 @@ class RuleEditV3ViewModel(
         return RuleJsBuilder.parseForm(raw) ?: run { onEvent(RuleEditEvent.Toast(R.string.rule_parse_form_failed)); null }
     }
 
+    private var saving = false
+
     fun save(raw: String?) {
+        if (saving) return
         val f = form(raw) ?: return
         val js = runCatching { RuleJsBuilder.ruleJs(f) }.getOrElse { onEvent(RuleEditEvent.Toast(R.string.rule_save_failed)); return }
         rule.struct = Gson().toJson(f)
-        rule.name = f.get("name")?.asString ?: rule.name
+        rule.name = f.get("name")?.takeIf { it.isJsonPrimitive }?.asString ?: rule.name
         rule.js = js
+        saving = true
         viewModelScope.launch {
-            runCatching { repo.save(rule) }
+            runCatchingExceptCancel { repo.save(rule) }
                 .onSuccess { onEvent(RuleEditEvent.Toast(R.string.js_saved, error = false)); onEvent(RuleEditEvent.Saved) }
-                .onFailure { onEvent(RuleEditEvent.Toast(R.string.rule_save_failed)) }
+                .onFailure { saving = false; onEvent(RuleEditEvent.Toast(R.string.rule_save_failed)) }
         }
     }
 
@@ -74,9 +82,9 @@ class RuleEditV3ViewModel(
         }.getOrElse { onEvent(RuleEditEvent.Toast(R.string.rule_test_failed)); return }
         busy = R.string.js_executing
         viewModelScope.launch {
-            runCatching { repo.run(exec) }
+            runCatchingExceptCancel { repo.run(exec) }
                 .onSuccess { if (it.isNotBlank()) onEvent(RuleEditEvent.Result(RuleJsBuilder.pretty(it))) else onEvent(RuleEditEvent.Toast(R.string.no_rule_hint)) }
-                .onFailure { onEvent(RuleEditEvent.Toast(R.string.error_text, it.message)) }
+                .onFailure { onEvent(RuleEditEvent.Toast(R.string.error_text)) }
             busy = null
         }
     }
@@ -88,7 +96,7 @@ class RuleEditV3ViewModel(
         val regex = f.get("regex")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
         busy = R.string.rule_ai_generating
         viewModelScope.launch {
-            val r = runCatching { repo.aiRegex(testData, regex) }.getOrNull()
+            val r = runCatchingExceptCancel { repo.aiRegex(testData, regex) }.getOrNull()
             busy = null
             when {
                 r == null -> onEvent(RuleEditEvent.Toast(R.string.rule_ai_generate_failed))

@@ -106,6 +106,13 @@ class AnalysisReportBuilderTest {
     private val start = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse("2026-10-01")!!.time
     private val end = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).parse("2026-10-07 23:00")!!.time
 
+    @Test fun trendSkipsBadLabelsAndKeepsExpensePositions() {
+        val input = obj("""{"trend":{"labels":[null,{},[],"2026-10-04","2026-10-05","2026-10-06","2026-10-07"],
+            "expenses":[1,null,{},[],"NaN","oops",23]}}""")
+        val report = buildAnalysisReport(obj(AI), input, "本月", start, end)
+        assertEquals(listOf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 23.0), report.daily.map { it.amount })
+    }
+
     @Test fun buildsFromSummaryAndAi() {
         val r = buildAnalysisReport(obj(AI), obj(SUMMARY), "这个月", start, end)
         assertEquals(100.0, r.income, 0.0); assertEquals(229.0, r.expense, 0.0); assertEquals(-129.0, r.balance, 0.0)

@@ -121,7 +121,10 @@ class RuleChangeValidator(
 
     private fun rule(input: JsonObject, old: RuleRow?, catalog: Catalog): CategoryRuleSpec {
         val previous = old?.let { CategoryRuleSpec.parse(it.element) }
-        val book = input.string("book") ?: previous?.book ?: invalid("book")
+        val storedBook = input.string("book") ?: previous?.book ?: invalid("book")
+        // 旧手动规则的默认账本是动态引用。目录按当前有效账本校验，脚本保留原引用。
+        val book = if (!input.has("book") && storedBook == CategoryRuleSpec.DEFAULT_BOOK)
+            catalog.effectiveBook(storedBook) else storedBook
         val category = input.string("category") ?: previous?.category ?: invalid("category")
         val remark = input.string("remark") ?: previous?.remark.orEmpty()
         if (remark.length > 300) invalid("remark")
@@ -138,7 +141,7 @@ class RuleChangeValidator(
         // 上限统计编译后的全部节点。每个 OR 分支可能多出一条方向条件，二次编辑沿用同一限制。
         val maxConditions = 32
         if (conditions.size !in 1..maxConditions) invalid("conditions")
-        val spec = CategoryRuleSpec(conditions, book, category, catalog.books.getValue(book), remark)
+        val spec = CategoryRuleSpec(conditions, storedBook, category, catalog.books.getValue(book), remark)
         val explicit = direction(input)
         val types = catalog.categories.getValue(book).filterValues { category in it }.keys
         requireKnown("category", category, catalog.paths(book, explicit))

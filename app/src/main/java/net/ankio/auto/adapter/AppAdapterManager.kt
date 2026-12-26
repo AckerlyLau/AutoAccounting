@@ -17,7 +17,13 @@ package net.ankio.auto.adapter
 
 import android.content.Intent
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
@@ -54,6 +60,7 @@ import org.ezbook.server.ledger.yiyu.YiYuAdapter
 
 object AppAdapterManager {
     // 批次快照可能包含正在实时同步的账单。远端写入与本地状态提交必须在同一临界区内。
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
 
     private val adapters = listOf(
@@ -94,7 +101,7 @@ object AppAdapterManager {
             ledger.queryPendingBills(billAction, bookName)
 
         // 同一笔、同一版本的实时保存和批量同步共享一次写入结果。完成后移除，允许用户再次保存。
-        private val pending = ConcurrentHashMap<BillInfoModel, CompletableDeferred<LedgerSyncResult>>()
+        private val pending = ConcurrentHashMap<BillInfoModel, Deferred<LedgerSyncResult>>()
 
         override suspend fun syncBill(
             billInfoModel: BillInfoModel,
@@ -104,20 +111,19 @@ object AppAdapterManager {
             if (source.id <= 0L || ledger !is YiMuAdapter) return submit(billInfoModel, source, prepare)
             // 入队可能会把 Wait2Edit 改为 Edited，键必须是独立且不再变动的快照。
             val key = source.copy(state = BillState.Edited)
-            val attempt = CompletableDeferred<LedgerSyncResult>()
-            pending.putIfAbsent(key, attempt)?.let { running ->
+            currentCoroutineContext().ensureActive()
+            // 请求归同步器所有。各入口只取消自己的等待，仍共享本批的解绑和镜像变更保护。
+            val attempt = syncScope.async(YiMuMcpAPI.syncBatchContext(), start = CoroutineStart.LAZY) {
+                YiMuMcpAPI.withSyncBatch { submit(billInfoModel, source, prepare) }
+            }
+            val running = pending.putIfAbsent(key, attempt)
+            if (running != null) {
+                attempt.cancel()
                 return running.await().also { if (it.success) billInfoModel.state = BillState.Synced }
             }
-            try {
-                return YiMuMcpAPI.withSyncBatch {
-                    submit(billInfoModel, source, prepare)
-                }.also(attempt::complete)
-            } catch (e: Throwable) {
-                attempt.completeExceptionally(e)
-                throw e
-            } finally {
-                pending.remove(key, attempt)
-            }
+            attempt.invokeOnCompletion { pending.remove(key, attempt) }
+            attempt.start()
+            return attempt.await()
         }
 
         private suspend fun submit(

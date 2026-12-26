@@ -45,4 +45,20 @@ class MappingScreenTest {
         compose.onNodeWithTag(MappingTags.tab(MappingTab.CategoryRule)).performClick()
         compose.onNodeWithTag("body:CategoryRule").assertExists()
     }
+
+    @Test fun noStaleAssetTabOrAssistantContextWhenFeatureIsDisabled() {
+        val assets = androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent {
+            AutoTheme(AppSettings(ColorMode.LIGHT, 0)) {
+                MappingScreen(MappingTab.available(assets.value), MappingTab.Asset, onBack = {}) { t ->
+                    Box(Modifier.testTag("body:${t.name}"))
+                }
+            }
+        }
+        compose.onNodeWithTag("body:Asset").assertExists()
+        compose.runOnIdle { assets.value = false }
+        compose.onNodeWithTag("body:Category").assertExists()
+        compose.runOnIdle { assets.value = true }
+        compose.onNodeWithTag("body:Category").assertExists()
+    }
 }

@@ -651,7 +651,7 @@ class RuleChangeExecutorTest : CoreTestBase() {
                 } else null }
                 for (base in listOf(mirror(), changed)) {
                     db.externalBillDao().update(base.copy(id = id))
-                    assertEquals(0, executor.correctHistory(applied, fake.config()))
+                    assertEquals(0, executor.correctHistory(applied, fake.config()).updated)
                 }
             }
             assertEquals(List(4) { "query_bills" }, fake.calls.map { it.first })
@@ -672,7 +672,7 @@ class RuleChangeExecutorTest : CoreTestBase() {
             fake.respond = { name, _ -> if (name == "query_bills") {
                 """{"bills":[{"bill_id":"R","type":"expense","book":"日常","time":$time,"category":"原分类","amount":10}]}"""
             } else null }
-            assertEquals(0, executor.correctHistory(applied, fake.config()))
+            assertEquals(0, executor.correctHistory(applied, fake.config()).updated)
             assertEquals(listOf("query_bills"), fake.calls.map { it.first })
             assertEquals(1, db.mcpWriteAuditDao().list().size)
         }
@@ -689,13 +689,74 @@ class RuleChangeExecutorTest : CoreTestBase() {
                 """{"bills":[{"bill_id":"R","type":"expense","book":"日常","time":$time,"category":"原分类","amount":10,"remark":"咖啡"}]}"""
             } else null }
             val config = fake.config()
-            assertEquals(1, executor.correctHistory(applied, config))
+            assertEquals(1, executor.correctHistory(applied, config).updated)
             assertEquals(listOf("query_bills", "update_bill"), fake.calls.map { it.first })
             assertEquals("饮品", fake.calls.last().second["sub_category"].asString)
             val log = db.mcpWriteAuditDao().list().single()
             assertEquals("餐饮", db.externalBillDao().find("yimu_mcp", "R")!!.category)
             YiMuMcpClient(config).undoWrite(log.writeLogId)
             assertEquals("原分类", db.externalBillDao().find("yimu_mcp", "R")!!.category)
+        }
+    }
+
+    @Test fun fileAndMcpWithSameIdentityCountOnceInPreview() = runBlocking {
+        db.externalBillDao().insert(mirror().copy(source = "yimu_file", money = 20.0))
+        db.externalBillDao().insert(mirror())
+        db.externalBillDao().insert(mirror(time, "other").copy(source = "yimu_file"))
+        val samples = db.samples(30, time + 1)
+        assertEquals(2, samples.size)
+        assertEquals("yimu_mcp", samples.single { it.external?.remoteId == "R" }.external?.source)
+        assertEquals(2, validated(createRule()).changes.single().impact.hits)
+    }
+
+    @Test fun toggleThenReorderDynamicDefaultWithoutPinningOrSkippingDirectionChecks() = runBlocking {
+        db.settingDao().set(Setting.DEFAULT_BOOK_NAME, "日常")
+        val spec = CategoryRuleSpec(listOf(CategoryRuleCompiler.text("shopName", false, "咖啡", "咖啡"),
+            CategoryRuleCompiler.billType(false, "支出")), CategoryRuleSpec.DEFAULT_BOOK, "餐饮")
+        val (code, elementJson) = spec.build()
+        val id = db.categoryRuleDao().insert(CategoryRuleModel().apply {
+            js = code; element = elementJson; enabled = false
+        })
+        val toggle = obj("type" to "TOGGLE_CATEGORY_RULE", "id" to id, "enabled" to true)
+        val reorder = obj("type" to "REORDER_CATEGORY_RULE", "id" to id, "sort" to 91)
+        val first = executor.apply(validated(toggle), setOf(1))
+        val second = executor.apply(validated(reorder), setOf(1))
+        val changed = db.categoryRuleDao().loadEnabled().single()
+        assertEquals(91, changed.sort)
+        assertEquals(code, changed.js)
+        assertEquals(CategoryRuleSpec.DEFAULT_BOOK, CategoryRuleSpec.parse(changed.element).book)
+        db.settingDao().set(Setting.DEFAULT_BOOK_NAME, "家庭")
+        assertTrue(runCatching { validated(reorder) }.exceptionOrNull() is RuleValidationError)
+        executor.rollback(second.auditId)
+        executor.rollback(first.auditId)
+        assertTrue(db.categoryRuleDao().loadEnabled().isEmpty())
+    }
+
+    @Test fun partialHistoryFailureRetainsOnlyUnfinishedTargetsForRetry() = runBlocking {
+        for (i in 1..3) db.externalBillDao().insert(mirror(time - i, "R$i"))
+        val applied = executor.apply(validated(createRule()), setOf(1))
+        assertEquals(3, applied.corrections.size)
+        FakeYiMuMcpServer().use { fake ->
+            var writes = 0
+            fake.respond = { name, _ ->
+                when {
+                    name == "query_bills" -> obj("bills" to (1..3).map { i ->
+                        obj("bill_id" to "R$i", "type" to "expense", "book" to "日常", "time" to time - i,
+                            "category" to "原分类", "amount" to 10, "remark" to "咖啡")
+                    }).toString()
+                    name == "update_bill" && ++writes == 2 -> """{"success":false,"error":"rejected"}"""
+                    else -> null
+                }
+            }
+            val partial = executor.correctHistory(applied, fake.config())
+            assertEquals(1, partial.updated)
+            assertEquals(applied.corrections.drop(1), partial.remaining.corrections)
+            assertEquals(applied.auditId, partial.remaining.auditId)
+            val retry = executor.correctHistory(partial.remaining, fake.config())
+            assertEquals(2, retry.updated)
+            assertTrue(retry.remaining.corrections.isEmpty())
+            assertEquals(3, db.mcpWriteAuditDao().list().size)
+            assertEquals(4, writes)
         }
     }
 }

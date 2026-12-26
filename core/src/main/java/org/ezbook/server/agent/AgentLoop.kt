@@ -2,6 +2,9 @@ package org.ezbook.server.agent
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -10,6 +13,8 @@ import kotlinx.coroutines.flow.flow
 sealed interface AgentEvent {
     data class ToolRunning(val name: String, val label: String) : AgentEvent
     data class ThinkingDelta(val text: String) : AgentEvent
+    /** ReAct 读到 final 前缀时的临时显示。整轮响应到齐后由正式 TextDelta 替换。 */
+    data class PreviewDelta(val text: String) : AgentEvent
     data class TextDelta(val text: String) : AgentEvent
     data class PlanReady(val plan: RuleChangePlan) : AgentEvent
     data object Finished : AgentEvent
@@ -47,8 +52,11 @@ class AgentLoop(
                     when (delta) {
                         is AgentDelta.Thinking -> emit(AgentEvent.ThinkingDelta(delta.text))
                         is AgentDelta.Text -> {
-                            val text = if (native) delta.text else answer.delta(delta.text)
-                            if (text.isNotEmpty()) emit(AgentEvent.TextDelta(text))
+                            if (native) emit(AgentEvent.TextDelta(delta.text))
+                            else {
+                                val piece = answer.delta(delta.text)
+                                if (piece.isNotEmpty()) emit(AgentEvent.PreviewDelta(piece))
+                            }
                         }
                         AgentDelta.Finished -> Unit
                     }
@@ -65,17 +73,16 @@ class AgentLoop(
                 reply.calls
             } else {
                 val action = parseAction(text)
-                when (action?.string("action")) {
-                    "tool" -> listOf(ToolRequest("", action.string("name").orEmpty(), action["args"]?.toString() ?: "{}"))
+                when (action?.textField("action")) {
+                    "tool" -> listOf(ToolRequest("", action.textField("name") ?: throw AgentFailure("response"), action["args"]?.toString() ?: "{}"))
                     "final" -> {
-                        val final = action.string("answer")?.takeIf { it.isNotBlank() } ?: throw AgentFailure("response")
-                        val remaining = answer.remaining(final)
-                        if (remaining.isNotBlank()) emit(AgentEvent.TextDelta(remaining))
+                        val final = action.textField("answer")?.takeIf { it.isNotBlank() } ?: throw AgentFailure("response")
+                        emit(AgentEvent.TextDelta(final))
                         emptyList()
                     }
                     else -> {
-                        if (text.isBlank() || action != null || text.trimStart().startsWith("{")) throw AgentFailure("response")
-                        emit(AgentEvent.TextDelta(text))
+                        if (text.isBlank()) throw AgentFailure("response")
+                        emit(AgentEvent.TextDelta(answer.recoveredFinal() ?: text))
                         emptyList()
                     }
                 }
@@ -130,10 +137,31 @@ class AgentLoop(
         emit(AgentEvent.Failed((error as? AgentFailure)?.code ?: "unavailable"))
     }
 
+    private fun JsonObject.textField(name: String) = get(name)
+        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+
     private fun parseAction(text: String): JsonObject? {
-        val start = text.indexOf('{')
-        val end = text.lastIndexOf('}')
-        if (start < 0 || end <= start) return null
-        return runCatching { JsonParser.parseString(text.substring(start, end + 1)).asJsonObject }.getOrNull()
+        val envelope = text.trim()
+        val body = if (envelope.startsWith("```") && envelope.endsWith("```") && envelope.length >= 6) {
+            envelope.drop(3).dropLast(3).removePrefix("json").trim()
+        } else envelope
+        if (!body.startsWith('{') || !body.endsWith('}')) return null
+        // 禁止宽松解析把未加引号的 tool 变为指令。重复协议字段也不接受。
+        return runCatching {
+            JsonReader(body.reader()).use { reader ->
+                reader.strictness = Strictness.STRICT
+                val action = JsonObject()
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    val key = reader.nextName()
+                    if (action.has(key)) return null
+                    action.add(key, JsonParser.parseReader(reader))
+                }
+                reader.endObject()
+                action.takeIf {
+                    reader.peek() == JsonToken.END_DOCUMENT && it.textField("action") in setOf("tool", "final")
+                }
+            }
+        }.getOrNull()
     }
 }

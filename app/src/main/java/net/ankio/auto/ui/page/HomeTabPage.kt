@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.page
 
+import net.ankio.auto.utils.BillTool
+
 import net.ankio.auto.ui.screen.home.home.HomeSection
 import androidx.compose.ui.res.stringResource
 import android.content.Intent
@@ -113,6 +115,7 @@ class HomeTabPage : ComposePage() {
             HomeSection(stringResource(R.string.home_section_month)) {
                 MonthlyCardContent(
                     refreshTick = resumeTick,
+                    onSyncBills = { BillTool.syncBills { resumeTick++ } },
                     onNavigateToAiSummary = { nav.navigate(R.id.aiSummaryPage) },
                     onNavigateToStatistics = { nav.navigate(R.id.statisticPage) },
                 )

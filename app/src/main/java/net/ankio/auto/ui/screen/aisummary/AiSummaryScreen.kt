@@ -131,7 +131,7 @@ private fun TaskCard(t: AnalysisTaskModel, onOpen: () -> Unit, onLong: () -> Uni
             )
             if (t.status == AnalysisTaskStatus.PROCESSING) {
                 Box(Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(d.colors.line)) {
-                    Box(Modifier.fillMaxWidth(t.progress / 100f).height(4.dp).background(d.colors.accent))
+                    Box(Modifier.fillMaxWidth((t.progress / 100f).coerceIn(0f, 1f)).height(4.dp).background(d.colors.accent))
                 }
             }
             if (t.status == AnalysisTaskStatus.FAILED && !t.errorMessage.isNullOrBlank()) {

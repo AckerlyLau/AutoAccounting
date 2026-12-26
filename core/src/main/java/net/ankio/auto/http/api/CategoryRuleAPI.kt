@@ -51,6 +51,14 @@ object CategoryRuleAPI {
     }
 
     suspend fun remove(id: Long) = coreCall(Unit) { Db.get().categoryRuleDao().delete(id) }
+
+    suspend fun updateSort(rows: List<CategoryRuleModel>): Boolean = coreCall(false) {
+        val db = Db.get()
+        db.withTransaction {
+            rows.forEach { check(db.categoryRuleDao().updateSort(it.id, it.sort) == 1) }
+        }
+        true
+    }
 }
 
 private fun extractShopKeys(elementJson: String): Pair<String, String> {

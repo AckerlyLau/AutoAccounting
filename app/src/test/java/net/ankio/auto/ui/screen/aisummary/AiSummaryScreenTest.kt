@@ -52,4 +52,14 @@ class AiSummaryScreenTest {
         compose.onNodeWithTag(AiSummaryTags.CLEAR).performClick()
         assertTrue(vm.confirmClear)
     }
+
+    @Test fun outOfRangeProgressRendersBothRows() {
+        val vm = AiSummaryViewModel(FakeAnalysisRepo(
+            task(1, AnalysisTaskStatus.PROCESSING).apply { progress = -10 },
+            task(2, AnalysisTaskStatus.PROCESSING).apply { progress = 500 },
+        ), autoRefreshMs = 0)
+        compose.setContent { TestTheme { AiSummaryScreen(vm, {}, {}) } }
+        compose.onNodeWithTag(AiSummaryTags.row(1)).assertExists()
+        compose.onNodeWithTag(AiSummaryTags.row(2)).assertExists()
+    }
 }

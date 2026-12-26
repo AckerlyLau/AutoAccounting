@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.page
 
+import kotlinx.coroutines.CancellationException
+
 import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.core.content.FileProvider
@@ -46,12 +48,14 @@ class LogPage : ComposePage() {
     }
 
     private fun shareLogs() {
-        val loading = LoadingUtils(requireActivity())
-        loading.show(R.string.loading_logs)
+        val activity = activity ?: return
         viewLifecycleOwner.lifecycleScope.launch {
+            val loading = LoadingUtils(activity)
             try {
-                val file = Logger.packageLogs(requireContext())
-                val uri = FileProvider.getUriForFile(requireContext(), "${requireContext().packageName}.provider", file)
+                loading.show(R.string.loading_logs)
+                val file = Logger.packageLogs(activity)
+                if (this@LogPage.activity !== activity) return@launch
+                val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.provider", file)
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "application/octet-stream"
                     putExtra(Intent.EXTRA_STREAM, uri)
@@ -59,6 +63,10 @@ class LogPage : ComposePage() {
                     putExtra(Intent.EXTRA_SUBJECT, getString(R.string.share_file))
                 }
                 startActivity(Intent.createChooser(intent, getString(R.string.share_file)))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ToastUtils.error(R.string.share_logs_failed)
             } finally {
                 loading.close()
             }

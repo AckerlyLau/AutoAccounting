@@ -1353,6 +1353,7 @@
     <string name="agent_undone">已撤销</string>
     <string name="agent_correct">修正近 7 天的 %1$d 笔一木分类</string>
     <string name="agent_correct_note">将核对并更新一木中的分类。撤销规则不会撤销历史账单更改，可在 MCP 写入记录中单独撤销。</string>
+    <string name="agent_history_partial">已在一木修正 %1$d 笔，剩余 %2$d 笔待核对。再次确认仅重试剩余账单。</string>
     <string name="agent_corrected">已修正 %1$d 笔，已变化的记录会跳过。账单更改可在 MCP 记录中撤销。</string>
     <string name="agent_history_failure">未能完成全部修正，请在 MCP 写入记录中核对已完成项。</string>
     <string name="agent_conflict">无法应用或撤销，规则或目录可能已变化，请刷新后核对。</string>
@@ -1376,4 +1377,10 @@
     <string name="backup_key_info">新备份已加密。卸载或换机前，请将恢复码单独保存在安全位置。令牌、密码及 API 密钥需在新设备重新配置。</string>
     <string name="backup_key_import">输入原设备恢复码</string>
     <string name="backup_key_import_info">仅用于下一次解密。恢复码为 32 位，留空使用本机恢复码。</string>
+    <string name="bill_positive_amount">请输入大于零的金额</string>
+    <string name="rule_status_on">已启用</string>
+    <string name="rule_status_off">已停用</string>
+    <string name="reapply_failed">重新应用资产映射失败</string>
+    <string name="share_logs_failed">分享日志失败</string>
+    <string name="data_upload_failed">上传数据失败</string>
 </resources>

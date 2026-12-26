@@ -101,8 +101,8 @@ internal class ReactAnswer {
     private var closed = false
 
     fun delta(piece: String): String {
-        if (closed) return ""
         raw.append(piece)
+        if (closed) return ""
         if (cursor == -1) {
             cursor = answer.find(raw)?.range?.last?.plus(1) ?: return ""
         }
@@ -112,10 +112,17 @@ internal class ReactAnswer {
                 '"' -> { closed = true; break }
                 '\\' -> {
                     if (cursor + 1 == raw.length) break
-                    val end = cursor + if (raw[cursor + 1] == 'u') 6 else 2
-                    if (end > raw.length) break
-                    decoded.append(JsonParser.parseString("\"" + raw.substring(cursor, end) + "\"").asString)
-                    cursor = end
+                    val unicode = raw[cursor + 1] == 'u'
+                    val end = cursor + if (unicode) 6 else 2
+                    if (end > raw.length && unicode && raw.substring(cursor + 2).all { it.isDigit() || it in "abcdefABCDEF" }) break
+                    val stop = if (unicode && (end > raw.length || raw.substring(cursor + 2, end).toIntOrNull(16) == null))
+                        cursor + 2 else end
+                    val escape = raw.substring(cursor, stop)
+                    val value = if (escape[1] in "\"\\/bfnrtu") {
+                        runCatching { JsonParser.parseString("\"" + escape + "\"").asString }.getOrNull()
+                    } else null
+                    decoded.append(value ?: escape)
+                    cursor = stop
                 }
                 else -> { decoded.append(c); cursor++ }
             }
@@ -123,9 +130,19 @@ internal class ReactAnswer {
         return decoded.substring(previous)
     }
 
-    fun remaining(text: String) = text.removePrefix(decoded.toString())
+    val completed get() = closed && decoded.isNotBlank()
+
+    // 只容忍 final 正文中的错误转义。若闭引号之后还有说明文字或第二个对象，
+    // 整段都是普通回答，不能把前面的示例当成协议包。
+    fun recoveredFinal(): String? {
+        if (!completed) return null
+        val suffix = raw.substring(cursor + 1).trim()
+        if (!suffix.startsWith('}')) return null
+        val fence = if (raw.trimStart().startsWith("```")) "```" else ""
+        return decoded.toString().takeIf { suffix.drop(1).trim() == fence }
+    }
 
     companion object {
-        private val answer = Regex(""""action"\s*:\s*"final"\s*,\s*"answer"\s*:\s*"""")
+        private val answer = Regex("""^\s*(?:```(?:json)?\s*)?\{\s*"action"\s*:\s*"final"\s*,\s*"answer"\s*:\s*"""")
     }
 }

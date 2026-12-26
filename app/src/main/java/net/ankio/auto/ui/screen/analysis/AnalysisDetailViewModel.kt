@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.screen.analysis
 
+import org.ezbook.server.tools.runCatchingExceptCancel
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -130,7 +132,7 @@ class AnalysisDetailViewModel(
     fun load() {
         if (taskId < 0) { error = R.string.analysis_result_not_found; loading = false; return }
         viewModelScope.launch {
-            val t = runCatching { repo.task(taskId) }.getOrNull()
+            val t = runCatchingExceptCancel { repo.task(taskId) }.getOrNull()
             loading = false
             val data = t?.resultHtml
             if (t == null || data.isNullOrBlank()) { error = R.string.analysis_result_not_found; return@launch }
@@ -146,14 +148,18 @@ class AnalysisDetailViewModel(
     private suspend fun nativeReport(t: AnalysisTaskModel, data: String): AnalysisContent? {
         val json = org.ezbook.server.tools.extractJsonObject(data) ?: return null
         val ai = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull() ?: return null
-        val summary = runCatching { summaryRepo.summary(t.startTime, t.endTime, t.title) }.getOrNull()
-        return AnalysisContent.Native(buildAnalysisReport(ai, summary, t.title, t.startTime, t.endTime))
+        val summary = runCatchingExceptCancel { summaryRepo.summary(t.startTime, t.endTime, t.title) }.getOrNull()
+        return runCatching {
+            AnalysisContent.Native(buildAnalysisReport(ai, summary, t.title, t.startTime, t.endTime))
+        }.getOrNull()
     }
 
     /** 分享图页脚 */
     val footer: String get() = branding().let { "由 ${it.appName} 生成 • ${it.time}" }
 
     /** 旧版 HTML 结果的 WebView 加载完成 */
+    fun onWebReleased() { runJs = null }
+
     fun onWebReady(js: (String) -> Unit) {
         runJs = js
         if (privacy) js("togglePrivacyMode(true)")

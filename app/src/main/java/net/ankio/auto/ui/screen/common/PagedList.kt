@@ -15,6 +15,11 @@
 
 package net.ankio.auto.ui.screen.common
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import org.ezbook.server.tools.runCatchingExceptCancel
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -48,27 +53,32 @@ class PagedList<T>(
         job?.cancel()
         page = 0
         endReached = false
-        loading = false
+        loading = true
         job = scope.launch { loadNext(reset = true) }
     }
 
     fun loadMore() {
         if (loading || endReached) return
+        loading = true
         job = scope.launch { loadNext(reset = false) }
     }
 
     private suspend fun loadNext(reset: Boolean) {
-        loading = true
+        val context = currentCoroutineContext()
         val next = page + 1
-        val data = runCatching { loader(next, pageSize) }.getOrDefault(emptyList())
-        page = next
-        items = if (reset) data else items + data
-        endReached = data.size < pageSize
-        loading = false
-        loaded = true
+        try {
+            val data = runCatchingExceptCancel { loader(next, pageSize) }.getOrDefault(emptyList())
+            context.ensureActive()
+            page = next
+            items = if (reset) data else items + data
+            endReached = data.size < pageSize
+            loaded = true
+        } finally {
+            // reload 已为新请求设好 loading，被替换的任务不能撤销它。
+            if (context.isActive) loading = false
+        }
     }
 
-    /** 本地替换一项（编辑后无需整页刷新） */
     fun replace(predicate: (T) -> Boolean, item: T) {
         items = items.map { if (predicate(it)) item else it }
     }

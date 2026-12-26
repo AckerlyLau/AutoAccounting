@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.screen.billeditor
 
+import org.ezbook.server.db.model.BookBillModel
+
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -88,6 +90,62 @@ class BillEditorLogicTest {
         assertEquals("支付宝收款", BillEditorLogic.ruleSearchKey("通知·支付宝收款 "))
     }
 
+    @Test fun unchangedMatchingInputsKeepUserChoiceUnlinkAndAutoLinkAcrossParentHandoff() {
+        for (mode in listOf("choice", "unlink", "auto")) {
+            val row = bill(BillType.IncomeRefund).apply { id = 77 }
+            val parent = row.copy(remark = "已合并", fee = -1.0, extendData = if (mode == "unlink") "old" else "")
+            val state = BillEditorState(row, BillEditorFeatures(yiMu = true), false, false)
+            val manual = BookBillModel().apply { remoteId = "original" }
+            val target = ExternalBillModel(remoteId = "suggestion")
+            when (mode) {
+                "choice" -> state.chooseRefund("original", manual)
+                "unlink" -> state.chooseRefund("")
+                else -> state.recommend(row.copy(), RefundMatchDecision(listOf(target), target, "full", 0.96))
+            }
+            state.reload(parent)
+            state.prepareSave()
+            assertEquals("已合并", state.bill.remark)
+            assertEquals("-1", state.feeText)
+            val expected = when (mode) {
+                "choice" -> "original"
+                "unlink" -> ""
+                else -> "suggestion"
+            }
+            assertEquals(expected, state.bill.extendData)
+            if (mode == "choice") assertEquals(manual, state.manualExpense)
+        }
+    }
+
+    @Test fun handoffThatChangesRefundAmountInvalidatesThePreviouslySelectedId() {
+        val row = bill(BillType.IncomeRefund)
+        val state = BillEditorState(row, BillEditorFeatures(yiMu = true), false, false)
+        state.chooseRefund("old")
+        state.reload(row.copy(money = 44.0))
+        assertEquals("", state.bill.extendData)
+        assertEquals(false, state.chosenByUser)
+        assertEquals("44", state.amountText)
+        state.chooseRefund("new")
+        state.edit { shopItem = "不同的商品" }
+        state.prepareSave()
+        assertEquals("", state.bill.extendData)
+        assertEquals(false, state.chosenByUser)
+    }
+
+    @Test fun mergedRowAndSignedFeeRefreshWithoutAcceptingInvalidMoney() {
+        val row = bill().apply { id = 6 }
+        val state = BillEditorState(row, BillEditorFeatures(), false, false)
+        state.reload(row.copy(id = 7, money = 1.0))
+        assertEquals("12.5", state.amountText)
+        state.reload(row.copy(money = 25.0, shopName = "合并", fee = -3.0))
+        assertEquals("合并", state.bill.shopName)
+        assertEquals("-3", state.feeText)
+        listOf("-2", "NaN", "Infinity", "1e999").forEach { state.onAmount(it) }
+        assertEquals("25", state.amountText)
+        assertEquals(25.0, state.bill.money, 0.0)
+        state.onFee("-"); state.onFee("-0.25")
+        assertEquals(-0.25, state.bill.fee, 0.0)
+    }
+
     @Test fun state() {
         val b = bill()
         val s = BillEditorState(b, BillEditorFeatures(), true, false)
@@ -120,6 +178,105 @@ private class FakeHost : BillEditorHost {
 @Config(sdk = [35], application = Application::class)
 class BillEditorScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun emptyRefundCardShowsFirstSelectionAndSwitchesAndUnlinksWithoutARecommendation() {
+        val row = bill(BillType.IncomeRefund).apply { id = 39 }
+        val state = BillEditorState(row, BillEditorFeatures(yiMu = true), false, false)
+        val incoming = row.copy(remark = "已合并")
+        val host = FakeHost()
+        compose.setContent { TestTheme { BillEditor(state, host) } }
+        val unlink = compose.onNodeWithTag("refund:unlink")
+        unlink.assertDoesNotExist()
+        fun select(id: String, description: String) {
+            val original = BookBillModel().apply {
+                remoteId = id
+                time = 1700000000000L
+                money = 23.75
+                category = "餐饮"
+                remark = description
+            }
+            compose.runOnIdle { state.chooseRefund(id, original) }
+            unlink.assertExists()
+            compose.onNodeWithText("¥23.75 · 餐饮 · $description", substring = true).assertExists()
+        }
+        select("first", "早餐")
+        compose.runOnIdle { state.reload(incoming) }
+        compose.onNodeWithText("早餐", substring = true).assertExists()
+        select("second", "午餐")
+        compose.onNodeWithText("早餐", substring = true).assertDoesNotExist()
+        unlink.performSemanticsAction(SemanticsActions.OnClick)
+        unlink.assertDoesNotExist()
+        compose.onNodeWithText("午餐", substring = true).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals("", state.bill.extendData)
+            assertNull(state.manualExpense)
+        }
+        select("again", "晚餐")
+        compose.runOnIdle { assertEquals("again", state.bill.extendData) }
+    }
+
+    @Test fun firstManualSelectionAfterInitialCompositionCanReplaceAnAutomaticMatch() {
+        val row = bill(BillType.IncomeRefund)
+        val state = BillEditorState(row, BillEditorFeatures(yiMu = true), false, false)
+        val host = FakeHost()
+        compose.setContent { TestTheme { BillEditor(state, host) } }
+        compose.onNodeWithTag("refund:unlink").assertDoesNotExist()
+        val suggested = ExternalBillModel(remoteId = "suggested", money = 40.0, remark = "推荐订单")
+        compose.runOnIdle {
+            state.recommend(row.copy(), RefundMatchDecision(listOf(suggested), suggested, "full", 0.99))
+        }
+        compose.onNodeWithText("推荐订单", substring = true).assertExists()
+        val selected = BookBillModel().apply {
+            remoteId = "chosen"
+            money = 32.0
+            remark = "手选订单"
+        }
+        compose.runOnIdle { state.chooseRefund(selected.remoteId, selected) }
+        compose.onNodeWithText("手选订单", substring = true).assertExists()
+        compose.onNodeWithText("推荐订单", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("refund:unlink").assertExists()
+    }
+
+    @Test fun manualOriginalShowsSummaryAndSurvivesNotesAndTags() {
+        val row = bill(BillType.IncomeRefund)
+        val state = BillEditorState(row, BillEditorFeatures(yiMu = true), false, false)
+        val remote = BookBillModel().apply {
+            time = 1700000000000L
+            money = 88.5
+            category = "食品"
+            remark = "原消费摘要"
+            remoteId = "manual"
+        }
+        val before = state.refundInput
+        state.chooseRefund(remote.remoteId, remote)
+        state.edit { remark = "changed"; cateName = "其他"; tags = "一"; bookName = "新账本" }
+        assertEquals(before, state.refundInput)
+        assertEquals(false, state.beginMatch())
+        assertEquals("manual", row.extendData)
+        compose.setContent { TestTheme { BillEditor(state, FakeHost()) } }
+        compose.onNodeWithText("¥88.5 · 食品 · 原消费摘要", substring = true).assertExists()
+        compose.runOnIdle {
+            state.onAmount("9")
+            assertTrue(state.beginMatch())
+            assertEquals("", row.extendData)
+            assertEquals(null, state.manualExpense)
+        }
+    }
+
+    @Test fun lateRefundIgnoresNotesButRejectsMatchingInputChange() {
+        val row = bill(BillType.IncomeRefund)
+        val state = BillEditorState(row, BillEditorFeatures(yiMu = true), false, false)
+        val remote = ExternalBillModel(remoteId = "r")
+        val result = RefundMatchDecision(listOf(remote), remote, "full", 0.99)
+        val snapshot = row.copy()
+        state.edit { remark = "修改"; cateName = "食品" }
+        state.recommend(snapshot, result)
+        assertEquals("r", row.extendData)
+        state.edit { shopItem = "新商品" }
+        state.beginMatch()
+        state.recommend(snapshot, result)
+        assertEquals("", row.extendData)
+    }
 
     @Test fun highRefundRecommendationCanBeUnlinkedAndLateResultCannotOverwriteUser() {
         val bill = bill(BillType.IncomeRefund)

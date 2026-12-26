@@ -15,6 +15,10 @@
 
 package net.ankio.auto.ui.page
 
+import kotlinx.coroutines.CancellationException
+
+import org.ezbook.server.tools.runCatchingExceptCancel
+
 import android.net.Uri
 import android.os.Bundle
 import androidx.compose.runtime.Composable
@@ -84,15 +88,22 @@ class DataPage : ComposePage(), DataActions {
     override fun test(item: AppDataModel) {
         lifecycleScope.launch {
             val loading = LoadingUtils(requireContext())
-            loading.show(R.string.rule_testing)
-            val input = if (PrefManager.aiVisionRecognition && item.image.isNotBlank()) item.image else item.data
-            val result = JsAPI.analysis(item.type, input, item.app, fromAppData = true, manual = true)
-            result.data?.let {
-                BaseSheetDialog.create<BillEditorDialog>(requireContext())
-                    .setBillInfo(it.parentInfoModel ?: it.billInfoModel)
-                    .setOnConfirm { }.setOnCancel { _ -> }.show()
-            } ?: ToastUtils.error(getString(R.string.no_rule_hint))
-            loading.close()
+            try {
+                loading.show(R.string.rule_testing)
+                val input = if (PrefManager.aiVisionRecognition && item.image.isNotBlank()) item.image else item.data
+                val result = JsAPI.analysis(item.type, input, item.app, fromAppData = true, manual = true)
+                result.data?.let {
+                    BaseSheetDialog.create<BillEditorDialog>(requireContext())
+                        .setBillInfo(it.parentInfoModel ?: it.billInfoModel)
+                        .setOnConfirm { }.setOnCancel { _ -> }.show()
+                } ?: ToastUtils.error(R.string.no_rule_hint)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ToastUtils.error(R.string.rule_test_failed)
+            } finally {
+                loading.close()
+            }
         }
     }
 
@@ -138,13 +149,16 @@ class DataPage : ComposePage(), DataActions {
     private fun submit(data: String, build: (String, String) -> Pair<String, String>) {
         lifecycleScope.launch {
             val loading = LoadingUtils(requireContext())
-            loading.show(R.string.upload_waiting)
-            runCatching {
-                val (url, timeout) = Pastebin.add(data).getOrThrow()
-                val (title, body) = build(url, timeout)
-                CustomTabsHelper.launchUrl("$GITHUB_ISSUE_URL/new?title=${Uri.encode(title)}&body=${Uri.encode(body)}".toUri())
-            }.onFailure { Logger.e("upload failed", it); ToastUtils.error(it.message ?: "") }
-            loading.close()
+            try {
+                loading.show(R.string.upload_waiting)
+                runCatchingExceptCancel {
+                    val (url, timeout) = Pastebin.add(data).getOrThrow()
+                    val (title, body) = build(url, timeout)
+                    CustomTabsHelper.launchUrl("$GITHUB_ISSUE_URL/new?title=${Uri.encode(title)}&body=${Uri.encode(body)}".toUri())
+                }.onFailure { Logger.e("upload failed"); ToastUtils.error(R.string.data_upload_failed) }
+            } finally {
+                loading.close()
+            }
         }
     }
 }

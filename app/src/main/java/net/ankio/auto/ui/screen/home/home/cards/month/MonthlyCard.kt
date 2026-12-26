@@ -67,7 +67,7 @@ fun MonthlyCardContent(
     refreshTick: Int = 1,
     onNavigateToAiSummary: () -> Unit,
     onNavigateToStatistics: () -> Unit,
-    onSyncBills: () -> Unit = { BillTool.syncBills() },
+    onSyncBills: () -> Unit = { BillTool.syncBills { vm.refresh() } },
 ) {
     LaunchedEffect(refreshTick) {
         if (refreshTick > 0) vm.refresh()

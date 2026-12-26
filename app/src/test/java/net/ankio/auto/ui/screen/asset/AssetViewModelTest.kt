@@ -66,4 +66,25 @@ class AssetViewModelTest {
         vm.filter(AssetsType.CREDITOR)
         assertEquals(AssetsType.CREDITOR, vm.type)
     }
+
+    @Test fun serializedMovesSnapshotSparsePriorities() {
+        val first = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val order = mutableListOf<Pair<Long, Int>>()
+        val repo = object : AssetRepository {
+            override suspend fun list() = listOf(
+                asset(1, "a", sort = 20), asset(2, "b", sort = 30), asset(3, "c", sort = 70)
+            )
+            override suspend fun delete(id: Long) = Unit
+            override suspend fun save(asset: AssetsModel) {
+                if (asset.id == 2L) first.await()
+                order += asset.id to asset.sort
+            }
+        }
+        val vm = AssetViewModel(repo)
+        vm.reload()
+        vm.move(0, 1); vm.move(1, 1)
+        assertTrue(order.isEmpty())
+        first.complete(Unit)
+        assertEquals(listOf(2L to 20, 1L to 30, 3L to 30, 1L to 70), order)
+    }
 }

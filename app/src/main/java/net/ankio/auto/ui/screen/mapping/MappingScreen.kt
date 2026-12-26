@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.screen.mapping
 
+import androidx.compose.runtime.LaunchedEffect
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,7 +63,10 @@ fun MappingScreen(
     onAgent: ((MappingTab) -> Unit)? = null,
     content: @Composable (MappingTab) -> Unit,
 ) {
-    var tab by rememberSaveable { mutableStateOf(if (initial in tabs) initial else tabs.first()) }
+    if (tabs.isEmpty()) return
+    var selected by rememberSaveable { mutableStateOf(initial) }
+    val tab = selected.takeIf { it in tabs } ?: tabs.first()
+    LaunchedEffect(tabs, tab) { if (selected !in tabs) selected = tab }
     Column(Modifier.fillMaxSize()) {
         BackTopBar(stringResource(R.string.title_mapping), onBack) {
             if (onAgent != null) net.ankio.theme.compat.ThemeSecondaryButton(
@@ -69,7 +74,7 @@ fun MappingScreen(
             )
         }
         Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Segmented(tabs, tab, { tab = it }, label = { stringResource(it.title) }, tag = { MappingTags.tab(it) })
+            Segmented(tabs, tab, { selected = it }, label = { stringResource(it.title) }, tag = { MappingTags.tab(it) })
         }
         Box(Modifier.weight(1f)) {
             CompositionLocalProvider(LocalEmbeddedList provides true) { key(tab) { content(tab) } }

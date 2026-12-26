@@ -48,7 +48,12 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
     private var refund: BillInfoModel? = null
     private var decision: RefundMatchDecision? = null
 
-    fun setRefund(bill: BillInfoModel, result: RefundMatchDecision?) = apply {
+    private var onRefund: ((String, BookBillModel?) -> Unit)? = null
+    fun setRefund(
+        bill: BillInfoModel, result: RefundMatchDecision?,
+        onSelected: ((String, BookBillModel?) -> Unit)? = null,
+    ) = apply {
+        onRefund = onSelected
         refund = bill
         decision = result
     }
@@ -78,6 +83,8 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
         LaunchedEffect(state) { state.refresh() }
         BillSelector(state) {
             selectedBills.clear(); selectedBills.addAll(it)
+            val id = selectedBills.firstOrNull().orEmpty()
+            onRefund?.invoke(id, state.bills.firstOrNull { row -> row.remoteId == id })
             callback?.invoke(); dismiss()
         }
     }

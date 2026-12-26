@@ -130,9 +130,14 @@ internal fun AgentProfile.request(history: List<Turn>, native: Boolean): JsonObj
                 }))
             }
         }
+        val name = model.substringAfterLast('/').lowercase()
+        val v25 = name == "gemini-2.5" || name.startsWith("gemini-2.5-")
+        val v3 = Regex("""gemini-3(?:\.\d+)?(?:-.*)?""").matches(name)
         val thinkingConfig = when {
+            !v25 && !v3 -> null
             thinking -> obj("includeThoughts" to true)
-            "gemini-3" in model -> obj("thinkingLevel" to "low")
+            v3 -> obj("thinkingLevel" to "low")
+            name.startsWith("gemini-2.5-pro") -> null
             else -> obj("thinkingBudget" to 0)
         }
         return obj("contents" to contents, "systemInstruction" to obj("parts" to listOf(obj("text" to prompt))),

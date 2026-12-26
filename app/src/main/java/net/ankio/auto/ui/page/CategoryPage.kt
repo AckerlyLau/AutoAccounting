@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.page
 
+import androidx.compose.runtime.LaunchedEffect
+
 import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -61,7 +63,10 @@ class CategoryPage : ComposePage() {
     @Composable
     override fun Content() {
         val book = arguments?.getString(ARG_BOOK_MODEL)?.let { runCatching { Gson().fromJson(it, BookNameModel::class.java) }.getOrNull() }
-        if (book == null) { navigateUp(); return }
+        if (book == null) {
+            LaunchedEffect(Unit) { navigateUp() }
+            return
+        }
         val viewModel = viewModel<CategoryViewModel>(factory = viewModelFactory {
             initializer {
                 CategoryViewModel(book, Repo) { m ->

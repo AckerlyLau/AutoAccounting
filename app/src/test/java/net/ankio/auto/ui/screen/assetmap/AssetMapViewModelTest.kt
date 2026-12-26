@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.screen.assetmap
 
+import net.ankio.auto.http.api.AssetsMapAPI
+
 import net.ankio.auto.R
 import net.ankio.auto.testing.MainDispatcherRule
 import org.ezbook.server.db.model.AssetsMapModel
@@ -33,7 +35,11 @@ class FakeAssetMapRepository(vararg m: AssetsMapModel) : AssetMapRepository {
     override suspend fun list(page: Int, pageSize: Int) = if (page == 1) data.toList() else emptyList()
     override suspend fun put(model: AssetsMapModel) { data.removeAll { it.id == model.id }; data += model }
     override suspend fun remove(id: Long) { data.removeAll { it.id == id } }
-    override suspend fun updateSort(names: List<String>) { sorts += names }
+    val orders = mutableListOf<List<Int>>()
+    override suspend fun updateSort(items: List<AssetsMapAPI.SortItem>) {
+        sorts += items.map { it.name }
+        orders += items.map { it.sort }
+    }
     override suspend fun reapply() { reapplied++ }
 }
 
@@ -44,7 +50,8 @@ class AssetMapViewModelTest {
         val repo = FakeAssetMapRepository(amap(1, "a"), amap(2, "b"), amap(3, "c"))
         val vm = AssetMapViewModel(repo)
         vm.move(0, 1)
-        assertEquals(listOf("b", "a", "c"), repo.sorts.single())
+        assertEquals(listOf("b", "a"), repo.sorts.single())
+        assertEquals(listOf("b", "a", "c"), vm.list.items.map { it.name })
         vm.move(0, -1) // 越界忽略
         assertEquals(1, repo.sorts.size)
     }
@@ -67,5 +74,34 @@ class AssetMapViewModelTest {
         assertFalse(vm.confirmReapply); assertFalse(vm.reapplying)
         assertEquals(1, repo.reapplied)
         assertEquals(listOf(R.string.reapply_success), msgs)
+    }
+
+    @Test fun realPrioritiesAndOnlyDirtyReapply() = kotlinx.coroutines.test.runTest {
+        val repo = FakeAssetMapRepository(amap(1, "a").apply { sort = 45 }, amap(2, "b").apply { sort = 80 },
+            amap(3, "c").apply { sort = 900 })
+        val vm = AssetMapViewModel(repo)
+        vm.applyChanges()
+        assertEquals(0, repo.reapplied)
+        vm.move(0, 1)
+        vm.move(1, 1)
+        assertEquals(listOf(listOf(45, 80), listOf(80, 900)), repo.orders)
+        assertEquals(listOf("b","c","a"), vm.list.items.map { it.name })
+        assertEquals(true, vm.dirty)
+        vm.applyChanges(); vm.applyChanges()
+        assertEquals(1, repo.reapplied)
+        assertFalse(vm.dirty)
+    }
+
+    @Test fun failedReapplyDoesNotReportSuccessOrForgetChanges() {
+        val repo = object : AssetMapRepository by FakeAssetMapRepository() {
+            override suspend fun reapply() { error("failure") }
+        }
+        val messages = mutableListOf<Int>()
+        val vm = AssetMapViewModel(repo, messages::add)
+        vm.save(amap(1, "a"))
+        vm.reapply()
+        assertEquals(listOf(R.string.reapply_failed), messages)
+        assertFalse(vm.reapplying)
+        assertEquals(true, vm.dirty)
     }
 }

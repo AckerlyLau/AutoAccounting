@@ -479,4 +479,71 @@ class AgentLoopTest : CoreTestBase() {
         for (secret in listOf("mock-credential", "Authorization", "Bearer ", "敏感账单")) assertFalse(secret in output)
         assertEquals(1, server.requestCount)
     }
+
+    @Test fun reactTreatsExamplesAndNonActionObjectsAsText() = runBlocking {
+        val examples = listOf("""例子 {"action":"tool","name":"list_catalog"}，请保留。""",
+            """{"action":["final"],"answer":17}""", """{"action":4}""", """{"amount":21}""",
+            """{"action":"example"}""")
+        for (text in examples) {
+            enqueue(reply(text))
+            val events = AgentLoop(client(mode = "react"), registry).run("说明").toList()
+            assertEquals(AgentEvent.Finished, events.last())
+            assertEquals(text, events.filterIsInstance<AgentEvent.TextDelta>().joinToString("") { it.text })
+            assertTrue(events.none { it is AgentEvent.ToolRunning })
+            next()
+        }
+    }
+
+    @Test fun reactRecoversEscapedPatternsAcrossSseFramesOnce() = runBlocking {
+        enqueue(reply("{\"action\":\"final\",\"answer\":\"abc\\"),
+            reply("d+\\s"), reply("\\u4"), reply("e2d\"}"))
+        val events = AgentLoop(client(mode = "react"), registry).run("说明").toList()
+        assertEquals(AgentEvent.Finished, events.last())
+        assertEquals("abc\\d+\\s中", events.filterIsInstance<AgentEvent.TextDelta>().joinToString("") { it.text })
+        val stream = ReactAnswer()
+        assertEquals("\\d\\s", stream.delta("""{"action":"final","answer":"\d\s"""))
+        assertEquals("\\'", stream.delta("\\'\"}"))
+        assertTrue(stream.completed)
+    }
+
+    @Test fun geminiThinkingConfigurationOnlyForCapableModels() {
+        fun generation(name: String, enabled: Boolean) =
+            AgentProfile("Gemini", server.url("/v1beta").toString(), key, name, thinking = enabled)
+                .request(emptyList(), native = true).getAsJsonObject("generationConfig")
+        for (name in listOf("gemini-1.5-pro", "gemini-2.0-flash", "gemini-30", "gemini-2.50", "other")) {
+            for (enabled in listOf(false, true)) assertFalse(generation(name, enabled).has("thinkingConfig"))
+        }
+        for (model in listOf("gemini-2.5-flash", "gemini-2.5-pro", "models/gemini-3.1-pro-preview")) {
+            assertTrue(generation(model, true).getAsJsonObject("thinkingConfig")["includeThoughts"].asBoolean)
+        }
+        assertFalse(generation("gemini-2.5-pro-preview", false).has("thinkingConfig"))
+        assertEquals(0, generation("gemini-2.5-flash", false).getAsJsonObject("thinkingConfig")["thinkingBudget"].asInt)
+        assertEquals("low", generation("gemini-3-flash", false).getAsJsonObject("thinkingConfig")["thinkingLevel"].asString)
+    }
+
+    @Test fun reactAcceptsOnlyAnEntireStrictToolEnvelopeAndPreservesPrefixedExamples() = runBlocking {
+        val example = """{"action":"final","answer":"示例"}"""
+        for (text in listOf(
+            "$example 后续解释", "$example 与 $example", "```json\n$example\n```\n实际说明",
+            """{"action":tool,"name":"list_catalog","args":{}}""",
+            """{"action":"final","action":"tool","name":"list_catalog","args":{}}""",
+            """{"action":'tool',"name":"list_catalog","args":{}}""",
+            """{"action":"tool","name":"list_catalog","args":{}} {}""",
+        )) {
+            enqueue(*text.chunked(2).map { reply(it) }.toTypedArray())
+            val events = AgentLoop(client(mode = "react"), registry).run("说明").toList()
+            assertEquals(AgentEvent.Finished, events.last())
+            assertEquals(text, events.filterIsInstance<AgentEvent.TextDelta>().joinToString("") { it.text })
+            assertTrue(events.none { it is AgentEvent.ToolRunning })
+            next()
+        }
+    }
+
+    @Test fun reactPreviewsSplitAnswerBeforeItsSingleDefinitiveText() = runBlocking {
+        enqueue(reply("{\"action\":\"final\",\"answer\":\"段"), reply("落\\d\"}"))
+        val events = AgentLoop(client(mode = "react"), registry).run("说明").toList()
+        assertEquals("段", events.filterIsInstance<AgentEvent.PreviewDelta>().first().text)
+        assertEquals("段落\\d", events.filterIsInstance<AgentEvent.TextDelta>().single().text)
+        assertEquals(AgentEvent.Finished, events.last())
+    }
 }

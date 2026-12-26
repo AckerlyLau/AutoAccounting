@@ -1,5 +1,7 @@
 package net.ankio.auto.ui.screen.bill
 
+import org.ezbook.server.constant.BillType
+
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -31,11 +33,11 @@ object BillDayHeader {
 
     /** 当日净额：收入为正、支出为负；转账与「不计收支」不计入 */
     fun net(bills: List<BillInfoModel>): BigDecimal = bills.fold(BigDecimal.ZERO) { acc, b ->
-        if (b.hasFlag(BillInfoModel.FLAG_NOT_COUNT)) return@fold acc
+        if (!b.money.isFinite() || b.hasFlag(BillInfoModel.FLAG_NOT_COUNT)) return@fold acc
         val v = BigDecimal.valueOf(b.money).abs()
-        when {
-            b.type.name.startsWith("Expend") -> acc - v
-            b.type.name.startsWith("Income") -> acc + v
+        when (b.type) {
+            BillType.Expend, BillType.ExpendReimbursement -> acc - v
+            BillType.Income, BillType.IncomeRefund, BillType.IncomeReimbursement -> acc + v
             else -> acc
         }
     }.setScale(2, RoundingMode.HALF_UP)

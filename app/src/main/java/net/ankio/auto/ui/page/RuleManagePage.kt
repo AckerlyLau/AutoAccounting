@@ -43,7 +43,8 @@ class RuleManagePage : ComposePage() {
         override suspend fun update(rule: RuleModel) { RuleManageAPI.update(rule) }
         override suspend fun delete(id: Int) { RuleManageAPI.delete(id) }
         override suspend fun categoryRules(page: Int, limit: Int) = CategoryRuleAPI.list(page, limit)
-        override suspend fun putCategoryRule(rule: CategoryRuleModel) { CategoryRuleAPI.put(rule) }
+        override suspend fun putCategoryRule(rule: CategoryRuleModel) { check(CategoryRuleAPI.put(rule) > 0) }
+        override suspend fun updateCategoryOrder(rows: List<CategoryRuleModel>) { check(CategoryRuleAPI.updateSort(rows)) }
         override suspend fun removeCategoryRule(id: Long) { CategoryRuleAPI.remove(id) }
     }
 

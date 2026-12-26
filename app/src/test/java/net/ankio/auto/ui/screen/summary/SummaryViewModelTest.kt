@@ -52,4 +52,30 @@ class SummaryViewModelTest {
         vm.togglePrivacy()
         assertEquals("togglePrivacyMode(true)", js.last())
     }
+
+    @Test fun wholeYearsQuartersAndSameMonthInDifferentYearsUseDateRange() {
+        val start = ms(2025, 1, 1)
+        listOf(ms(2025, 3, 31), ms(2025, 12, 31), ms(2026, 1, 31)).forEach {
+            assertTrue(" ~ " in summaryPeriodName(start, it))
+        }
+    }
+
+    @Test fun lateResultsCannotOverwriteNewPeriodAndPrivacyIsReapplied() {
+        val old = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val vm = SummaryViewModel(0, 1) { start, _, _ ->
+            if (start == 0L) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { old.await() }
+            mapOf("start" to start)
+        }
+        val js = mutableListOf<String>()
+        vm.togglePrivacy()
+        vm.runJs = { js += it }
+        vm.setRange(2, 3)
+        old.complete(Unit)
+        assertEquals(listOf("window.setJson({\"start\":2})", "togglePrivacyMode(true)"), js)
+        vm.runJs = null
+        vm.togglePrivacy()
+        vm.reload()
+        assertEquals(2, js.size)
+        assertEquals(false, vm.loading)
+    }
 }

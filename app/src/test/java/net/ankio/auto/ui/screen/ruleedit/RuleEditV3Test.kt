@@ -58,10 +58,43 @@ class RuleEditV3ViewModelTest {
         assertTrue(r.struct.contains("\"testData\":\"T\""))
         val f = RuleJsBuilder.parseForm(FORM)!!
         val js = RuleJsBuilder.ruleJs(f)
-        assertTrue(js.contains("let rule_1 = {") && js.contains("new RegExp('(\\\\d+)')"))
+        assertTrue(js.contains("let rule_1 = {") && js.contains("new RegExp(\"(\\\\d+)\")"))
         assertTrue(RuleJsBuilder.executableJs("rule_1", "a\"b", js).contains("window.data = \"a\\\"b\";"))
         assertEquals("{\n  \"a\": 1\n}", RuleJsBuilder.pretty("{\"a\":1}"))
         assertEquals("{bad", RuleJsBuilder.pretty("{bad"))
+    }
+
+    @Test fun generatedRuleRunsWithQuotedTextAndTwoDigitGroups() {
+        val f = RuleJsBuilder.parseForm(FORM)!!
+        val literal = "'; throw Error(1); //\\\"\n\u2028\u2029"
+        f.addProperty("regex", "^'(1)(2)(3)(4)(5)(6)(7)(8)(9)(10)(x)?$")
+        f.addProperty("money", "$10")
+        f.addProperty("shopName", "$1/$10/$11")
+        for (name in listOf("type", "shopItem", "accountNameFrom", "accountNameTo", "fee", "currency", "time")) {
+            f.addProperty(name, literal)
+        }
+        val source = RuleJsBuilder.ruleJs(f) + "\nconsole.log(JSON.stringify(rule_1.get(\"'12345678910\")))"
+        val node = ProcessBuilder("node", "-e", source).start()
+        val result = node.inputStream.bufferedReader().use { it.readText() }
+        assertEquals(0, node.waitFor())
+        val bill = RuleJsBuilder.parseForm(result)!!
+        assertEquals("1/10/", bill["shopName"].asString)
+        assertEquals("10", bill["money"].asString)
+        for (name in listOf("type", "shopItem", "accountNameFrom", "accountNameTo", "currency", "timeText"))
+            assertEquals(literal, bill[name].asString)
+    }
+
+    @Test fun repeatedSaveOnlyCommitsOnceAndReleasesScript() = runTest {
+        val repo = FakeRepo()
+        val events = mutableListOf<RuleEditEvent>()
+        val vm = RuleEditV3ViewModel(RuleModel(), repo) { events += it }
+        vm.onWebReady {}
+        vm.onWebReleased()
+        assertEquals(null, vm.runJs)
+        repeat(2) { vm.save(FORM) }
+        advanceUntilIdle()
+        assertEquals(1, repo.saved.size)
+        assertEquals(1, events.count { it == RuleEditEvent.Saved })
     }
 
     @Test fun actions() = runTest {

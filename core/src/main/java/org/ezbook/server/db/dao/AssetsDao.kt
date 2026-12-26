@@ -93,4 +93,7 @@ interface AssetsDao {
 
     @Query("SELECT * FROM AssetsModel WHERE name = :name limit 1")
     suspend fun query(name: String): AssetsModel?
+
+    @Query("UPDATE AssetsModel SET sort = :sort WHERE id = :id")
+    suspend fun updateSort(id: Long, sort: Int): Int
 }

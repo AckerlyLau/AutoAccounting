@@ -54,7 +54,7 @@ fun SummaryScreen(viewModel: SummaryViewModel, onBack: () -> Unit, showWeb: Bool
         if (viewModel.loading) ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         if (showWeb) {
             ThemedWebView(SUMMARY_URL, onReady = { wv -> viewModel.runJs = { js -> wv.evaluateJavascript(js, null) } },
-                modifier = Modifier.fillMaxSize())
+                modifier = Modifier.fillMaxSize(), onRelease = { viewModel.runJs = null })
         }
     }
 }

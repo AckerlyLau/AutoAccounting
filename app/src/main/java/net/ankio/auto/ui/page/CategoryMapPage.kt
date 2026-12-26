@@ -27,9 +27,17 @@ import net.ankio.auto.utils.BillTool
 
 /** 分类映射 —— nav_graph 宿主；选择器暂沿用旧 View 弹窗 */
 class CategoryMapPage : ComposePage() {
+    private var model: CategoryMapViewModel? = null
+
+    override fun onResume() {
+        super.onResume()
+        model?.list?.reload()
+    }
+
     @Composable
     override fun Content() {
         val vm = viewModel<CategoryMapViewModel>()
+        model = vm
         CategoryMapScreen(vm, onBack = ::navigateUp, onEdit = { item ->
             BaseSheetDialog.create<BookSelectorDialog>(requireActivity())
                 .setShowSelect(true)

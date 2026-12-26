@@ -15,6 +15,10 @@
 
 package net.ankio.auto.ui.screen.assetmap
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.ezbook.server.tools.runCatchingExceptCancel
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -30,17 +34,17 @@ interface AssetMapRepository {
     suspend fun list(page: Int, pageSize: Int): List<AssetsMapModel>
     suspend fun put(model: AssetsMapModel)
     suspend fun remove(id: Long)
-    suspend fun updateSort(names: List<String>)
+    suspend fun updateSort(items: List<AssetsMapAPI.SortItem>)
     suspend fun reapply()
 
     object Default : AssetMapRepository {
         override suspend fun list(page: Int, pageSize: Int) = AssetsMapAPI.list(page, pageSize)
-        override suspend fun put(model: AssetsMapModel) { AssetsMapAPI.put(model) }
+        override suspend fun put(model: AssetsMapModel) { check(AssetsMapAPI.put(model) > 0) }
         override suspend fun remove(id: Long) { AssetsMapAPI.remove(id) }
-        override suspend fun updateSort(names: List<String>) {
-            AssetsMapAPI.updateSort(names.mapIndexed { i, n -> AssetsMapAPI.SortItem(n, i) })
+        override suspend fun updateSort(items: List<AssetsMapAPI.SortItem>) {
+            check(AssetsMapAPI.updateSort(items))
         }
-        override suspend fun reapply() { AssetsMapAPI.reapply() }
+        override suspend fun reapply() { check(AssetsMapAPI.reapply()) }
     }
 }
 
@@ -48,7 +52,11 @@ class AssetMapViewModel(
     private val repo: AssetMapRepository = AssetMapRepository.Default,
     private val notify: (Int) -> Unit = {},
 ) : ViewModel() {
-    val list = PagedList(viewModelScope) { page, size -> repo.list(page, size) }
+    private val writes = Mutex()
+    private var pendingChanges = 0
+    private var changed = false
+    val dirty get() = changed || pendingChanges > 0
+    val list = PagedList(viewModelScope) { page, size -> writes.withLock { repo.list(page, size) } }
 
     var pendingDelete by mutableStateOf<AssetsMapModel?>(null); private set
     var confirmReapply by mutableStateOf(false); private set
@@ -56,17 +64,33 @@ class AssetMapViewModel(
 
     init { list.reload() }
 
-    fun save(model: AssetsMapModel) {
-        viewModelScope.launch { repo.put(model); list.reload() }
+    private fun change(block: suspend () -> Unit) {
+        pendingChanges++
+        viewModelScope.launch {
+            try {
+                runCatchingExceptCancel {
+                    writes.withLock { block(); changed = true }
+                }.onFailure { list.reload(); notify(R.string.update_error) }
+            } finally {
+                pendingChanges--
+            }
+        }
     }
 
-    /** 上下移动一位并立即保存当前已加载项的顺序 */
+    fun save(model: AssetsMapModel) = change { repo.put(model); list.reload() }
+
     fun move(index: Int, delta: Int) {
         val to = index + delta
-        if (to !in list.items.indices) return
+        if (delta !in listOf(-1, 1) || index !in list.items.indices || to !in list.items.indices) return
+        val a = list.items[index]
+        val b = list.items[to]
+        val sort = a.sort
+        a.sort = b.sort
+        b.sort = sort
         list.move(index, to)
-        val names = list.items.map { it.name }
-        viewModelScope.launch { repo.updateSort(names) }
+        val changed = list.items.subList(minOf(index, to), maxOf(index, to) + 1)
+            .map { AssetsMapAPI.SortItem(it.name, it.sort) }
+        change { repo.updateSort(changed) }
     }
 
     fun requestDelete(m: AssetsMapModel) { pendingDelete = m }
@@ -75,18 +99,30 @@ class AssetMapViewModel(
         val m = pendingDelete ?: return
         pendingDelete = null
         list.removeWhere { it.id == m.id }
-        viewModelScope.launch { repo.remove(m.id) }
+        change { repo.remove(m.id) }
     }
 
     fun requestReapply() { confirmReapply = true }
     fun cancelReapply() { confirmReapply = false }
     fun reapply() {
         confirmReapply = false
+        if (reapplying) return
         reapplying = true
         viewModelScope.launch {
-            runCatching { repo.reapply() }
-            reapplying = false
-            notify(R.string.reapply_success)
+            try {
+                val result = applyChanges(manual = true)
+                notify(if (result) R.string.reapply_success else R.string.reapply_failed)
+            } finally {
+                reapplying = false
+            }
         }
+    }
+
+    suspend fun applyChanges(manual: Boolean = false): Boolean = writes.withLock {
+        if (!manual && !changed) return@withLock true
+        runCatchingExceptCancel {
+            repo.reapply()
+            changed = false
+        }.isSuccess
     }
 }

@@ -228,4 +228,35 @@ class AgentChatPageTest : AppServerTestBase() {
             ShadowLog.getLogs().joinToString { it.msg } + runBlocking { db.logDao().loadPage(1000, 0).joinToString { it.message } }
         for (s in listOf("test-agent", "credential\\escape", "银行敏感标记", "Authorization", "Bearer ")) assertFalse(s in report)
     }
+
+    @Test fun trimAndClearNeverRecycleChatTurnIdentity() {
+        val vm = AgentChatViewModel()
+        val ids = List(42) {
+            val turn = ChatTurn("重复问题")
+            vm.turns.add(turn)
+            if (vm.turns.size > 40) vm.turns.removeAt(0)
+            turn.id
+        }
+        assertTrue(ids.zipWithNext().all { (a, b) -> b > a })
+        vm.turns.clear()
+        assertTrue(ChatTurn("重复问题").id > ids.last())
+    }
+
+    @Test fun reactReplacesItsStreamingPreviewWithTheAuthoritativeReply() {
+        PrefManager.agentToolMode = "react"
+        open()
+        val answer = """{"action":"final","answer":"一段示例"}"""
+        for ((response, visible) in listOf(answer to "一段示例", "$answer 之后是解释" to "$answer 之后是解释")) {
+            val stream = response.chunked(3).joinToString("") {
+                """data: {"choices":[{"delta":{"content":${Gson().toJson(it)}}}]}""" + "\n\n"
+            }
+            license.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody(stream + "data: [DONE]\n\n"))
+            example(R.string.agent_example_reconcile)
+            compose.onNodeWithTag("agent:send").performClick()
+            waitUntil { exists("agent:send") && compose.onAllNodesWithText(visible).fetchSemanticsNodes().size == 1 }
+            compose.onNodeWithTag("agent:clear").performClick()
+        }
+        assertEquals(2, license.requestCount)
+    }
 }

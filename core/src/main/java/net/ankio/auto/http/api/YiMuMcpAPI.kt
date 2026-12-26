@@ -64,6 +64,9 @@ object YiMuMcpAPI {
     }
 
     /** 批次从排队开始观察解绑，避免旧快照在关联消失后被当成新账单。 */
+    suspend fun syncBatchContext(): kotlin.coroutines.CoroutineContext =
+        kotlin.coroutines.coroutineContext[YiMuSyncBatch] ?: kotlin.coroutines.EmptyCoroutineContext
+
     suspend fun <T> withSyncBatch(block: suspend () -> T) = YiMuSyncBatch.run(block)
 
     suspend fun activeWrite(localBillId: Long) = McpAuditService.activeWrite(localBillId)

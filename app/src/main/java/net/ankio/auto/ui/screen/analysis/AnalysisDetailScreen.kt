@@ -88,10 +88,9 @@ fun AnalysisDetailScreen(
                     )
                 }
                 is AnalysisContent.Legacy -> if (showWeb) {
-                    ThemedWebView("about:blank", onReady = { wv ->
-                        wv.loadDataWithBaseURL(null, content.html, "text/html", "UTF-8", null)
+                    ThemedWebView(html = content.html, onReady = { wv ->
                         vm.onWebReady { js -> wv.evaluateJavascript(js, null) }
-                    }, modifier = Modifier.fillMaxSize(), configure = configureWeb)
+                    }, modifier = Modifier.fillMaxSize(), configure = configureWeb, onRelease = vm::onWebReleased)
                 }
             }
             val share: () -> Unit = if (content is AnalysisContent.Native) {

@@ -165,4 +165,27 @@ class CatalogOperationsTest : CoreTestBase() {
         assertEquals(1, RuleManageAPI.list("", "", "", 1, 10).size)
         RuleManageAPI.deleteSystemRule()
     }
+
+    @Test fun failedIndividualHistoryUpdateDoesNotReportReapplySuccess() = runBlocking {
+        db.billInfoDao().insert(BillInfoModel(time = System.currentTimeMillis(), money = 1.0))
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER reject_reapply BEFORE UPDATE ON BillInfoModel BEGIN SELECT RAISE(ABORT,'failure'); END")
+        assertFalse(AssetsMapAPI.reapply())
+        sql.execSQL("DROP TRIGGER reject_reapply")
+        assertTrue(AssetsMapAPI.reapply())
+    }
+
+    @Test fun sortingTwoRowsLeavesOtherPagesIntactAndRollsBackMissingTarget() = runBlocking {
+        val first = CategoryRuleModel().apply { sort = 40 }
+        val second = CategoryRuleModel().apply { sort = 90 }
+        val third = CategoryRuleModel().apply { sort = 500 }
+        for (row in listOf(first, second, third)) row.id = CategoryRuleAPI.put(row)
+        first.sort = 90
+        second.sort = 40
+        assertTrue(CategoryRuleAPI.updateSort(listOf(first, second)))
+        first.sort = 140
+        assertFalse(CategoryRuleAPI.updateSort(listOf(first, CategoryRuleModel().apply { id = Long.MAX_VALUE })))
+        assertEquals(listOf(40, 90, 500), CategoryRuleAPI.list().map { it.sort })
+        assertEquals(listOf(second.id, first.id, third.id), CategoryRuleAPI.list().map { it.id })
+    }
 }

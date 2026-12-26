@@ -23,7 +23,7 @@ internal data class Sample(val bill: BillInfoModel, val external: ExternalBillMo
 /** 关联的本地识别记录与一木镜像算一笔。原始备注只在内存试跑时用作无识别上下文的匹配输入。 */
 internal suspend fun AppDatabase.samples(days: Int, now: Long): List<Sample> {
     val start = now - days * DAY
-    val external = externalBillDao().range(start, now)
+    val external = externalBillDao().ledgerRange(start, now)
     val contexts = external.filter { it.source == "yimu_mcp" }.map { it.remoteId }.chunked(400)
         .flatMap { mcpWriteAuditDao().contexts(it) }.distinctBy { it.remoteBillId }
     val linked = contexts.associate { it.remoteBillId to it.local }

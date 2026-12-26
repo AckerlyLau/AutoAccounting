@@ -15,6 +15,10 @@
 
 package net.ankio.auto.ui.screen.category
 
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import org.ezbook.server.tools.runCatchingExceptCancel
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -55,25 +59,58 @@ class CategoryViewModel(
     var pendingDelete by mutableStateOf<CategoryModel?>(null); private set
     var confirmRestore by mutableStateOf(false); private set
 
+    private var refreshJob: Job? = null
+    private val childJobs = mutableMapOf<String, Job>()
+
     fun refresh() {
-        viewModelScope.launch {
-            parents = runCatching { repo.list(book.remoteId, type, "-1") }.getOrDefault(emptyList())
+        refreshJob?.cancel()
+        childJobs.values.forEach { it.cancel() }
+        childJobs.clear()
+        val bookId = book.remoteId
+        val direction = type
+        refreshJob = viewModelScope.launch {
+            val rows = runCatchingExceptCancel { repo.list(bookId, direction, "-1") }.getOrDefault(emptyList())
+            ensureActive()
+            if (bookId != book.remoteId || direction != type) return@launch
+            parents = rows
             loaded = true
-            val keep = children.keys.filter { k -> parents.any { it.remoteId == k } }
-            children = keep.associateWith { loadChildren(it) }
+            children = children.filterKeys { k -> rows.any { it.remoteId == k } }
+            children.keys.forEach { loadChildren(it) }
         }
     }
 
-    private suspend fun loadChildren(parentRemoteId: String) =
-        runCatching { repo.list(book.remoteId, type, parentRemoteId) }.getOrDefault(emptyList())
+    private fun loadChildren(key: String) {
+        childJobs.remove(key)?.cancel()
+        val bookId = book.remoteId
+        val direction = type
+        childJobs[key] = viewModelScope.launch {
+            val rows = runCatchingExceptCancel { repo.list(bookId, direction, key) }.getOrDefault(emptyList())
+            ensureActive()
+            if (bookId == book.remoteId && direction == type && key in children) {
+                children = children + (key to rows)
+            }
+        }
+    }
 
-    fun switchBook(b: BookNameModel) { book = b; children = emptyMap(); refresh() }
-    fun selectType(t: BillType) { if (t == type) return; type = t; children = emptyMap(); loaded = false; refresh() }
+    private fun reset() {
+        parents = emptyList()
+        children = emptyMap()
+        loaded = false
+        refresh()
+    }
+
+    fun switchBook(b: BookNameModel) { book = b; reset() }
+    fun selectType(t: BillType) { if (t != type) { type = t; reset() } }
 
     fun toggle(parent: CategoryModel) {
         val key = parent.remoteId
-        if (key in children) { children = children - key; return }
-        viewModelScope.launch { children = children + (key to loadChildren(key)) }
+        if (key in children) {
+            childJobs.remove(key)?.cancel()
+            children = children - key
+        } else if (parents.any { it.remoteId == key }) {
+            children = children + (key to emptyList())
+            loadChildren(key)
+        }
     }
 
     fun editTarget(c: CategoryModel?, parent: CategoryModel? = null) = when {

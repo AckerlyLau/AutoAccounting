@@ -1389,6 +1389,7 @@
     <string name="agent_undone">Undone</string>
     <string name="agent_correct">Correct %1$d recent YiMu bills</string>
     <string name="agent_correct_note">Check and update YiMu categories. Undoing rules leaves these edits in place. Undo them separately in MCP history.</string>
+    <string name="agent_history_partial">Corrected %1$d bills in YiMu. %2$d still need review. Confirm again to retry those bills.</string>
     <string name="agent_corrected">Corrected %1$d bills. Changed bills are skipped. Undo bill edits in MCP history.</string>
     <string name="agent_history_failure">Some corrections could not be completed. Check MCP history for successful edits.</string>
     <string name="agent_conflict">Could not apply or undo. Review the current rules and catalog.</string>
@@ -1412,4 +1413,10 @@
     <string name="backup_key_info">New backups are encrypted. Keep the code separately in a safe place before uninstalling or changing phones. Set up passwords, tokens and API keys again on the new device.</string>
     <string name="backup_key_import">Enter recovery code from another device</string>
     <string name="backup_key_import_info">Used for the next decryption only. Enter 32 characters or leave blank to use the local code.</string>
+    <string name="bill_positive_amount">Amount must be greater than zero</string>
+    <string name="rule_status_on">Enabled</string>
+    <string name="rule_status_off">Disabled</string>
+    <string name="reapply_failed">Could not reapply asset mappings</string>
+    <string name="share_logs_failed">Could not share logs</string>
+    <string name="data_upload_failed">Could not upload data</string>
 </resources>

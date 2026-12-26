@@ -15,6 +15,10 @@
 
 package net.ankio.auto.ui.page
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+
 import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -27,10 +31,16 @@ import net.ankio.auto.utils.PrefManager
 
 /** 映射（分类映射 / 资产映射 / 分类规则 合并为一页，分段切换）—— nav 宿主 */
 class MappingPage : ComposePage() {
+    private var tabs by mutableStateOf(MappingTab.available(PrefManager.featureAssetManage))
+
+    override fun onResume() {
+        super.onResume()
+        tabs = MappingTab.available(PrefManager.featureAssetManage)
+    }
+
     @Composable
     override fun Content() {
         val navigator = LocalAppNavigator.current
-        val tabs = remember { MappingTab.available(PrefManager.featureAssetManage) }
         val initial = MappingTab.entries.getOrNull(arguments?.getInt(ARG_TAB) ?: 0) ?: MappingTab.Category
         val pages = remember {
             mapOf(

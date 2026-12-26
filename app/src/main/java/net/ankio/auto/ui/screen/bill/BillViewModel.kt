@@ -145,10 +145,8 @@ class BillViewModel(
     fun closeSearch() { searching = false; keyword = ""; reload() }
     fun search(text: String) { keyword = text; reload(debounce = true) }
 
-    fun updated(bill: BillInfoModel) {
-        if (ledger.fromRemote || degraded || bill.id < 0) reload()
-        else ledger = ledger.copy(groups = replaceBill(groups, bill))
-    }
+    // 编辑器可以原地修改同一对象。重新按当前筛选查询才能重算所属日、顺序和可见性。
+    fun updated(@Suppress("UNUSED_PARAMETER") bill: BillInfoModel) = reload()
 
     private fun removed(id: Long) {
         ledger = ledger.copy(groups = removeBill(groups, id), remoteLinks = ledger.remoteLinks - id)

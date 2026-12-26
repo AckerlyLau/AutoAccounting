@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import net.ankio.auto.http.api.YiMuMcpAPI
-import net.ankio.auto.service.YiMuSentinelCoordinator
 import org.ezbook.server.tools.runCatchingExceptCancel
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.RemoteBillRef
@@ -68,14 +67,16 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     private var state: BillEditorState? = null
 
     fun setBillInfo(billInfo: BillInfoModel) = apply {
+        val editor = state
+        if (editor != null && editor.bill.id != billInfo.id) return@apply
         billInfoModel = billInfo
-        state?.let { if (it.bill === billInfo) it.reload() }
+        editor?.reload(billInfo)
     }
     fun setOnCancel(callback: (BillInfoModel) -> Unit) = apply { onCancelClick = callback }
     fun setOnConfirm(callback: (BillInfoModel) -> Unit) = apply { onConfirmClick = callback }
 
     private fun features() = BillEditorFeatures(
-        yiMu = remote == null && PrefManager.bookApp == YiMuSentinelCoordinator.PACKAGE,
+        yiMu = remote == null && PrefManager.usesYiMuLedger() && PrefManager.yimuMcpSilentWrite,
         assetManage = PrefManager.featureAssetManage, debt = PrefManager.featureDebt, reimbursement = PrefManager.featureReimbursement,
         fee = PrefManager.featureFee, multiCurrency = PrefManager.featureMultiCurrency, tag = PrefManager.featureTag,
         flagNotCount = PrefManager.billFlagNotCount, flagNotBudget = PrefManager.billFlagNotBudget, showRuleName = PrefManager.showRuleName,
@@ -89,14 +90,13 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     @Composable
     override fun Content() {
         val bill = billInfoModel ?: return
-        val s = remember(bill) {
+        val s = remember(bill.id) {
             BillEditorState(bill, features(), PrefManager.rememberCategory, PrefManager.autoAssetMapping).also { state = it }
         }
-        LaunchedEffect(Unit) { refreshEvent.collect { s.reload() } }
-        val refundInput = s.bill.also { s.version }.copy(extendData = "")
-        LaunchedEffect(s, refundInput) {
-            s.beginMatch()
-            if (!s.canMatch || !PrefManager.yimuRefundAiEnabled || bill.money <= 0) return@LaunchedEffect
+        LaunchedEffect(s) { refreshEvent.collect { s.reload() } }
+        LaunchedEffect(s, s.refundInput) {
+            if (!s.beginMatch() || !s.canMatch || !PrefManager.yimuRefundAiEnabled ||
+                !bill.money.isFinite() || bill.money <= 0) return@LaunchedEffect
             val snapshot = bill.copy()
             s.matching = true
             try {
@@ -164,10 +164,14 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         val selected = BillEditorLogic.chosenBills(bill).toMutableList()
         val action = if (bill.type == BillType.IncomeReimbursement) BillAction.SYNC_REIMBURSE_BILL else BillAction.SYNC_RECENT_EXPENSE_BILL
         BaseSheetDialog.create<BillSelectorDialog>(ctx).setSelectedBills(selected).setBillType(action, bill.bookName)
-            .apply { if (state?.canMatch == true) setRefund(bill.copy(), state?.refund) }
-            .setCallback {
-                if (state?.canMatch == true) state?.chooseRefund(selected.firstOrNull().orEmpty())
-                else edit { extendData = selected.joinToString(", ") }
+            .apply {
+                val editor = state
+                if (editor != null && editor.canMatch) {
+                    val input = editor.refundInput
+                    setRefund(bill.copy(), editor.refund) { id, summary ->
+                        if (editor.refundInput == input) editor.chooseRefund(id, summary)
+                    }
+                } else setCallback { edit { extendData = selected.joinToString(", ") } }
             }.show()
     }
 
@@ -198,6 +202,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     override fun confirm() {
         val s = state ?: return
         val bill = s.bill
+        if (!validAmount(bill)) return
         val link = remote
         if (link?.remoteOnly == true) {
             saveRemote(bill, link)
@@ -228,8 +233,14 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         dismiss()
     }
 
+    private fun validAmount(bill: BillInfoModel): Boolean {
+        if (bill.money.isFinite() && bill.money > 0) return true
+        ToastUtils.error(R.string.bill_positive_amount)
+        return false
+    }
+
     private fun saveRemote(bill: BillInfoModel, link: RemoteBillRef) {
-        if (updating) return
+        if (updating || !validAmount(bill)) return
         if (!PrefManager.usesYiMuLedger()) {
             ToastUtils.warn(R.string.yimu_edit_changed)
             return

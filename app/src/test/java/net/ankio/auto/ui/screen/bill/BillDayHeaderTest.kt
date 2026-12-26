@@ -31,4 +31,12 @@ class BillDayHeaderTest {
         assertEquals("+¥8,888.00", BillDayHeader.format(BillDayHeader.net(listOf(b(BillType.Income, 8888.0)))))
         assertEquals("¥0.00", BillDayHeader.format(BillDayHeader.net(listOf(b(BillType.Transfer, 1.0)))))
     }
+
+    @Test fun netIgnoresDebtFlowsAndNonFiniteRows() {
+        val rows = listOf(BillType.ExpendRepayment, BillType.ExpendLending, BillType.IncomeRepayment,
+            BillType.IncomeLending).mapIndexed { i, t -> b(t, 10.0 * (i + 1)) }
+        assertEquals(BigDecimal("8.00"), BillDayHeader.net(rows + listOf(
+            b(BillType.Income, Double.POSITIVE_INFINITY), b(BillType.Expend, Double.NaN),
+            b(BillType.IncomeRefund, 10.0), b(BillType.ExpendReimbursement, 2.0))))
+    }
 }

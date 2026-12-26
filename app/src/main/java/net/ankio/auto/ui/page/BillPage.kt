@@ -65,7 +65,7 @@ class BillPage : ComposePage() {
                     .setOnDateTimeSelected { y, m, _, _, _ -> viewModel.selectMonth(y, m) }
                     .show()
             },
-            onSync = { BillTool.syncBills() },
+            onSync = { BillTool.syncBills { viewModel.reload() } },
         )
     }
 }

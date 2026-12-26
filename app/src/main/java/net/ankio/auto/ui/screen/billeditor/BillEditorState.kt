@@ -21,16 +21,34 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import net.ankio.auto.utils.BillTool
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.BookBillModel
+import org.ezbook.server.refund.RefundDetector
 import org.ezbook.server.refund.RefundMatchDecision
 import org.ezbook.server.refund.RefundTier
-import org.ezbook.server.refund.RefundDetector
-import org.ezbook.server.db.model.BillInfoModel
 
 /**
  * 账单编辑状态。BillInfoModel 由调用方持有并被就地修改（父账单联动依赖这一点），
  * 每次修改递增 [version] 触发重组。
  */
-class BillEditorState(val bill: BillInfoModel, val features: BillEditorFeatures, rememberCategory: Boolean, rememberAsset: Boolean) {
+class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rememberCategory: Boolean, rememberAsset: Boolean) {
+    var bill = bill
+        private set
+
+    // 匹配只依赖这些识别字段。备注、分类和标签编辑不应打断在途匹配。
+    data class RefundInput(
+        val type: BillType, val money: Double, val time: Long, val from: String,
+        val to: String, val shop: String, val item: String,
+    )
+    private fun BillInfoModel.matchInput() = RefundInput(
+        type, money, time, accountNameFrom, accountNameTo, shopName, shopItem,
+    )
+
+    val refundInput: RefundInput get() {
+        version
+        return bill.matchInput()
+    }
+
     var version by mutableIntStateOf(0); private set
     var rememberCategory by mutableStateOf(rememberCategory)
     var rememberAsset by mutableStateOf(rememberAsset)
@@ -44,40 +62,59 @@ class BillEditorState(val bill: BillInfoModel, val features: BillEditorFeatures,
     var refund by mutableStateOf<RefundMatchDecision?>(null)
         private set
     var matching by mutableStateOf(false)
-    private var chosenByUser = bill.extendData.isNotBlank()
+    private var matchInput = bill.matchInput()
+    // null 表示未选，空字符串表示用户已经明确解绑。独立于可能被合并替换的账单对象。
+    private var selectedRefund: String? = bill.extendData.takeIf { it.isNotBlank() }
+    val chosenByUser get() = selectedRefund != null
+    var manualExpense by mutableStateOf<BookBillModel?>(null)
+        private set
     private var autoLinked: String? = null
     private var saving = false
-    val canMatch get() = features.yiMu && RefundDetector.isRefundSignal(bill)
+    val canMatch get() = features.yiMu && (RefundDetector.isRefundSignal(bill) ||
+        bill.type == BillType.Income && (refund != null || bill.extendData.isNotBlank()))
 
-    fun beginMatch() {
-        if (saving) return
-        if (autoLinked != null && autoLinked == bill.extendData) edit { extendData = "" }
+    fun beginMatch(): Boolean {
+        val input = refundInput
+        if (saving || chosenByUser && matchInput == input) return false
+        if (autoLinked == bill.extendData || chosenByUser && matchInput != input && features.yiMu &&
+            matchInput.type in listOf(BillType.IncomeRefund, BillType.Income)) {
+            edit { extendData = "" }
+        }
+        matchInput = input
+        selectedRefund = null
         autoLinked = null
+        manualExpense = null
         refund = null
         matching = false
+        return true
     }
 
     fun recommend(snapshot: BillInfoModel, result: RefundMatchDecision) {
-        if (saving || !canMatch || snapshot != bill) return
+        if (saving || chosenByUser || !features.yiMu || !RefundDetector.isRefundSignal(snapshot) ||
+            snapshot.id != bill.id || snapshot.matchInput() != refundInput) return
         refund = result
-        if (result.tier == RefundTier.HIGH && !chosenByUser && bill.extendData.isBlank()) {
+        if (result.tier == RefundTier.HIGH && bill.extendData.isBlank()) {
             val id = result.matchedCandidate?.remoteId ?: return
             autoLinked = id
             edit { extendData = id }
         }
     }
 
-    fun chooseRefund(id: String) {
-        chosenByUser = true
+    fun chooseRefund(id: String, expense: BookBillModel? = null) {
+        matchInput = refundInput
+        selectedRefund = id
+        manualExpense = expense?.takeIf { id.isNotBlank() && it.remoteId == id }
+        matching = false
         autoLinked = null
         edit { extendData = id }
     }
 
     fun prepareSave() {
+        // 输入改变与确认可能发生在同一帧，不能只依赖下一次重组来清除过期选择。
+        if (matchInput != refundInput) beginMatch()
         saving = true
         if (canMatch && bill.extendData.isNotBlank()) bill.type = BillType.IncomeRefund
     }
-
 
     private fun fmt(d: Double) = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
 
@@ -85,14 +122,26 @@ class BillEditorState(val bill: BillInfoModel, val features: BillEditorFeatures,
     inline fun edit(block: BillInfoModel.() -> Unit) { bill.block(); touch() }
 
     /** 外部（父账单编辑等）修改后同步输入框 */
-    fun reload() { amountText = fmt(bill.money); feeText = if (bill.fee == 0.0) "" else fmt(bill.fee); touch() }
+    fun reload(merged: BillInfoModel = bill) {
+        if (merged.id != bill.id) return
+        val sameInput = merged.matchInput() == matchInput
+        val linked = selectedRefund ?: autoLinked
+        if (features.yiMu && linked != null && matchInput.type in listOf(BillType.IncomeRefund, BillType.Income)) {
+            if (sameInput) merged.extendData = linked
+            else if (merged.extendData == linked) merged.extendData = ""
+        }
+        bill = merged
+        if (!sameInput) beginMatch()
+        amountText = fmt(bill.money); feeText = if (bill.fee == 0.0) "" else fmt(bill.fee); touch()
+    }
 
     val mainType: BillType get() = BillTool.getType(bill.type)
 
     private fun changeType(next: BillType) {
         if (features.yiMu && bill.type != next && (canMatch || next == BillType.IncomeRefund)) {
             bill.extendData = ""
-            chosenByUser = false
+            selectedRefund = null
+            manualExpense = null
             autoLinked = null
             refund = null
         }
@@ -102,8 +151,17 @@ class BillEditorState(val bill: BillInfoModel, val features: BillEditorFeatures,
     /** 再次点击已选子类型则回到主类型 */
     fun toggleSubType(t: BillType) = changeType(if (bill.type == t) BillTool.getType(t) else t)
 
-    fun onAmount(t: String) { amountText = t; t.toDoubleOrNull()?.let { v -> edit { money = v } } ?: if (t.isEmpty()) edit { money = 0.0 } else Unit }
-    fun onFee(t: String) { feeText = t; t.toDoubleOrNull()?.let { v -> edit { fee = v } } ?: if (t.isEmpty() || t == "-") edit { fee = 0.0 } else Unit }
+    fun onAmount(t: String) {
+        val value = if (t.isEmpty()) 0.0 else t.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 } ?: return
+        amountText = t
+        edit { money = value }
+    }
+
+    fun onFee(t: String) {
+        val value = if (t.isEmpty() || t == "-") 0.0 else t.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return
+        feeText = t
+        edit { fee = value }
+    }
 
     fun setFlag(flag: Int, on: Boolean) = edit { setFlag(flag, on) }
     fun setAccount(first: Boolean, name: String) = edit { BillEditorLogic.setAccount(this, first, name) }

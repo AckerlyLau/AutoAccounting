@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.screen.rule
 
+import androidx.compose.ui.test.performClick
+
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -101,7 +103,8 @@ class RuleManageViewModelTest {
         val vm = CategoryRulesViewModel(repo); vm.reload(); advanceUntilIdle()
         vm.move(0, 1); advanceUntilIdle()
         assertEquals(listOf(11L, 10L, 12L), vm.list.items.map { it.id })
-        assertEquals(listOf(11L, 10L, 12L), repo.put)
+        assertEquals(listOf(11L, 10L), repo.put)
+        assertEquals(listOf(10, 11, 12), vm.list.items.map { it.sort })
         vm.enterSelection(); vm.toggleAll(); assertTrue(vm.allSelected)
         vm.toggle(12); vm.requestBatchDelete(); vm.batchDelete(); advanceUntilIdle()
         assertEquals(listOf(11L, 10L), repo.removed)
@@ -114,6 +117,21 @@ class RuleManageViewModelTest {
 class RuleManageScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
+
+    @Test fun categorySwitchUsesRuleIdentity() {
+        val repo = FakeRuleRepo()
+        val vm = CategoryRulesViewModel(repo).apply { reload() }
+        val data = DataRulesViewModel(repo)
+        compose.setContent { TestTheme { RuleManageScreen(data, vm, null, {}, {}, fixedTab = 1) } }
+        val toggle = compose.onNodeWithTag(RuleTags.catEnable(10))
+        toggle.performClick()
+        compose.waitForIdle()
+        assertFalse(vm.list.items.first().enabled)
+        toggle.performClick()
+        compose.waitForIdle()
+        assertTrue(vm.list.items.first().enabled)
+        assertEquals(listOf(10L, 10L), repo.put)
+    }
 
     @Test fun searchWithoutMatchesShowsNoMatchHint() {
         val repo = FakeRuleRepo()

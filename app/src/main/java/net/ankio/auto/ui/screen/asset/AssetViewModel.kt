@@ -15,6 +15,10 @@
 
 package net.ankio.auto.ui.screen.asset
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.ezbook.server.tools.runCatchingExceptCancel
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -29,11 +33,13 @@ import org.ezbook.server.db.model.AssetsModel
 interface AssetRepository {
     suspend fun list(): List<AssetsModel>
     suspend fun save(asset: AssetsModel)
+    suspend fun updateOrder(rows: List<AssetsModel>) { rows.forEach { save(it) } }
     suspend fun delete(id: Long)
 
     object Default : AssetRepository {
         override suspend fun list() = AssetsAPI.list()
         override suspend fun save(asset: AssetsModel) { AssetsAPI.save(asset) }
+        override suspend fun updateOrder(rows: List<AssetsModel>) { check(AssetsAPI.updateSort(rows)) }
         override suspend fun delete(id: Long) { AssetsAPI.delete(id) }
     }
 }
@@ -62,9 +68,11 @@ class AssetViewModel(
     var loaded by mutableStateOf(false); private set
     var pendingDelete by mutableStateOf<AssetsModel?>(null); private set
 
+    private val writes = Mutex()
+
     fun reload() {
         viewModelScope.launch {
-            items = arrangeAssets(runCatching { repo.list() }.getOrDefault(emptyList()), type)
+            items = arrangeAssets(runCatchingExceptCancel { writes.withLock { repo.list() } }.getOrDefault(emptyList()), type)
             loaded = true
         }
     }
@@ -74,12 +82,25 @@ class AssetViewModel(
     /** 移动后按当前顺序重写同类型资产的 sort 并保存 */
     fun move(index: Int, delta: Int) {
         val to = index + delta
-        if (!canMove(items, index, to)) return
-        val list = items.toMutableList().apply { add(to, removeAt(index)) }
-        val sameType = list.filter { it.type == list[to].type }
-        sameType.forEachIndexed { i, a -> a.sort = i }
-        items = list
-        viewModelScope.launch { runCatching { sameType.forEach { repo.save(it) } }.onFailure { reload() } }
+        if (delta !in listOf(-1, 1) || !canMove(items, index, to)) return
+        fun AssetsModel.withOrder(order: Int) = AssetsModel().also {
+            it.id = id
+            it.name = name
+            it.icon = icon
+            it.sort = order
+            it.type = type
+            it.extras = extras
+            it.currency = currency
+        }
+        val left = minOf(index, to)
+        val right = maxOf(index, to)
+        val a = items[left]
+        val b = items[right]
+        val changed = listOf(b.withOrder(a.sort), a.withOrder(b.sort))
+        items = items.toMutableList().apply { set(left, changed[0]); set(right, changed[1]) }
+        viewModelScope.launch {
+            runCatchingExceptCancel { writes.withLock { repo.updateOrder(changed) } }.onFailure { reload() }
+        }
     }
 
     fun requestDelete(a: AssetsModel) { pendingDelete = a }
@@ -88,7 +109,7 @@ class AssetViewModel(
         val a = pendingDelete ?: return
         pendingDelete = null
         viewModelScope.launch {
-            repo.delete(a.id)
+            writes.withLock { repo.delete(a.id) }
             notify(R.string.delete_asset_success)
             reload()
         }

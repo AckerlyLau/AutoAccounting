@@ -24,10 +24,12 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BookNameModel
 
 object BookNameAPI {
-    suspend fun list(): List<BookNameModel> = coreCall(emptyList()) {
+    suspend fun list(ensureDefault: Boolean = true): List<BookNameModel> = coreCall(emptyList()) {
         val db = Db.get()
         db.withTransaction {
             val dao = db.bookNameDao()
+            // 管理页需要看到删除末本后的实际空目录。
+            if (!ensureDefault) return@withTransaction dao.load()
             dao.load().ifEmpty {
                 val defaultName = SettingUtils.bookName()
                 dao.insertOrReplace(BookNameModel().apply { name = defaultName })

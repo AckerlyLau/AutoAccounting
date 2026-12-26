@@ -66,7 +66,7 @@ fun RuleEditV3Screen(
         if (!enabled) ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth().testTag(RuleEditTags.BUSY))
         if (showWeb) {
             ThemedWebView(RULE_EDITOR_URL, onReady = { wv -> vm.onWebReady { js -> wv.evaluateJavascript(js, null) } },
-                modifier = Modifier.fillMaxSize(), configure = configureWeb)
+                modifier = Modifier.fillMaxSize(), configure = configureWeb, onRelease = vm::onWebReleased)
         }
     }
 }

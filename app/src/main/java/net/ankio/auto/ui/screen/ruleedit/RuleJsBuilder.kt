@@ -42,38 +42,31 @@ object RuleJsBuilder {
     fun parseForm(raw: String?): JsonObject? =
         if (raw == null || raw == "null") null else runCatching { Gson().fromJson(raw, JsonObject::class.java) }.getOrNull()
 
+    private val identifier = Regex("""[\p{L}_$][\p{L}\p{N}_$]*""")
+    private fun ruleIdentifier(value: String) = value.also { require(identifier.matches(it)) }
+
     fun ruleJs(f: JsonObject): String {
-        fun s(k: String) = f.get(k).asString
-        val ruleName = s("systemRuleName")
-        val regex = s("regex").replace("\\", "\\\\")
+        val gson = Gson()
+        fun literal(key: String) = gson.toJson(f.get(key).asString)
+        val ruleName = ruleIdentifier(f.get("systemRuleName").asString)
         return """
             let $ruleName = {
                 get(data) {
-                    const pattern = new RegExp('$regex');
+                    const pattern = new RegExp(${literal("regex")});
                     const matches = pattern.exec(data);
-                    if (matches && pattern.test(data)) {
-                        let type = '${s("type")}';
-                        let money = '${s("money")}';
-                        let shopName = '${s("shopName")}';
-                        let shopItem = '${s("shopItem")}';
-                        let accountNameFrom = '${s("accountNameFrom")}';
-                        let accountNameTo = '${s("accountNameTo")}';
-                        let fee = '${s("fee")}';
-                        let currency = '${s("currency")}';
-                        let time = '${s("time")}';
-                        for (let i = 1; i < matches.length; i++) {
-                            const placeholder = '$' + i;
-                            const value = matches[i];
-                            type = type.replaceAll(placeholder, value);
-                            money = money.replaceAll(placeholder, value);
-                            shopName = shopName.replaceAll(placeholder, value);
-                            shopItem = shopItem.replaceAll(placeholder, value);
-                            accountNameFrom = accountNameFrom.replaceAll(placeholder, value);
-                            accountNameTo = accountNameTo.replaceAll(placeholder, value);
-                            fee = fee.replaceAll(placeholder, value);
-                            currency = currency.replaceAll(placeholder, value);
-                            time = time.replaceAll(placeholder, value);
-                        }
+                    if (matches) {
+                        const expand = value => value.replace(/\$([1-9]\d*)/g, (text, index) =>
+                            index < matches.length ? (matches[index] ?? '') : text
+                        );
+                        const type = expand(${literal("type")});
+                        let money = expand(${literal("money")});
+                        const shopName = expand(${literal("shopName")});
+                        const shopItem = expand(${literal("shopItem")});
+                        const accountNameFrom = expand(${literal("accountNameFrom")});
+                        const accountNameTo = expand(${literal("accountNameTo")});
+                        let fee = expand(${literal("fee")});
+                        const currency = expand(${literal("currency")});
+                        const time = expand(${literal("time")});
                         const normalizeAmount = (value) => {
                             const raw = (value ?? '').toString().trim();
                             if (!raw) return '';
@@ -112,7 +105,7 @@ object RuleJsBuilder {
             $js
             let window = {};
             window.data = ${Gson().toJson(testData)};
-            window.rules = [{name: "$ruleName", obj: $ruleName}];
+            window.rules = [{name: ${Gson().toJson(ruleName)}, obj: ${ruleIdentifier(ruleName)}}];
             const data = window.data || '';
             const rules = window.rules || [];
             for (const rule of rules) {
@@ -124,7 +117,7 @@ object RuleJsBuilder {
                         break;
                     }
                 } catch (e) {
-                    print(e.message);
+                    print("Rule execution failed");
                 }
             }
         """.trimIndent()

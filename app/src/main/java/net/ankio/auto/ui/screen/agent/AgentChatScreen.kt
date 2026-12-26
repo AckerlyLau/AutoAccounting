@@ -95,7 +95,7 @@ internal fun AgentChatScreen(vm: AgentChatViewModel, back: () -> Unit, settings:
                     }
                 }
             }
-            items(vm.turns) { turn ->
+            items(vm.turns, key = { it.id }) { turn ->
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ThemeText(turn.question, text.body1, color.onPrimaryContainer, Modifier.align(Alignment.End)
                         .padding(start = 24.dp).background(color.primaryContainer, corner).padding(14.dp))
@@ -146,7 +146,7 @@ private fun PlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
     val ready = !vm.running && !vm.saving
     val colors = AnkioTheme.colorScheme
     val text = AnkioTheme.textStyles
-    var confirm by remember { mutableStateOf(false) }
+    var confirm by remember(turn.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().background(colors.surfaceContainer, corner).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ThemeText(plan.summary, text.title4, colors.onSurface)
@@ -165,7 +165,7 @@ private fun PlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
             else -> {
                 ThemeSecondaryButton({ vm.rollback(applied.auditId) }, stringResource(R.string.agent_applied),
                     Modifier.fillMaxWidth().testTag("agent:undo"), enabled = ready)
-                if (PrefManager.usesYiMuLedger() && applied.corrections.isNotEmpty() && turn.corrected == null) {
+                if (PrefManager.usesYiMuLedger() && applied.corrections.isNotEmpty()) {
                     ThemeSecondaryButton({ confirm = true }, stringResource(R.string.agent_correct, applied.corrections.size),
                         Modifier.fillMaxWidth().testTag("agent:correct"), enabled = ready)
                 }
@@ -178,7 +178,10 @@ private fun PlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
             }
         }
         turn.corrected?.let {
-            ThemeText(stringResource(R.string.agent_corrected, it), text.footnote1, colors.onSurfaceVariant)
+            val remaining = turn.applied?.corrections?.size ?: 0
+            val status = if (remaining > 0) stringResource(R.string.agent_history_partial, it, remaining)
+                else stringResource(R.string.agent_corrected, it)
+            ThemeText(status, text.footnote1, colors.onSurfaceVariant)
         }
     }
 }

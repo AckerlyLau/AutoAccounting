@@ -43,6 +43,25 @@ private val FMT: (Int, List<String>) -> String = { r, a -> if (a.isEmpty()) "s$r
 class CategoryRuleEditViewModelTest {
     @get:Rule val main = MainDispatcherRule()
 
+    @Test fun rejectsBadAmountsAndSavesOnlyOnce() = runTest {
+        var writes = 0
+        var exits = 0
+        val messages = mutableListOf<Int>()
+        val vm = CategoryRuleEditViewModel(null, { writes++ }, FMT, { messages += it }, { exits++ })
+        listOf("text", "NaN", "Infinity", "1e90").forEach {
+            vm.applyMoney(null, it, "3")
+            vm.applyMoney(null, "2", it)
+        }
+        assertEquals(List(8) { R.string.money_error }, messages)
+        assertTrue(vm.spec.conditions.isEmpty())
+        vm.applyMoney(null, "1", "3")
+        vm.setBook("B", "9"); vm.setCategory("C")
+        repeat(2) { vm.save() }
+        advanceUntilIdle()
+        assertEquals(1, writes)
+        assertEquals(1, exits)
+    }
+
     @Test fun editFlow() = runTest {
         val saved = mutableListOf<CategoryRuleModel>(); val toasts = mutableListOf<Int>(); var done = false
         val vm = CategoryRuleEditViewModel(null, { saved += it }, FMT, { toasts += it }, { done = true })

@@ -54,4 +54,44 @@ class BookViewModelTest {
         vm.requestDelete(vm.books.first()); vm.confirmDelete()
         assertEquals(listOf("a"), vm.books.map { it.name })
     }
+
+    @Test fun refreshFollowsExternalDefaultAndDeletionAdvancesOrClearsIt() {
+        val repo = FakeBookRepository(book(1, "a"), book(2, "b"), defaultBook = "a")
+        val vm = BookViewModel(repo)
+        repo.defaultBook = "b"
+        vm.refresh()
+        assertEquals("b", vm.defaultBook)
+        vm.requestDelete(vm.books.first()); vm.confirmDelete()
+        assertEquals("a", repo.defaultBook)
+        vm.requestDelete(vm.books.single()); vm.confirmDelete()
+        assertEquals("", repo.defaultBook)
+        assertEquals("", vm.defaultBook)
+    }
+
+    @Test fun deletedDefaultCannotReappearWhenAnOlderReadFinishes() {
+        val barrier = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val rows = mutableListOf(book(1, "a"), book(2, "b"))
+        var delayNext = false
+        val repo = object : BookRepository {
+            override var defaultBook = "a"
+            override suspend fun list(): List<BookNameModel> {
+                val snapshot = rows.toList()
+                if (delayNext) {
+                    delayNext = false
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { barrier.await() }
+                }
+                return snapshot
+            }
+            override suspend fun delete(id: Long) { rows.removeAll { it.id == id } }
+        }
+        val vm = BookViewModel(repo)
+        delayNext = true
+        vm.refresh()
+        vm.requestDelete(vm.books.first())
+        vm.confirmDelete()
+        assertEquals("b", vm.defaultBook)
+        barrier.complete(Unit)
+        assertEquals(listOf("b"), vm.books.map { it.name })
+        assertEquals("b", repo.defaultBook)
+    }
 }

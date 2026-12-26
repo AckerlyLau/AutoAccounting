@@ -52,7 +52,7 @@ object WebViewSupport {
         webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                if (ready) return
+                if (ready || url == "about:blank" || webView.webViewClient !== this) return
                 ready = true
                 evaluateJavascript(themeScript(isDark)) { visibility = View.VISIBLE }
                 Logger.d("[WebView] Material 3 颜色已注入")
@@ -62,8 +62,8 @@ object WebViewSupport {
     }
 
     fun destroy(webView: WebView) = webView.apply {
+        webViewClient = WebViewClient()
         stopLoading()
-        loadDataWithBaseURL(null, "", "text/html", "utf-8", null)
         clearHistory()
         removeAllViews()
         destroy()

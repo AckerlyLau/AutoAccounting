@@ -152,7 +152,7 @@ fun BillEditor(
         )
         if (BillEditorLogic.showFee(main, f)) ThemeTextField(s.feeText, s::onFee, Modifier.fillMaxWidth().testTag(BillEditorTags.FEE),
             label = stringResource(R.string.edit_fee), placeholder = stringResource(R.string.hint_fee),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text))
         if (f.flagNotCount || f.flagNotBudget) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (f.flagNotCount) TagChip(stringResource(R.string.bill_flag_not_count), Modifier.testTag(BillEditorTags.NOT_COUNT),
                 selected = b.hasFlag(BillInfoModel.FLAG_NOT_COUNT), onClick = { s.setFlag(BillInfoModel.FLAG_NOT_COUNT, !b.hasFlag(BillInfoModel.FLAG_NOT_COUNT)) })
@@ -321,13 +321,15 @@ private fun Accounts(s: BillEditorState, host: BillEditorHost, suggestions: List
 
 @Composable
 private fun RefundLink(s: BillEditorState, host: BillEditorHost) {
+    // 空关联时尚未读取手选摘要。和 Accounts 一样，订阅账单版本以观察就地变化的 extendData。
+    @Suppress("UNUSED_VARIABLE") val v = s.version
     val c = AnkioTheme.colorScheme
     val t = AnkioTheme.textStyles
     val decision = s.refund
     val id = s.bill.extendData
     val target = decision?.candidates?.find { it.remoteId == id }
     val matched = decision?.matchedCandidate
-    val recommended = matched != null && decision.tier != RefundTier.LOW &&
+    val recommended = !s.chosenByUser && matched != null && decision.tier != RefundTier.LOW &&
         (matched.remoteId == id || id.isBlank() && decision.tier == RefundTier.MEDIUM)
     Column(Modifier.fillMaxWidth().testTag("refund:card"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (s.matching) ThemeText(stringResource(R.string.yimu_matching_now), t.footnote1, c.onSurfaceVariant)
@@ -338,7 +340,11 @@ private fun RefundLink(s: BillEditorState, host: BillEditorHost) {
                 else -> R.string.yimu_possible
             }
             ThemeText(stringResource(label), t.body1, c.primary, Modifier.clickable { host.pickBills() })
-            (target ?: matched?.takeIf { recommended })?.let { row ->
+            val manual = s.manualExpense?.takeIf { it.remoteId == id }
+            if (manual != null) {
+                ThemeText(listOf(DateUtils.stampToDate(manual.time), "¥${manual.money}", manual.category, manual.remark)
+                    .filter(String::isNotBlank).joinToString(" · "), t.body2, c.onSurface)
+            } else (target ?: matched?.takeIf { recommended })?.let { row ->
                 ThemeText(listOf(DateUtils.stampToDate(row.time), "¥${row.money}", row.category, row.remark)
                     .filter(String::isNotBlank).joinToString(" · "), t.body2, c.onSurface)
             }

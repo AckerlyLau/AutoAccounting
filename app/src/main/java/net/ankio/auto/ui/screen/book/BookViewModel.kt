@@ -20,11 +20,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import net.ankio.auto.R
 import net.ankio.auto.http.api.BookNameAPI
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.db.model.BookNameModel
+import org.ezbook.server.tools.runCatchingExceptCancel
 
 interface BookRepository {
     suspend fun list(): List<BookNameModel>
@@ -32,7 +37,7 @@ interface BookRepository {
     var defaultBook: String
 
     object Default : BookRepository {
-        override suspend fun list() = BookNameAPI.list()
+        override suspend fun list() = BookNameAPI.list(ensureDefault = false)
         override suspend fun delete(id: Long) { BookNameAPI.delete(id) }
         override var defaultBook: String
             get() = PrefManager.defaultBook
@@ -60,14 +65,28 @@ class BookViewModel(
     var pendingDelete by mutableStateOf<BookNameModel?>(null)
         private set
 
+    private var refreshJob: Job? = null
+    private val deletes = Mutex()
+
     init { refresh() }
 
+    private fun showBooks(rows: List<BookNameModel>) {
+        defaultBook = repo.defaultBook
+        books = sortBooks(rows, defaultBook)
+        error = false
+        loaded = true
+    }
+
     fun refresh() {
-        viewModelScope.launch {
-            runCatching { repo.list() }
-                .onSuccess { books = sortBooks(it, repo.defaultBook); error = false }
-                .onFailure { error = true }
-            loaded = true
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            val rows = runCatchingExceptCancel { repo.list() }.getOrNull()
+            ensureActive()
+            if (rows != null) showBooks(rows)
+            else {
+                error = true
+                loaded = true
+            }
         }
     }
 
@@ -84,9 +103,23 @@ class BookViewModel(
         val b = pendingDelete ?: return
         pendingDelete = null
         viewModelScope.launch {
-            repo.delete(b.id)
-            notify(R.string.delete_book_success)
-            refresh()
+            deletes.withLock {
+                val remaining = runCatchingExceptCancel {
+                    repo.delete(b.id)
+                    repo.list()
+                }.getOrNull()
+                ensureActive()
+                if (remaining == null || remaining.any { it.id == b.id }) {
+                    error = true
+                    notify(R.string.delete_failed)
+                    return@withLock
+                }
+                // 删除完成前发起的查询可能仍持有旧目录。先使其失效，再发布新列表和默认值。
+                refreshJob?.cancel()
+                if (repo.defaultBook == b.name) repo.defaultBook = remaining.firstOrNull()?.name.orEmpty()
+                showBooks(remaining)
+                notify(R.string.delete_book_success)
+            }
         }
     }
 }

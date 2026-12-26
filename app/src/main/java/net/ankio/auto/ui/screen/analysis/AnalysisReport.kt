@@ -33,7 +33,9 @@ data class ReportInsight(val kind: InsightKind, val title: String, val text: Str
 enum class InsightKind { HIGHLIGHT, RISK, ADVICE, SUMMARY }
 
 private fun JsonObject.str(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-private fun JsonObject.num(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asDouble }.getOrNull() }
+private fun JsonElement.numberOrNull() =
+    takeIf { it.isJsonPrimitive }?.let { runCatching { it.asDouble }.getOrNull() }?.takeIf { it.isFinite() }
+private fun JsonObject.num(k: String) = get(k)?.numberOrNull()
 private fun JsonObject.obj(k: String) = get(k)?.takeIf { it.isJsonObject }?.asJsonObject
 private fun JsonObject.arr(k: String): JsonArray = get(k)?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
 private fun JsonArray.objs() = mapNotNull { it.takeIf(JsonElement::isJsonObject)?.asJsonObject }
@@ -109,7 +111,8 @@ fun buildAnalysisReport(ai: JsonObject, summary: JsonObject?, period: String, st
 
     val trend = summary?.obj("trend")
     val daily = if (trend != null) fillDaily(
-        trend.arr("labels").map { it.asString }, trend.arr("expenses").map { it.asDouble }, start, end
+        trend.arr("labels").map { if (it.isJsonPrimitive) it.asString else "" },
+        trend.arr("expenses").map { it.numberOrNull() ?: 0.0 }, start, end
     ) else emptyList()
 
     val merchants = summary?.obj("merchantAnalysis")?.arr("topByAmount")?.objs()?.map {

@@ -1,5 +1,7 @@
 package net.ankio.auto.ui.screen.agent
 
+import java.util.concurrent.atomic.AtomicLong
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +29,8 @@ import org.ezbook.server.agent.RuleChangePlan
 import org.ezbook.server.db.model.RuleChangeAuditModel
 
 internal class ChatTurn(val question: String) {
+    private companion object { val ids = AtomicLong() }
+    val id = ids.incrementAndGet()
     var text by mutableStateOf("")
     var thinking by mutableStateOf("")
     var tool by mutableStateOf("")
@@ -92,11 +96,19 @@ internal class AgentChatViewModel : ViewModel() {
         generation = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val loop = AgentLoop(AgentSettings.client(), AgentToolRegistry(yimuConfig = PrefManager::yimuConfig))
+                var previewStart: Int? = null
                 loop.run(turn.question, previous).flowOn(Dispatchers.IO).collect { event ->
                     when (event) {
+                        is AgentEvent.PreviewDelta -> {
+                            turn.tool = ""
+                            if (previewStart == null) previewStart = turn.text.length
+                            turn.text += event.text
+                        }
                         is AgentEvent.TextDelta -> {
                             turn.tool = ""
-                            turn.text += event.text
+                            val prefix = previewStart?.let { turn.text.take(it) } ?: turn.text
+                            turn.text = prefix + event.text
+                            previewStart = null
                         }
                         is AgentEvent.ThinkingDelta -> turn.thinking += event.text
                         is AgentEvent.ToolRunning -> turn.tool = event.name
@@ -161,10 +173,13 @@ internal class AgentChatViewModel : ViewModel() {
 
     fun correct(turn: ChatTurn) {
         val applied = turn.applied ?: return
-        if (!PrefManager.usesYiMuLedger() || turn.undone || turn.corrected != null) return
+        if (!PrefManager.usesYiMuLedger() || turn.undone || applied.corrections.isEmpty()) return
         transaction {
             try {
-                turn.corrected = withContext(Dispatchers.IO) { executor.correctHistory(applied, PrefManager.yimuConfig()) }
+                val result = withContext(Dispatchers.IO) { executor.correctHistory(applied, PrefManager.yimuConfig()) }
+                turn.corrected = (turn.corrected ?: 0) + result.updated
+                turn.applied = result.remaining
+                if (result.remaining.corrections.isNotEmpty()) ToastUtils.warn(R.string.agent_history_failure)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

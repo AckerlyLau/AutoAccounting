@@ -1,5 +1,7 @@
 package net.ankio.auto.ui.screen.agent
 
+import androidx.compose.runtime.rememberUpdatedState
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -33,6 +35,8 @@ import net.ankio.theme.compat.ThemeIconButton
 internal fun VoiceInput(enabled: Boolean, onResult: (String) -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestResult by rememberUpdatedState(onResult)
+    var pendingListen by remember { mutableStateOf(false) }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
 
     fun release() {
@@ -54,7 +58,7 @@ internal fun VoiceInput(enabled: Boolean, onResult: (String) -> Unit) {
                     if (recognizer !== engine) return
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                     release()
-                    if (text.isNullOrBlank()) failed() else onResult(text)
+                    if (text.isNullOrBlank()) failed() else latestResult(text)
                 }
                 override fun onError(error: Int) { if (recognizer === engine) failed() }
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -72,12 +76,22 @@ internal fun VoiceInput(enabled: Boolean, onResult: (String) -> Unit) {
         } catch (_: Exception) { failed() }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (it) listen() else failed()
+        pendingListen = it && enabled && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        if (!it) failed() else if (!pendingListen) listen()
     }
     DisposableEffect(lifecycle, enabled) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) release() }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> if (pendingListen) {
+                    pendingListen = false
+                    listen()
+                }
+                Lifecycle.Event.ON_STOP -> release()
+                else -> Unit
+            }
+        }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); release() }
+        onDispose { pendingListen = false; lifecycle.removeObserver(observer); release() }
     }
     ThemeIconButton({
         try {

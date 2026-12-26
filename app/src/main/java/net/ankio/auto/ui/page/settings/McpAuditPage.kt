@@ -36,13 +36,30 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-class McpAuditPage : ComposePage() {
-    private data class AuditPage(
-        val rows: List<McpWriteAuditModel>,
-        val refunds: Map<String, RefundMatchModel>,
-        val hasMore: Boolean,
-    )
+internal data class AuditPage(
+    val rows: List<McpWriteAuditModel>,
+    val refunds: Map<String, RefundMatchModel>,
+    val hasMore: Boolean,
+    val loadedPages: Int,
+)
 
+internal suspend fun loadAuditPage(
+    page: AuditPage?,
+    refresh: Boolean,
+    fetch: suspend (Int) -> List<McpWriteAuditModel> = { YiMuMcpAPI.audits(it) },
+    matches: suspend () -> List<RefundMatchModel> = { YiMuMcpAPI.refundWrites() },
+): AuditPage {
+    val start = page?.rows.orEmpty()
+    val loaded = page?.loadedPages ?: 0
+    val from = if (refresh) 1 else loaded + 1
+    val to = if (refresh) maxOf(1, loaded) else from
+    val rows = (from..to).flatMap { fetch(it) }
+    val refunds = matches().flatMap { match -> match.writeIds().map { it to match } }.toMap()
+    val combined = if (refresh) rows else start + rows
+    return AuditPage(combined.distinctBy { it.id }, refunds, rows.size == 50 * (to - from + 1), to)
+}
+
+class McpAuditPage : ComposePage() {
     private val format = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
 
     private fun title(row: McpWriteAuditModel) = when (row.action) {
@@ -64,13 +81,7 @@ class McpAuditPage : ComposePage() {
         var unlink by remember { mutableStateOf(false) }
 
         suspend fun load(refresh: Boolean = false) {
-            val start = page?.rows.orEmpty()
-            val from = if (refresh) 1 else start.size / 50 + 1
-            val to = if (refresh) maxOf(1, (start.size + 49) / 50) else from
-            val rows = (from..to).flatMap { YiMuMcpAPI.audits(it) }
-            val refunds = YiMuMcpAPI.refundWrites().flatMap { match -> match.writeIds().map { it to match } }.toMap()
-            val combined = if (refresh) rows else start + rows
-            page = AuditPage(combined.distinctBy { it.id }, refunds, rows.size == 50 * (to - from + 1))
+            page = loadAuditPage(page, refresh)
         }
         LaunchedEffect(Unit) { load() }
         // 在组合阶段订阅完整快照。首次查询完成前不绘制空列表或单步撤销按钮。

@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.page
 
+import androidx.compose.runtime.DisposableEffect
+
 import android.content.ClipData
 import android.content.Intent
 import android.graphics.Bitmap
@@ -65,6 +67,7 @@ class AnalysisDetailPage : ComposePage() {
 
     @Composable
     override fun Content() {
+        DisposableEffect(Unit) { onDispose { webView = null } }
         val model = viewModel<AnalysisDetailViewModel>(factory = viewModelFactory {
             initializer {
                 AnalysisDetailViewModel(taskId, { AnalysisTaskAPI.getTaskById(it) }, { st, en, p ->

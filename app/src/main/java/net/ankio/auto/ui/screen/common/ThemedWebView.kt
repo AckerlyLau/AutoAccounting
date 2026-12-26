@@ -27,7 +27,14 @@ import net.ankio.theme.AnkioTheme
  * Compose 版 WebView：加载 [url]，页面完成并注入主题色后回调 [onReady]（传入 WebView 以便执行 JS）。
  */
 @Composable
-fun ThemedWebView(url: String, onReady: (WebView) -> Unit, modifier: Modifier = Modifier, configure: (WebView) -> Unit = {}) {
+fun ThemedWebView(
+    url: String? = null,
+    onReady: (WebView) -> Unit,
+    modifier: Modifier = Modifier,
+    configure: (WebView) -> Unit = {},
+    html: String? = null,
+    onRelease: () -> Unit = {},
+) {
     val dark = AnkioTheme.colorScheme.surface.luminance() < 0.5f
     AndroidView(
         modifier = modifier,
@@ -35,9 +42,13 @@ fun ThemedWebView(url: String, onReady: (WebView) -> Unit, modifier: Modifier = 
             WebView(ctx).also { wv ->
                 WebViewSupport.setup(wv, dark) { onReady(wv) }
                 configure(wv)
-                wv.loadUrl(url)
+                if (html != null) {
+                    wv.loadDataWithBaseURL("https://appassets.androidplatform.net/report/", html, "text/html", "UTF-8", null)
+                } else wv.loadUrl(requireNotNull(url))
             }
         },
-        onRelease = { WebViewSupport.destroy(it) },
+        onRelease = { view ->
+            try { onRelease() } finally { WebViewSupport.destroy(view) }
+        },
     )
 }

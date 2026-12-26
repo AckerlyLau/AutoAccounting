@@ -106,4 +106,20 @@ class BillViewModelTest {
         val r = billRowData(bill(3, BillType.IncomeRefund), prefs.copy(assetManage = false), "x", "", str)
         assertEquals("+ ", r.sign); assertNull(r.fromAccount); assertNull(r.categoryIconName)
     }
+
+    @Test fun inPlaceEditRequeriesDateGroupsAndFilters() {
+        val row = bill(9)
+        val repo = FakeBillRepository(listOf(OrderGroup("old", listOf(row))))
+        val vm = BillViewModel(repo, now = now)
+        vm.reload()
+        row.time += 86_400_000L
+        repo.data = listOf(OrderGroup("new", listOf(row)))
+        vm.updated(row)
+        assertEquals("new", vm.groups.single().date)
+        row.shopName = "changed"
+        repo.data = emptyList()
+        vm.updated(row)
+        assertTrue(vm.groups.isEmpty())
+        assertEquals(3, repo.calls.size)
+    }
 }

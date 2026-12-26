@@ -15,6 +15,8 @@
 
 package net.ankio.auto.http.api
 
+import androidx.room.withTransaction
+
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.AssetsModel
@@ -36,4 +38,12 @@ object AssetsAPI {
     }
 
     suspend fun getById(assetId: Long): AssetsModel? = coreCall(null) { Db.get().assetsDao().getById(assetId) }
+
+    suspend fun updateSort(rows: List<AssetsModel>): Boolean = coreCall(false) {
+        val db = Db.get()
+        db.withTransaction {
+            rows.forEach { check(db.assetsDao().updateSort(it.id, it.sort) == 1) }
+        }
+        true
+    }
 }

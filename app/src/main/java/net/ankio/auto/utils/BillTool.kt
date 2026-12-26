@@ -142,9 +142,10 @@ object BillTool {
     // 通知、手动同步和延迟同步可能同时触发。前一批完成后再读取待同步列表。
     private val batchSync = Mutex()
 
-    fun syncBills() {
+    fun syncBills(onComplete: () -> Unit = {}) {
         App.launch {
             YiMuMcpAPI.withSyncBatch { batchSync.withLock { syncPendingBills() } }
+            onComplete()
         }
     }
 

@@ -20,7 +20,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import net.ankio.auto.App
-import net.ankio.auto.http.api.AssetsMapAPI
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.dialog.AssetsMapDialog
@@ -31,11 +30,19 @@ import net.ankio.auto.ui.utils.ToastUtils
 
 /** 资产映射 —— nav_graph 宿主；编辑仍复用 AssetsMapDialog */
 class AssetMapPage : ComposePage() {
+    private var model: AssetMapViewModel? = null
+
+    override fun onResume() {
+        super.onResume()
+        model?.list?.reload()
+    }
+
     @Composable
     override fun Content() {
         val vm = viewModel<AssetMapViewModel>(factory = viewModelFactory {
             initializer { AssetMapViewModel(AssetMapRepository.Default) { ToastUtils.info(it) } }
         })
+        model = vm
         AssetMapScreen(vm, onBack = ::navigateUp, onEdit = { item ->
             val dialog = BaseSheetDialog.create<AssetsMapDialog>(requireContext())
             item?.let { dialog.setAssetsMapModel(it) }
@@ -46,6 +53,7 @@ class AssetMapPage : ComposePage() {
     override fun onStop() {
         super.onStop()
         // 离开页面时将映射应用到历史数据（与旧实现一致）
-        App.launch { AssetsMapAPI.reapply() }
+        val vm = model ?: return
+        if (vm.dirty) App.launch { vm.applyChanges() }
     }
 }

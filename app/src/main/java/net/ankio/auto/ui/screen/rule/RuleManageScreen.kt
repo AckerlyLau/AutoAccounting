@@ -85,6 +85,7 @@ object RuleTags {
     fun edit(id: Int) = "rule:edit:$id"
     fun delete(id: Int) = "rule:delete:$id"
     fun catRow(id: Long) = "rule:cat:$id"
+    fun catEnable(id: Long) = "rule:cat:enable:$id"
     fun catEdit(id: Long) = "rule:cat:edit:$id"
     fun catDelete(id: Long) = "rule:cat:delete:$id"
     fun catUp(id: Long) = "rule:cat:up:$id"
@@ -245,6 +246,14 @@ private fun CategoryRulesTab(vm: CategoryRulesViewModel, onEdit: (CategoryRuleMo
                             if (vm.selecting) ThemeCheckbox(r.id in vm.selected, { vm.toggle(r.id) })
                             Column(Modifier.weight(1f)) {
                                 if (r.creator != "user") ThemeText(stringResource(R.string.auto_create), t.body2, c.primary)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    ThemeText(stringResource(if (r.enabled) R.string.rule_status_on else R.string.rule_status_off),
+                                        t.body2, if (r.enabled) c.primary else c.onSurfaceVariant)
+                                    if (!vm.selecting) {
+                                        Spacer(Modifier.weight(1f))
+                                        ThemeSwitch(r.enabled, { vm.setEnabled(r, it) }, Modifier.testTag(RuleTags.catEnable(r.id)))
+                                    }
+                                }
                                 CategoryRuleSummary(spec)
                             }
                             if (!vm.selecting) Column {

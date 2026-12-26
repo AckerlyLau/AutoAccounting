@@ -85,4 +85,26 @@ class CategoryViewModelTest {
             CategoryMessage.Info(R.string.restore_default_categories_success),
         ), msgs)
     }
+
+    @Test fun staleParentsAndCollapsedChildrenCannotBeRestoredByLateResponses() {
+        val old = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val delayed = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val repo = object : CategoryRepository by FakeCategoryRepository() {
+            override suspend fun list(bookRemoteId: String, type: BillType, parentRemoteId: String): List<CategoryModel> {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    if (bookRemoteId == "old") old.await()
+                    if (parentRemoteId != "-1") delayed.await()
+                }
+                return listOf(cate(1, bookRemoteId, parentRemoteId, type))
+            }
+        }
+        val vm = CategoryViewModel(book("old"), repo)
+        vm.refresh(); vm.switchBook(book("new"))
+        old.complete(Unit)
+        val parent = vm.parents.single()
+        assertEquals("new", parent.name)
+        vm.toggle(parent); vm.toggle(parent)
+        delayed.complete(Unit)
+        assertTrue(vm.children.isEmpty())
+    }
 }

@@ -535,4 +535,27 @@ class PendingSyncTest : AppServerTestBase() {
             assertEquals(index + 3, license.requestCount)
         }
     }
+
+    @Test fun cancellingInitiatorDoesNotCancelSharedWriteAndBatchCanComplete() = drive {
+        enqueueHandshake()
+        val first = save()
+        coroutineScope {
+            val owner = async { BillTool.syncBill(first) }
+            repeat(3) { assertNotNull(license.takeRequest(4, TimeUnit.SECONDS)) }
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { BillTool.syncBill(first.copy()) }
+            assertFalse(waiting.isCompleted)
+            owner.cancel()
+            withTimeout(3000) { owner.join() }
+            toolResponse(2, """{"write_log_id":"w1","bill_id":"b1"}""")
+            assertTrue(waiting.await().success)
+        }
+        assertEquals(3, license.requestCount)
+        val second = save()
+        toolResponse(3, """{"write_log_id":"w2","bill_id":"b2"}""")
+        val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+        BillTool.syncBills { done.complete(Unit) }
+        withTimeout(5000) { done.await() }
+        assertEquals(BillState.Synced, BillAPI.get(second.id)?.state)
+        assertEquals(4, license.requestCount)
+    }
 }

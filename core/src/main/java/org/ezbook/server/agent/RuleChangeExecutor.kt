@@ -1,5 +1,7 @@
 package org.ezbook.server.agent
 
+import kotlinx.coroutines.CancellationException
+
 import androidx.room.withTransaction
 import com.google.gson.JsonParser
 import kotlinx.coroutines.sync.withLock
@@ -69,36 +71,48 @@ class RuleChangeExecutor(
     private fun snapshot(value: String) = json.fromJson(value, Array<RuleRow>::class.java).toList()
 
     /** 单独确认后才联网；按试跑时的输入分别核对镜像、远端和本地识别上下文。 */
-    suspend fun correctHistory(applied: AppliedChanges, config: YiMuMcpConfig): Int {
-        val client = YiMuConnection.client(config)
-        var count = 0
-        for (group in applied.corrections.chunked(50)) {
-            val bills = client.queryAllBills(BillQuery(ids = group.map { it.remoteId }, includeExcluded = true))
-            for (target in group) ledgerMutation.withLock {
-                val mirror = db.externalBillDao().byId(target.mirrorId) ?: return@withLock
-                val remote = bills.singleOrNull { it.remoteId == target.remoteId } ?: return@withLock
-                val now = System.currentTimeMillis()
-                if (target.time !in (now - 7 * DAY)..now || mirror.source != "yimu_mcp" ||
-                    !target.matches(mirror) || !target.matches(remote)) return@withLock
-                suspend fun contextCurrent(): Boolean {
-                    val context = db.mcpWriteAuditDao().contexts(listOf(target.remoteId)).firstOrNull()?.local
-                    return target.matchesContext(context)
-                }
-                var stale = false
-                try {
-                    client.forSync {
-                        val audit = db.ruleChangeAuditDao().get(applied.auditId)
-                        stale = audit == null || audit.undone || target.time < System.currentTimeMillis() - 7 * DAY ||
-                            db.externalBillDao().byId(target.mirrorId) != mirror || !contextCurrent()
-                        !stale
-                    }.correctCategory(mirror, target.category)
-                    count++
-                } catch (e: McpException) {
-                    // 仅跳过本地写前校验已经淘汰的候选，真正的审计异常或远端失败仍须报告。
-                    if (!stale || e.kind != McpException.Kind.AUDIT) throw e
+    suspend fun correctHistory(applied: AppliedChanges, config: YiMuMcpConfig): HistoryResult {
+        var updated = 0
+        var processed = 0
+        try {
+            val client = YiMuConnection.client(config)
+            for (group in applied.corrections.chunked(50)) {
+                val bills = client.queryAllBills(BillQuery(ids = group.map { it.remoteId }, includeExcluded = true))
+                for (target in group) {
+                    ledgerMutation.withLock {
+                        val mirror = db.externalBillDao().byId(target.mirrorId) ?: return@withLock
+                        val remote = bills.singleOrNull { it.remoteId == target.remoteId } ?: return@withLock
+                        val now = System.currentTimeMillis()
+                        if (target.time !in (now - 7 * DAY)..now || mirror.source != "yimu_mcp" ||
+                            !target.matches(mirror) || !target.matches(remote)) return@withLock
+                        suspend fun contextCurrent(): Boolean {
+                            val context = db.mcpWriteAuditDao().contexts(listOf(target.remoteId)).firstOrNull()?.local
+                            return target.matchesContext(context)
+                        }
+                        var stale = false
+                        try {
+                            client.forSync {
+                                val audit = db.ruleChangeAuditDao().get(applied.auditId)
+                                stale = audit == null || audit.undone || target.time < System.currentTimeMillis() - 7 * DAY ||
+                                    db.externalBillDao().byId(target.mirrorId) != mirror || !contextCurrent()
+                                !stale
+                            }.correctCategory(mirror, target.category)
+                            updated++
+                        } catch (e: McpException) {
+                            // 仅跳过本地写前校验已经淘汰的候选，真正的审计异常或远端失败仍须报告。
+                            if (!stale || e.kind != McpException.Kind.AUDIT) throw e
+                        }
+                    }
+                    processed++
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 已成功和复核时失效的项目都不再提交。仅保留中断项及尚未处理的项目。
         }
-        return count
+        return HistoryResult(updated, AppliedChanges(applied.auditId, applied.corrections.drop(processed)))
     }
 }
+
+class HistoryResult internal constructor(val updated: Int, val remaining: AppliedChanges)

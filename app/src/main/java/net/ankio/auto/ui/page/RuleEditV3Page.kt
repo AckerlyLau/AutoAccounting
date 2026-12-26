@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.page
 
+import androidx.compose.runtime.DisposableEffect
+
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -49,7 +51,7 @@ class RuleEditV3Page : ComposePage() {
     private var webView: WebView? = null
 
     private object Repo : RuleEditRepository {
-        override suspend fun save(rule: RuleModel) { if (rule.id > 0) RuleManageAPI.update(rule) else RuleManageAPI.add(rule) }
+        override suspend fun save(rule: RuleModel) { if (rule.id > 0) RuleManageAPI.update(rule) else check(RuleManageAPI.add(rule) > 0) }
         override suspend fun run(js: String) = JsAPI.run(js)
         override suspend fun aiRegex(testData: String, existingRegex: String) = RegexRuleTool.generateRegexRule(testData, existingRegex)
     }
@@ -82,13 +84,16 @@ class RuleEditV3Page : ComposePage() {
 
     @Composable
     override fun Content() {
+        DisposableEffect(Unit) { onDispose { webView = null } }
         val rule = remember { initialRule() }
         if (rule == null) { androidx.compose.runtime.LaunchedEffect(Unit) { navigateUp() }; return }
         val vm = viewModel<RuleEditV3ViewModel>(factory = viewModelFactory {
             initializer { RuleEditV3ViewModel(rule, Repo) { e -> post { handle(e) } } }
         })
         RuleEditV3Screen(vm, onBack = ::navigateUp, onAction = { action ->
-            webView?.evaluateJavascript("getFormData()") { raw ->
+            val source = webView
+            source?.evaluateJavascript("getFormData()") { raw ->
+                if (source !== webView) return@evaluateJavascript
                 when (action) {
                     RuleEditAction.RUN -> vm.test(raw)
                     RuleEditAction.SAVE -> vm.save(raw)

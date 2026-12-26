@@ -69,4 +69,7 @@ interface CategoryRuleDao {
      */
     @Query("SELECT * FROM CategoryRuleModel WHERE creator = :creator ORDER BY sort ASC, id DESC")
     suspend fun loadByCreator(creator: String): List<CategoryRuleModel>
+
+    @Query("UPDATE CategoryRuleModel SET sort = :sort WHERE id = :id")
+    suspend fun updateSort(id: Long, sort: Int): Int
 }

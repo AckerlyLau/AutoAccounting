@@ -15,6 +15,11 @@
 
 package net.ankio.auto.ui.screen.summary
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -31,7 +36,9 @@ import java.util.Calendar
 fun summaryPeriodName(start: Long, end: Long): String {
     val s = Calendar.getInstance().apply { timeInMillis = start }
     val e = Calendar.getInstance().apply { timeInMillis = end }
-    val fullMonth = s.get(Calendar.DAY_OF_MONTH) == 1 &&
+    val fullMonth = s.get(Calendar.YEAR) == e.get(Calendar.YEAR) &&
+        s.get(Calendar.MONTH) == e.get(Calendar.MONTH) &&
+        s.get(Calendar.DAY_OF_MONTH) == 1 &&
         e.get(Calendar.DAY_OF_MONTH) == e.getActualMaximum(Calendar.DAY_OF_MONTH)
     return if (fullMonth) "${s.get(Calendar.YEAR)}年${s.get(Calendar.MONTH) + 1}月"
     else PeriodSelector.formatRangeLabel(start, end)
@@ -52,8 +59,12 @@ class SummaryViewModel(
     var privacy by mutableStateOf(false); private set
     var loading by mutableStateOf(false); private set
 
+    private var loadJob: Job? = null
     var runJs: ((String) -> Unit)? = null
-        set(value) { field = value; if (value != null) reload() }
+        set(value) {
+            field = value
+            reload()
+        }
 
     fun setRange(s: Long, e: Long, displayLabel: String? = null) {
         start = s; end = e
@@ -67,15 +78,24 @@ class SummaryViewModel(
     }
 
     fun reload() {
-        val js = runJs ?: return
+        loadJob?.cancel()
+        val js = runJs ?: run { loading = false; return }
+        val from = start
+        val to = end
         loading = true
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             try {
-                load(start, end, summaryPeriodName(start, end))?.let { js("window.setJson(${Gson().toJson(it)})") }
-            } catch (e: Exception) {
-                Logger.e("加载消费分析数据失败", e)
+                val result = load(from, to, summaryPeriodName(from, to)) ?: return@launch
+                ensureActive()
+                js("window.setJson(${Gson().toJson(result)})")
+                if (privacy) js("togglePrivacyMode(true)")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Logger.e("加载消费分析数据失败")
+            } finally {
+                if (isActive) loading = false
             }
-            loading = false
         }
     }
 }

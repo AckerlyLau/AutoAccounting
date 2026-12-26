@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.screen.rule
 
+import org.ezbook.server.tools.runCatchingExceptCancel
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -71,8 +73,13 @@ class CategoryRuleEditViewModel(
     }
 
     fun applyMoney(index: Int?, min: String, max: String) {
-        val lo = min.trim().toFloatOrNull() ?: 0f
-        val hi = max.trim().toFloatOrNull() ?: 0f
+        fun amount(text: String) = if (text.isBlank()) 0f else text.trim().toFloatOrNull()?.takeIf { it.isFinite() }
+        val lo = amount(min)
+        val hi = amount(max)
+        if (lo == null || hi == null) {
+            toast(R.string.money_error)
+            return
+        }
         apply(index, RuleConditions.money(lo, hi, fmt), R.string.money_error)
     }
 
@@ -97,17 +104,21 @@ class CategoryRuleEditViewModel(
     fun setBook(name: String, id: String) { spec = spec.copy(book = name, bookId = id) }
     fun setCategory(name: String) { spec = spec.copy(category = name) }
 
+    private var saving = false
+
     fun save() {
+        if (saving) return
         spec.validate()?.let { toast(it); return }
         val (js, element) = runCatching { spec.build() }.getOrElse {
             toast(R.string.error_text)
             return
         }
         rule.js = js; rule.element = element; rule.creator = "user"
+        saving = true
         viewModelScope.launch {
-            runCatching { save(rule) }
+            runCatchingExceptCancel { save(rule) }
                 .onSuccess { toast(R.string.save_rule_success); onSaved() }
-                .onFailure { toast(R.string.error_text) }
+                .onFailure { saving = false; toast(R.string.error_text) }
         }
     }
 }

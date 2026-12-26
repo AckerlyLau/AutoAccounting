@@ -42,7 +42,6 @@ object AssetsMapAPI {
 
     suspend fun reapply(): Boolean = coreCall(false) {
         reapplyAssetMappingToHistoryData()
-        true
     }
 
     suspend fun updateSort(items: List<SortItem>): Boolean = coreCall(false) {
