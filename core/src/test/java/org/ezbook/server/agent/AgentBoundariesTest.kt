@@ -28,7 +28,7 @@ class AgentBoundariesTest : CoreTestBase() {
     private val row = BillInfoModel(money = 10.0, type = BillType.Expend, time = time,
         cateName = "原分类", bookName = "日常", shopName = "咖啡店", accountNameFrom = "私密账户",
         remark = "测试人甲住示例路9号，取件码123456", tags = "甲", state = BillState.Synced)
-    private val reader = YiMuLedgerReader(YiMuMcpConfig(enabled = false))
+    private val reader = YiMuLedgerReader(YiMuMcpConfig(token = "", enabled = true))
     private suspend fun overview() = JsonParser.parseString(AgentToolRegistry(db)
         .call(STATS, obj("metric" to "overview", "month" to month.toString())).content).asJsonObject
     private suspend fun rows() = reader.listGrouped(year = month.year, month = month.monthValue)
@@ -37,12 +37,12 @@ class AgentBoundariesTest : CoreTestBase() {
     @Test fun offlineProjectionRespectsExclusionAndDistinctTagSets() = runBlocking<Unit> {
         db.billInfoDao().insert(row)
         db.externalBillDao().insert(row.localRow().copy(source = "yimu_mcp", remoteId = "Y1", isExcluded = true))
-        assertEquals(2, rows().size)
+        assertEquals(1, rows().size)
         assertEquals(1, overview()["count"].asInt)
         db.externalBillDao().insert(row.localRow().copy(source = "yimu_mcp", remoteId = "Y2", tagsJson = """["乙"]"""))
-        assertEquals(3, rows().size)
+        assertEquals(2, rows().size)
         assertEquals(20.0, overview()["expense"].asDouble, 0.0)
-        assertEquals(20.0, reader.monthlyStats(month.year, month.monthValue)["expense"]!!, 0.0)
+        assertEquals(10.0, reader.monthlyStats(month.year, month.monthValue)["expense"]!!, 0.0)
     }
 
     @Test fun adjustedRefundIsSubtractedOnceAndFullAdjustmentDisappears() = runBlocking<Unit> {
@@ -70,7 +70,8 @@ class AgentBoundariesTest : CoreTestBase() {
         val result = overview()
         assertEquals(80.0, result["expense"].asDouble, 0.0)
         assertEquals(1, result["missingRateCount"].asInt)
-        assertEquals(80.0, reader.monthlyStats(month.year, month.monthValue)["expense"]!!, 0.0)
+        val localReader = YiMuLedgerReader(YiMuMcpConfig(enabled = false))
+        assertEquals(80.0, localReader.monthlyStats(month.year, month.monthValue)["expense"]!!, 0.0)
         for (name in listOf(BILLS, RECONCILE, "search_recent_bills")) {
             val text = AgentToolRegistry(db).call(name, obj()).content
             for (marker in listOf("示例路", "123456", row.accountNameFrom)) assertFalse(text.contains(marker))

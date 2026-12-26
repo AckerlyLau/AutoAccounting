@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import net.ankio.auto.R
 import net.ankio.auto.ui.activity.HomeActivity
-import net.ankio.auto.utils.PrefManager
 
 object YiMuReviewNotification {
     const val ACTION = "net.ankio.auto.YIMU_REVIEW"
@@ -24,15 +23,15 @@ object YiMuReviewNotification {
 
     private fun post(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        if (!manager.areNotificationsEnabled() || PrefManager.yimuReviewMode != "popup") return
+        if (!manager.areNotificationsEnabled()) return
         val title = context.getString(R.string.yimu_reviews)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_DEFAULT))
         val intent = Intent(context, HomeActivity::class.java).setAction(ACTION)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val open = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         manager.notify(7203, Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.icon_auto).setContentTitle(title)
             .setContentText(context.getString(R.string.yimu_notice_body))
-            .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).build())
+            .setContentIntent(open).setAutoCancel(true).build())
     }
 }

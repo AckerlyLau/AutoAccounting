@@ -80,6 +80,29 @@ class BillServicePipelineTest : CoreTestBase() {
         // 原始数据被记录且标记命中
         val data = runBlocking { db.dataDao().load(10, 0, "", null, null, null) }.single()
         assertEquals(true, data.match)
+        assertEquals(data.id, bill.appDataId)
+        assertEquals(data.id, runBlocking { db.billInfoDao().queryId(bill.id) }!!.appDataId)
+        assertEquals("", bill.syncError)
+    }
+
+    @Test fun mergedNotificationsKeepIndependentSourcesAndTheFirstParentLink() = runBlocking<Unit> {
+        set(Setting.AUTO_GROUP, "true")
+        val at = now
+        suspend fun record(channel: String): BillInfoModel {
+            js.bill = """{"type":"Expend","money":8,"channel":"$channel","time":$at}"""
+            val raw = """{"text":"已支付","title":"$channel","t":$at}"""
+            val result = BillService(db, jsExecutor = js).analyze(AnalysisParams("com.tencent.mm", "NOTICE", false, raw), app)
+            val bill = result.data!!.billInfoModel
+            assertEquals(raw, db.dataDao().byId(bill.appDataId)?.data)
+            return bill
+        }
+        val first = record("银行")
+        val second = record("支付")
+        assertEquals(first.id, second.groupId)
+        assertEquals(false, first.appDataId == second.appDataId)
+        assertEquals(first.appDataId, db.billInfoDao().queryId(first.id)!!.appDataId)
+        assertEquals(second.appDataId, db.billInfoDao().queryGroup(first.id).single().appDataId)
+        assertEquals(0, ai.requestCount)
     }
 
     @Test fun repeatedRawDataIsSkipped() {
@@ -157,6 +180,7 @@ class BillServicePipelineTest : CoreTestBase() {
             val transfer = service.analyze(request, app).data!!.billInfoModel
             assertEquals(BillType.Transfer, transfer.type)
             assertEquals("原备注", transfer.remark)
+            assertEquals(0L, transfer.appDataId)
             assertEquals("", transfer.cateName)
             assertEquals(0, categoryRuns)
             result = """{"type":"Expend","money":2,"remark":"保留","accountNameFrom":"未分配账户"}"""

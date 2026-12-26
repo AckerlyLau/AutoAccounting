@@ -62,7 +62,6 @@ import net.ankio.auto.ui.screen.common.PagedLazyColumn
 import net.ankio.auto.ui.screen.common.SearchField
 import net.ankio.auto.utils.DateUtils
 import net.ankio.theme.AnkioTheme
-import net.ankio.theme.compat.ThemeCard
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
 import net.ankio.theme.compat.ThemeText
@@ -70,6 +69,7 @@ import org.ezbook.server.constant.DataType
 import org.ezbook.server.db.model.AppDataModel
 
 object DataTags {
+    const val BUFFER = "data:buffer"
     const val SEARCH = "data:search"
     const val CLEAR = "data:clear"
     fun row(id: Long) = "data:row:$id"
@@ -101,9 +101,13 @@ fun DataScreen(
     actions: DataActions,
     appLabel: (String) -> AppLabel? = { null },
     onBack: (() -> Unit)? = null,
+    onBuffer: (() -> Unit)? = null,
 ) {
     val c = AnkioTheme.colorScheme
     ListPage(stringResource(R.string.title_data), onBack, actions = {
+        if (onBuffer != null) ThemeIconButton(onClick = onBuffer, modifier = Modifier.testTag(DataTags.BUFFER)) {
+            ThemeIcon(R.drawable.ic_history, stringResource(R.string.buffer_title), tint = AnkioTheme.colorScheme.onSurface)
+        }
         ThemeIconButton(onClick = { if (vm.searching) vm.closeSearch() else vm.openSearch() }, modifier = Modifier.testTag(DataTags.SEARCH)) {
             if (vm.searching) ThemeIcon(Icons.Filled.Close, stringResource(R.string.close), tint = c.onSurface)
             else ThemeIcon(R.drawable.menu_icon_search, stringResource(R.string.item_search), tint = c.onSurface)

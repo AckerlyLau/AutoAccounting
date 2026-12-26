@@ -9,7 +9,6 @@ import okhttp3.mockwebserver.MockWebServer
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.LogLevel
 import org.ezbook.server.db.model.BillInfoModel
-import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.LogModel
 import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.ledger.UriLauncher
@@ -102,7 +101,7 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
                 assertTrue(runCatching { YiMuMcpAPI.probe(cfg) }.exceptionOrNull() is McpException)
             }
             server.enqueue(MockResponse().setResponseCode(401).setBody(payload))
-            assertTrue(YiMuAdapter { cfg }.syncBill(bill, LedgerSyncOptions(), UriLauncher { true }).success)
+            assertTrue(YiMuAdapter { cfg }.syncBill(bill, LedgerSyncOptions(skipDuplicateCheck = true), UriLauncher { true }).success)
             val text = logsUntil { entries ->
                 entries.count { it.level == LogLevel.WARN && "method=initialize" in it.message } == 4 &&
                     entries.count { "YiMuMcpAPI.call failed" in it.message } == 3 &&
@@ -119,20 +118,19 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
         }
     }
 
-    @Test fun successfulProbeCatalogPullAndWriteOnlyLogCountsAndReceiptIdentifiers() = runBlocking<Unit> {
+    @Test fun successfulProbeCatalogPullAndWriteOnlyLogCountsAndLocalIds() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
-            fake.config().seedBinding()
             val config = fake.config()
             YiMuMcpAPI.probe(config)
             YiMuMcpAPI.syncCatalog(config)
             fake.respond = { name, _ -> if (name == "query_bills") """{"data":[],"truncated":false}""" else null }
             YiMuMcpAPI.pullAndReview(config, 7)
             val adapter = YiMuAdapter { config }
-            assertTrue(adapter.syncBill(bill, LedgerSyncOptions(), UriLauncher { false }).success)
+            assertTrue(adapter.syncBill(bill, LedgerSyncOptions(skipDuplicateCheck = true), UriLauncher { false }).success)
             fake.nextToolResponse = args("write_log_id" to "https://example.invalid/hidden-path?remark=$remark",
                 "bill_id" to "Authorization-$merchant", "summary" to payload).toString()
-            val unsafe = adapter.syncBill(bill.copy(id = 43), LedgerSyncOptions(), UriLauncher { false })
-            assertTrue(!unsafe.success && unsafe.needsReview)
+            val unsafe = adapter.syncBill(bill.copy(id = 43), LedgerSyncOptions(skipDuplicateCheck = true), UriLauncher { false })
+            assertTrue(!unsafe.success && unsafe.reason.isNotBlank())
             val logs = logsUntil { rows ->
                 rows.any { "localBillId=43" in it.message } && rows.count { "method=" in it.message } >= 11 &&
                     rows.count { "YiMu " in it.message } >= 5
@@ -144,15 +142,15 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
             }
             assertFalse("notifications/initialized" in text)
             assertTrue("tool=add_bill" in text)
-            assertTrue("tools=25 catalog=true query=true write=true refund=true" in text)
+            assertTrue("tools=23 catalog=true query=true write=true refund=true" in text)
             assertTrue("syncCatalog books=2 categories=6 accounts=4 tags=2 ms=" in text)
             assertTrue("windowDays=7" in text && "fetched=0 new=0 pending=0" in text)
-            assertTrue("localBillId=42 remoteId=R1 writeLogId=L1" in text)
-            assertTrue("localBillId=43 remoteId=*** writeLogId=***" in text)
+            assertTrue("localBillId=42" in text)
+            assertFalse("remoteId=" in text || "writeLogId=" in text)
         }
     }
 
-    @Test fun auditCannotExposeAnyPartOfQuotedTokenInBearerText() = runBlocking<Unit> {
+    @Test fun linkCannotExposeAnyPartOfQuotedTokenInBearerText() = runBlocking<Unit> {
         MockWebServer().use { server ->
             val cfg = YiMuMcpConfig(server.url("/mcp").toString(), token, enabled = true)
             server.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":1,"result":{}}"""))
@@ -162,18 +160,18 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
                 "after" to args("detail" to "response $token", "nested" to args("token" to token).toString()))
             server.enqueue(MockResponse().setBody(args("jsonrpc" to "2.0", "id" to 2,
                 "result" to args("structuredContent" to audit)).toString()))
-            assertTrue(YiMuAdapter { cfg }.syncBill(bill, LedgerSyncOptions(), UriLauncher { false }).success)
-            val record = requireNotNull(db.mcpWriteAuditDao().find("W1"))
+            assertTrue(YiMuAdapter { cfg }.syncBill(bill, LedgerSyncOptions(skipDuplicateCheck = true), UriLauncher { false }).success)
+            val record = db.mcpWriteAuditDao().list().single()
             val stored = record.summary + record.beforeJson + record.afterJson
             for (part in listOf("test-key-", "quotes", "slashes", "Bearer", "Authorization")) {
                 assertFalse(stored.contains(part))
             }
-            assertTrue(stored.contains("\"version\":2"))
+            assertTrue(stored.isEmpty() && record.writeLogId.isEmpty())
             logsUntil { rows -> rows.any { "tool=add_bill" in it.message } }
         }
     }
 
-    @Test fun auditRedactsGsonAndPercentEscapedCredentialsBeforeStorage() {
+    @Test fun redactsGsonAndPercentEscapedCredentialsBeforeStorage() {
         val gson = com.google.gson.Gson()
         for (secret in listOf(token + "==", "privateKey123==")) {
             val client = McpHttpClient(token = secret)
@@ -181,8 +179,6 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
             val encoded = java.net.URLEncoder.encode(secret, "UTF-8")
             for (text in listOf(nested, gson.toJson(nested), gson.toJson(secret), encoded)) {
                 assertEquals("***", client.redact(text))
-                val before = args("detail" to text)
-                assertEquals("""{"detail":"***"}""", client.auditJson(before))
             }
             assertEquals("W42", client.redact("W42"))
         }
@@ -190,67 +186,41 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
 
     @Test fun receiptDiagnosticsRejectNormalizedMerchantRemarkAndAccountEchoes() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
-            fake.config().seedBinding()
             val adapter = YiMuAdapter { fake.config() }
             val source = bill.copy(shopName = "  $merchant ", remark = " \t$remark  ", accountNameTo = "  $account  ")
             fake.nextToolResponse = args("bill_id" to merchant.uppercase(), "write_log_id" to remark.uppercase()).toString()
-            val first = adapter.syncBill(source, LedgerSyncOptions(), UriLauncher { false })
-            assertTrue(!first.success && first.needsReview)
+            val first = adapter.syncBill(source, LedgerSyncOptions(skipDuplicateCheck = true), UriLauncher { false })
+            assertTrue(!first.success && first.reason.isNotBlank())
             fake.nextToolResponse = args("bill_id" to "Remote_193", "write_log_id" to "id-$account").toString()
-            val second = adapter.syncBill(source.copy(id = 43), LedgerSyncOptions(), UriLauncher { false })
-            assertTrue(!second.success && second.needsReview)
-            val text = logsUntil { rows -> rows.count { "YiMu syncBill MCP review" in it.message } == 2 }
+            val second = adapter.syncBill(source.copy(id = 43), LedgerSyncOptions(skipDuplicateCheck = true), UriLauncher { false })
+            assertTrue(second.success)
+            val text = logsUntil { rows -> rows.count { "YiMu syncBill MCP" in it.message } == 2 }
                 .joinToString("\n") { it.message }
-            assertTrue("localBillId=42 remoteId=*** writeLogId=***" in text)
-            assertTrue("localBillId=43 remoteId=Remote_193 writeLogId=***" in text)
+            assertTrue("localBillId=42" in text)
+            assertFalse("Remote_193" in text || "writeLogId=" in text)
             val audits = db.mcpWriteAuditDao().list()
-            assertEquals(2, audits.size)
-            assertTrue(audits.all { it.remoteBillId.isBlank() })
+            assertEquals("Remote_193", audits.single().remoteBillId)
+            assertTrue(audits.single().writeLogId.isEmpty())
             for (field in listOf(merchant, remark, account)) {
                 assertFalse(audits.toString().contains(field, ignoreCase = true))
             }
         }
     }
 
-    @Test fun refusedDeleteFallbackAndUndoFailuresReportOnlyStrategyAndStepCounts() = runBlocking<Unit> {
-        FakeYiMuMcpServer().use { fake ->
-            fake.config().seedBinding()
-            val config = fake.config().copy(refundStrategy = "strategy_a")
-            val original = ExternalBillModel(source = "yimu_mcp", remoteId = "O1", type = "expense",
-                time = bill.time - 1000, money = bill.money, remark = remark, account = account)
-            db.externalBillDao().insert(original)
-            fake.refundOrigin = original
-            fake.respond = { name, _ -> if (name == "delete_bill") args("success" to false,
-                "error" to "不允许删除该账单", "remark" to payload).toString() else null }
-            assertTrue(YiMuMcpAPI.executeRefund(bill.copy(type = BillType.IncomeRefund, extendData = "O1"), config).success)
-            val match = YiMuMcpAPI.refundMatches().single()
-            fake.rejectUndo = true
-            assertTrue(runCatching { YiMuMcpAPI.undoRefundMatch(config, match.id) }.isFailure)
-            fake.rejectUndo = false
-            YiMuMcpAPI.undoRefundMatch(config, match.id)
-            val logs = logsUntil { rows -> rows.count { "YiMu refund action=" in it.message } == 3 &&
-                rows.any { "tool=delete_bill" in it.message } }
-            assertTrue(logs.any { "action=write localBillId=42 strategy=B fallbackToB=true steps=2 ok" in it.message })
-            assertTrue(logs.any { "action=undo" in it.message && "failed kind=TOOL" in it.message })
-            assertTrue(logs.any { "action=undo" in it.message && "steps=2 ok" in it.message })
-            assertTrue(logs.single { "tool=delete_bill" in it.message }.level == LogLevel.WARN)
-        }
-    }
-
-    @Test fun explicitBusinessErrorStaysPrivateAndReleasesIntent() = runBlocking<Unit> {
+    @Test fun explicitBusinessErrorStaysPrivateAndAllowsRetry() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
             fake.respond = { tool, _ -> if (tool == "add_bill") args(
-                "isError" to true, "message" to "已手动修改拒绝撤销 Bearer ${FakeYiMuMcpServer.SECRET}",
+                "isError" to true, "message" to "权限不足拒绝写入 Bearer ${FakeYiMuMcpServer.SECRET}",
                 "remark" to payload, "account" to account, "shopName" to merchant,
             ).toString() else null }
             val adapter = YiMuAdapter { fake.config() }
-            val results = List(2) { adapter.syncBill(bill, LedgerSyncOptions()) { error("unexpected URI") } }
-            assertTrue(results.all { !it.success && !it.needsReview })
+            val results = List(2) { adapter.syncBill(bill, LedgerSyncOptions(skipDuplicateCheck = true)) { error("unexpected URI") } }
+            assertTrue(results.all { !it.success && it.reason.isNotBlank() })
             assertEquals(2, fake.calls.count { it.first == "add_bill" })
-            val metadata = db.mcpWriteAuditDao().unresolved()
+            val metadata = db.mcpWriteAuditDao().list()
             assertTrue(metadata.isEmpty())
             val error = runCatching { McpJsonRpc.toolFailure(args("isError" to true,
-                "message" to "已手动修改拒绝撤销 Bearer ${FakeYiMuMcpServer.SECRET} $payload"), writing = true)
+                "message" to "权限不足拒绝写入 Bearer ${FakeYiMuMcpServer.SECRET} $payload"), writing = true)
             }.exceptionOrNull() as McpException
             assertEquals(McpException.Kind.TOOL, error.kind)
             assertEquals(McpException.ToolFailure.OTHER, error.toolFailure)
@@ -269,7 +239,6 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
             fun encode(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
             for (value in listOf(secret, gson.toJson(secret), encode(secret), encode(encode(secret)))) {
                 assertEquals("***", client.redact(value))
-                assertEquals("""{"detail":"***"}""", client.auditJson(args("detail" to value)))
             }
             val safe = "进度 80% + W-42"
             assertEquals(safe, client.redact(safe))

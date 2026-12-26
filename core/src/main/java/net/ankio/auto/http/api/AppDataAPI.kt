@@ -20,6 +20,8 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.AppDataModel
 
 object AppDataAPI {
+    suspend fun get(id: Long): AppDataModel? = coreCall(null) { Db.get().dataDao().byId(id) }
+
     suspend fun list(
         app: String, type: String, match: Boolean?, page: Int, limit: Int, search: String
     ): List<AppDataModel> = coreCall(emptyList()) {

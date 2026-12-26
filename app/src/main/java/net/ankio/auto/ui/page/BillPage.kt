@@ -16,9 +16,6 @@
 package net.ankio.auto.ui.page
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -38,11 +35,9 @@ import net.ankio.auto.utils.PrefManager
 /** 账单列表（底部 Tab）—— nav_graph 宿主；编辑/合并账单/月份选择仍用旧弹窗 */
 class BillPage : ComposePage() {
     private var vm: BillViewModel? = null
-    private var showAudit by mutableStateOf(false)
 
     override fun onResume() {
         super.onResume()
-        showAudit = PrefManager.usesYiMuLedger()
         vm?.reload()
     }
 
@@ -51,7 +46,7 @@ class BillPage : ComposePage() {
         val viewModel = viewModel<BillViewModel>(factory = viewModelFactory {
             initializer {
                 BillViewModel(BillRepository.Default, confirmDelete = { PrefManager.confirmDeleteBill },
-                    onDeleteFailure = ToastUtils::error)
+                    onError = ToastUtils::error)
             }
         }).also { if (vm == null) { vm = it } }
         BillScreen(
@@ -71,7 +66,9 @@ class BillPage : ComposePage() {
                     .show()
             },
             onSync = { BillTool.syncBills { viewModel.reload() } },
-            onMcpAudit = if (showAudit) ({ appNav().navigate(R.id.mcpAuditPage) }) else null,
+            onBuffer = { appNav().navigate(R.id.billBufferPage) },
+            onReview = { appNav().navigate(R.id.billBufferPage, BillBufferPage.pendingArgs()) },
+            onEditPending = { editPendingBill(it) { viewModel.reload() } },
         )
     }
 }

@@ -20,10 +20,10 @@ class McpException(
     val ioFailure: IoFailure? = null,
     val toolFailure: ToolFailure = ToolFailure.OTHER,
     // 只有明确没有开始业务写入时，才可换通道重试。
-    val safeToFallback: Boolean = kind == Kind.AUTH && httpCode == null ||
+    val safeToFallback: Boolean = kind == Kind.AUTH && code == null && httpCode == null ||
         (kind == Kind.CONNECTION && ioFailure in setOf(IoFailure.CONNECT_TIMEOUT, IoFailure.CONNECTION_REFUSED)),
 ) : Exception(message) {
-    enum class Kind { CONNECTION, AUTH, PROTOCOL, TOOL, AUDIT }
+    enum class Kind { CONNECTION, AUTH, PROTOCOL, TOOL }
     enum class ToolFailure(internal val message: String) {
         NOT_FOUND("一木中找不到该账单，请在一木中核对"),
         MODIFIED("账单已在一木中手动修改，请在一木中核对"),
@@ -42,8 +42,6 @@ class McpException(
         (code?.let { " code=$it" } ?: "") + (httpCode?.let { " httpCode=$it" } ?: "")
 
     val unavailable get() = kind == Kind.CONNECTION || kind == Kind.AUTH
-    internal val uncertainWrite get() = !safeToFallback && kind != Kind.AUTH &&
-        (kind != Kind.TOOL || toolFailure == ToolFailure.TARGET_MISMATCH)
 }
 
 internal fun invalidResponse(): Nothing =
@@ -98,7 +96,7 @@ object McpJsonRpc {
     internal fun fieldKey(key: String) = key.replace("_", "").replace("-", "").lowercase()
     private val rejected = setOf("error", "failed", "failure", "rejected", "refused", "denied", "conflict", "not_found", "not found")
     internal val completed = setOf("ok", "success", "successful", "succeeded", "done", "completed", "applied",
-        "created", "saved", "added", "updated", "deleted", "undone")
+        "created", "saved", "added", "updated", "deleted")
 
     internal fun isRejected(obj: JsonObject) = obj.entrySet().any { (name, value) ->
         when (fieldKey(name)) {
@@ -160,10 +158,10 @@ object McpJsonRpc {
         throw McpException(McpException.Kind.TOOL, kind.message, code, toolFailure = kind)
     }
 
-    // 缺失判定会触发删除本地数据，因此只接受完整的肯定句。不能从任意描述、依赖或缓存错误中截词。
+    // 缺失判定会触发清理镜像和关联，因此只接受完整的肯定句。不能从任意描述、依赖或缓存错误中截词。
     private val spaces = Regex("""\s+""")
     private const val BILL = """(?:(?:该笔?|这笔|对应的?|指定的?|目标|当前|原始?)?账单|原单)"""
-    private const val OPERATION = """(?:删除|编辑|修改|更新|撤销)"""
+    private const val OPERATION = """(?:删除|编辑|修改|更新)"""
     private val missingChinese = Regex(
         """(?:(?:无法$OPERATION|${OPERATION}失败|操作失败|错误)\s*[:：，,]\s*)?""" +
             """(?:$BILL\s*(?:id|编号)?\s*(?:不存在|已(?:经)?(?:被)?(?:手动|人工)?删除)|""" +
@@ -171,13 +169,13 @@ object McpJsonRpc {
     )
     private const val SUBJECT = """(?:(?:the|this) )?(?:(?:original|target|requested|specified) )?(?:bill|transaction)"""
     private val missingEnglish = Regex(
-        """(?:(?:(?:update|delete|undo) failed|error):\s*)?""" +
+        """(?:(?:(?:update|delete) failed|error):\s*)?""" +
             """(?:$SUBJECT(?: id)? (?:not found|does not exist|no longer exists|""" +
             """(?:(?:has (?:already )?been|was|is) )?(?:already )?(?:manually )?deleted)|""" +
             """(?:no such|cannot find|could not find) $SUBJECT)"""
     )
     private val modifiedBill = Regex(
-        """(?:(?:${BILL}已(?:经)?(?:被)?(?:手动|人工)?|已(?:经)?(?:被)?(?:手动|人工))(?:修改|编辑|变更)(?:[，,]\s*(?:无法|拒绝)撤销)?|""" +
+        """(?:(?:${BILL}已(?:经)?(?:被)?(?:手动|人工)?|已(?:经)?(?:被)?(?:手动|人工))(?:修改|编辑|变更)|""" +
             """$SUBJECT (?:(?:has been|was|is) )?(?:manually )?(?:modified|changed|edited))"""
     )
 

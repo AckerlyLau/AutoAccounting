@@ -1,7 +1,9 @@
 package org.ezbook.server.db
 
 import kotlinx.coroutines.runBlocking
+import net.ankio.auto.http.api.AppDataAPI
 import net.ankio.auto.http.api.BillAPI
+import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
@@ -20,7 +22,7 @@ class BillCacheCleanerTest : CoreTestBase() {
 
     private suspend fun confirm(localId: Long) {
         db.mcpWriteAuditDao().insert(McpWriteAuditModel(
-            localBillId = localId, action = "add_bill", remoteBillId = "B$localId", writeLogId = "W$localId"
+            localBillId = localId, action = "add_bill", remoteBillId = "B$localId"
         ))
     }
 
@@ -28,17 +30,42 @@ class BillCacheCleanerTest : CoreTestBase() {
         for (days in listOf(30, 7)) {
             db.billInfoDao().clear()
             val parent = add(cutoff(days) - 1)
-            val child = add(now, parent = parent)
+            val child = add(cutoff(days) - 1, parent = parent)
+            val mixedAge = add()
+            val recentChild = add(cutoff(days), parent = mixedAge)
             val boundary = add(cutoff(days))
             val olderChild = add(parent = boundary)
             val newer = add(cutoff(days) + 1)
-            listOf(parent, boundary, newer).forEach { confirm(it) }
+            listOf(parent, mixedAge, boundary, newer).forEach { confirm(it) }
             val counts = BillCacheCleaner.pruneIfNeeded(true, days, now)
             assertEquals(2, counts.synced)
             assertNull(BillAPI.get(parent))
             assertNull(BillAPI.get(child))
-            for (id in listOf(boundary, olderChild, newer)) assertNotNull(BillAPI.get(id))
+            for (id in listOf(boundary, olderChild, newer, mixedAge, recentChild)) assertNotNull(BillAPI.get(id))
         }
+    }
+
+    @Test fun switchingToMcpHidesExpiredLocalOriginalsWithoutDeletingThem() = runBlocking<Unit> {
+        val local = add(cutoff(31))
+        val parent = add()
+        val child = add(parent = parent)
+        confirm(child) // 子单有关联不能证明父单已有远端正本。
+        val detached = add()
+        val links = db.mcpWriteAuditDao()
+        links.insert(McpWriteAuditModel(localBillId = detached, remoteBillId = "gone", undone = true))
+        links.insert(McpWriteAuditModel(localBillId = detached, remoteBillId = "", writeLogId = "old"))
+        links.insert(McpWriteAuditModel(localBillId = detached, remoteBillId = "removed", action = "delete_bill"))
+        for (days in listOf(30, 7)) {
+            assertEquals(0, BillCacheCleaner.pruneIfNeeded(true, days, now).synced)
+            assertTrue(BillAPI.bufferBills(cutoff(days)).isEmpty())
+            for (id in listOf(local, parent, child, detached)) assertNotNull(BillAPI.get(id))
+        }
+        confirm(parent)
+        assertEquals(2, BillCacheCleaner.pruneIfNeeded(true, 7, now).synced)
+        assertNull(BillAPI.get(parent))
+        assertNull(BillAPI.get(child))
+        assertNotNull(BillAPI.get(local))
+        assertNotNull(BillAPI.get(detached))
     }
 
     @Test fun neverBreakGroupsWithOutstandingWorkOnEitherSide() = runBlocking<Unit> {
@@ -48,10 +75,10 @@ class BillCacheCleanerTest : CoreTestBase() {
             val synced = add()
             keep += listOf(pending, add(parent = pending), synced, add(state = state, parent = synced))
         }
-        for (action in listOf("add_bill", "add_bills", "add_transfer")) {
+        for (failParent in listOf(true, false)) {
             val parent = add()
             val child = add(parent = parent)
-            db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = child, action = action, writeLogId = action))
+            BillAPI.setSyncError(if (failParent) parent else child, "离线")
             keep += listOf(parent, child)
         }
         for (status in listOf("applied", "failed", "confirmed")) {
@@ -98,7 +125,7 @@ class BillCacheCleanerTest : CoreTestBase() {
         assertEquals(setOf("edge", "pending", "conflict", "income", "target"), rows.list().map { it.remoteId }.toSet())
     }
 
-    @Test fun disabledMcpRetainsLocalYearAndInvalidDaysUseThirty() = runBlocking<Unit> {
+    @Test fun disabledMcpRetainsHistoryAndInvalidDaysUseThirty() = runBlocking<Unit> {
         val boundary = add(cutoff(365))
         val thirty = add(cutoff(30))
         val month = add(cutoff(31))
@@ -115,7 +142,7 @@ class BillCacheCleanerTest : CoreTestBase() {
         assertNotNull(BillAPI.get(thirty))
     }
 
-    @Test fun parentReceiptCompletesMergedGroupAndOrphanDeletionKeepsRealChildren() = runBlocking<Unit> {
+    @Test fun confirmSyncCompletesMergedGroupAndOrphanDeletionKeepsRealChildren() = runBlocking<Unit> {
         val parent = add(state = BillState.Edited)
         val child = add(state = BillState.Wait2Edit, parent = parent)
         val orphan = add(parent = 999)
@@ -156,56 +183,163 @@ class BillCacheCleanerTest : CoreTestBase() {
         assertNotNull(matches.byId(fresh))
         assertNotNull(BillAPI.get(pending))
     }
-    @Test fun localAndUriOriginalsRemainEvenWhenMcpTurnsOn() = runBlocking<Unit> {
-        val original = add()
-        val child = add(parent = original)
-        val guard = listOf(
-            McpWriteAuditModel(writeLogId = "W1", remoteBillId = "B1", undone = true),
-            McpWriteAuditModel(writeLogId = "local-review:pending", remoteBillId = "B2"),
-            McpWriteAuditModel(writeLogId = "", remoteBillId = "B3"),
-            McpWriteAuditModel(writeLogId = "W4", remoteBillId = ""),
-            McpWriteAuditModel(writeLogId = "W5", remoteBillId = "B5", action = "delete_bill")
-        ).map { row ->
-            val id = add()
-            db.mcpWriteAuditDao().insert(row.copy(action = row.action.ifBlank { "add_bill" }, localBillId = id))
-            id
+
+    @Test fun pendingReviewsPreserveTheEntireGroupThroughPatchOrLink() = runBlocking<Unit> {
+        val external = db.externalBillDao()
+        val protected = mutableListOf<Long>()
+        for (state in listOf("pending", "duplicate_suspected")) {
+            val parent = add()
+            val child = add(parent = parent)
+            val linked = add()
+            val linkedChild = add(parent = linked)
+            confirm(parent)
+            confirm(linked)
+            confirm(linkedChild)
+            external.insert(ExternalBillModel(
+                source = "yimu_mcp", remoteId = "B$linkedChild", time = cutoff(365), reviewState = state,
+                suggestedPatchJson = """{"localBillId": $child}""",
+            ))
+            protected += listOf(parent, child, linked, linkedChild)
         }
-        val pending = add()
-        confirm(pending)
-        db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = pending, action = "update_bill",
-            writeLogId = "local-review:edit", remoteBillId = "B$pending"))
-        for (enabled in listOf(false, true)) {
-            assertEquals(0, BillCacheCleaner.pruneIfNeeded(enabled, 7, now).synced)
-            (guard + listOf(original, child, pending)).forEach { assertNotNull(BillAPI.get(it)) }
-        }
+        val other = add()
+        val resolved = add()
+        confirm(other)
+        confirm(resolved)
+        external.insert(ExternalBillModel(
+            source = "yimu_mcp", remoteId = "resolved", time = cutoff(20), reviewState = "applied",
+            suggestedPatchJson = """{"localBillId": $resolved}""",
+        ))
+        assertEquals(2, BillCacheCleaner.pruneIfNeeded(true, 7, now).synced)
+        assertNull(BillAPI.get(other))
+        assertNull(BillAPI.get(resolved))
+        protected.forEach { assertNotNull(BillAPI.get(it)) }
+        for (row in external.pending()) external.update(row.copy(reviewState = "ignored"))
+        val counts = BillCacheCleaner.pruneIfNeeded(true, 7, now)
+        assertEquals(protected.size, counts.synced)
+        assertEquals(2, counts.external)
     }
 
-    @Test fun boundLinksExcludeIsolatedConnectionsAndUnfinishedUpdates() = runBlocking<Unit> {
-        val first = add()
-        val second = add()
-        val third = add()
-        val audit = db.mcpWriteAuditDao()
-        val current = "bind:0123456789abcdef"
-        db.settingDao().set("yimu_active_binding", current)
-        val row = McpWriteAuditModel(localBillId = first, action = "add_bill", remoteBillId = "r",
-            summary = "$current|", writeLogId = "w1")
-        audit.insert(row)
-        audit.insert(row.copy(localBillId = second, writeLogId = "w2", summary = "bind:fedcba9876543210|"))
-        val pending = audit.insert(row.copy(action = "update_bill", writeLogId = "local-review:pending"))
-        val unconfirmed = audit.insert(row.copy(localBillId = third, remoteBillId = "", writeLogId = "local-review:add"))
-        assertEquals(2, audit.unresolved().size)
-        assertEquals("w1", audit.contexts(listOf("r")).single().writeLogId)
-        assertEquals(setOf(first, third), audit.ledgerLinks(listOf(first, second, third), listOf("r")).map { it.localBillId }.toSet())
-        assertTrue(audit.wasAdded("r"))
-        assertEquals(0, BillCacheCleaner.pruneIfNeeded(true, 7, now).synced)
-        assertEquals(1, audit.deleteIntent(pending))
-        assertEquals(1, audit.closeAudit(unconfirmed))
+    @Test fun cleanupKeepsAllBillSourcesAndOpenReviewSourcesBeyondTwoThousand() = runBlocking<Unit> {
+        val data = db.dataDao()
+        suspend fun source() = data.insert(AppDataModel().apply { image = "ocr" })
+        val unused = source()
+        val parent = add()
+        val child = add(parent = parent)
+        val referenced = mutableListOf<Long>()
+        for (id in listOf(parent, child)) {
+            val sourceId = source()
+            db.billInfoDao().update(BillAPI.get(id)!!.copy(appDataId = sourceId))
+            referenced += sourceId
+        }
+        for (state in listOf("pending", "duplicate_suspected")) {
+            val sourceId = source()
+            db.externalBillDao().insert(ExternalBillModel(
+                source = "yimu_mcp", remoteId = state, reviewState = state,
+                suggestedPatchJson = """{"appDataId": $sourceId}""",
+            ))
+            referenced += sourceId
+        }
+        // 旧行没有 patch 或 appDataId，也不应中断其他记录的清理。
+        for (patch in listOf("", "{}", "invalid")) {
+            db.externalBillDao().insert(ExternalBillModel(
+                source = "yimu_mcp", remoteId = "old$patch", reviewState = "pending", suggestedPatchJson = patch,
+            ))
+        }
+        db.openHelper.writableDatabase.execSQL("""
+            WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<2000)
+            INSERT INTO AppDataModel(data,type,app,time,`match`,rule,issue,version,image)
+            SELECT '', 'DATA', 'demo', n, 0, '', 0, '', '' FROM ids
+        """)
+        AppDataAPI.clearOld()
+        assertNull(AppDataAPI.get(unused))
+        for (id in referenced) assertEquals("ocr", AppDataAPI.get(id)?.image)
+        assertEquals(2000 + referenced.size, data.load(2100, 0, "", null, null, null).size)
+    }
+
+    @Test fun bufferReviewsKeepOnlyOpenAndRecentResolvedMcpRows() = runBlocking<Unit> {
+        val dao = db.externalBillDao()
+        suspend fun insert(id: String, state: String, age: Int, source: String = "yimu_mcp") =
+            dao.insert(ExternalBillModel(source = source, remoteId = id, time = cutoff(age), reviewState = state))
+        insert("old", "pending", 400)
+        insert("duplicate", "duplicate_suspected", 400)
+        insert("edge", "applied", 30)
+        insert("recent", "ignored", 2)
+        insert("settled", "applied", 31)
+        insert("ordinary", "none", 1)
+        insert("other", "pending", 1, source = "other")
+        assertEquals(listOf("recent", "edge", "duplicate", "old"), dao.bufferReviews(cutoff(30)).map { it.remoteId })
+    }
+
+    @Test fun linksUseRemoteAndLocalIdsEvenWithoutWriteLogsOrCachedBill() = runBlocking<Unit> {
+        val id = add()
+        val links = db.mcpWriteAuditDao()
+        val row = McpWriteAuditModel(localBillId = id, remoteBillId = "r")
+        links.insert(row)
+        links.insert(row.copy(action = "update_bill"))
+        links.insert(row.copy(localBillId = 0, remoteBillId = "noLocal"))
+        links.insert(row.copy(remoteBillId = " "))
+        links.insert(row.copy(undone = true, remoteBillId = "gone"))
+        links.insert(row.copy(action = "delete_bill", remoteBillId = "deleted"))
+        assertEquals(id, links.contexts(listOf("r")).single().local.id)
+        assertEquals("r", links.ledgerLinks(listOf(id), emptyList()).single().remoteBillId)
+        assertTrue(links.wasAdded("r"))
+        assertFalse(links.wasAdded("noLocal"))
         assertEquals(1, BillCacheCleaner.pruneIfNeeded(true, 7, now).synced)
-        assertNotNull(BillAPI.get(second))
-        assertTrue(audit.isolateActive() > 0)
-        assertFalse(audit.wasAdded("r"))
-        assertTrue(audit.ledgerLinks(listOf(second), listOf("r")).isEmpty())
-        assertEquals(2, audit.activeForRemote("r").size)
-        assertTrue(audit.activeForBill(second).isNotEmpty())
+        assertTrue(links.contexts(listOf("r")).isEmpty())
+        assertEquals(id, links.ledgerLinks(emptyList(), listOf("r")).single().localBillId)
+        assertEquals(2, links.deleteForRemote("r"))
+        assertFalse(links.wasAdded("r"))
+        assertTrue(links.activeForBill(id).isEmpty())
+        val next = add()
+        links.insert(row.copy(localBillId = next))
+        assertEquals(1, links.deleteForBill(next))
+        assertTrue(links.activeForRemote("r").isEmpty())
+    }
+
+    @Test fun expiredMirrorsFollowFailedAndUncommittedGroupsInBothDirections() = runBlocking<Unit> {
+        val dao = db.externalBillDao()
+        suspend fun link(local: Long, remote: String) {
+            db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = local, remoteBillId = remote))
+            dao.insert(ExternalBillModel(source = "yimu_mcp", remoteId = remote, time = cutoff(200)))
+        }
+        val parents = mutableListOf<Long>()
+        for (state in BillState.entries) {
+            val parent = add(state = state)
+            confirm(parent)
+            link(add(parent = parent), "child-$state")
+            if (state == BillState.Synced) BillAPI.setSyncError(parent, "超时")
+            val other = add()
+            val child = add(state = state, parent = other)
+            link(other, "parent-$state")
+            if (state == BillState.Synced) BillAPI.setSyncError(child, "离线")
+            parents += listOf(parent, other)
+        }
+        link(add(), "settled")
+        val first = BillCacheCleaner.pruneIfNeeded(true, 7, now)
+        assertEquals(1, first.external)
+        assertNull(dao.find("yimu_mcp", "settled"))
+        assertEquals(6, dao.count())
+        parents.forEach { BillAPI.status(it, true) }
+        val next = BillCacheCleaner.pruneIfNeeded(true, 7, now)
+        assertEquals(12, next.synced)
+        assertEquals(6, next.external)
+        assertEquals(0, dao.count())
+    }
+
+    @Test fun pendingRefundDraftKeepsOriginalButHistoricalSourcesStayOutOfMcpQueries() = runBlocking<Unit> {
+        val dao = db.externalBillDao()
+        val draft = add(state = BillState.Edited)
+        val original = add()
+        confirm(original)
+        val remote = "B$original"
+        db.refundMatchDao().insert(RefundMatchModel(localBillId = draft, targetRemoteId = remote, status = "suggested"))
+        val target = ExternalBillModel(source = "yimu_mcp", remoteId = remote, time = cutoff(200))
+        dao.insert(target)
+        dao.insert(target.copy(source = "legacy", remoteId = "legacy", time = now))
+        assertEquals(0, BillCacheCleaner.pruneIfNeeded(true, 7, now).external)
+        assertNotNull(BillAPI.get(original))
+        assertEquals(listOf(remote), dao.ledgerRange(0, now).map { it.remoteId })
+        assertEquals(listOf(remote), dao.cachedIds(listOf("legacy", remote)))
+        assertEquals(2, dao.count())
     }
 }

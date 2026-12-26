@@ -2,7 +2,6 @@ package org.ezbook.server.ledger.yimu
 
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.ui.models.OrderGroup
@@ -19,17 +18,12 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 
-/** 本地快照仅供版本校验，展示值来自一木，不能直接用于和旧缓存比较。 */
+/** 仅远端主键可用于编辑。localBillId 只用于检索识别来源，展示 ID 始终为负。 */
 data class RemoteBillRef(
     val remoteId: String,
     val initialTags: List<String>,
-    val remoteOnly: Boolean,
-    val localSnapshot: BillInfoModel? = null,
-    val writeLogId: String? = null,
+    val localBillId: Long = 0L,
     val type: String = "",
-    internal val remoteSnapshot: ExternalBillModel? = null,
-    internal val binding: String = "",
-    internal val mirrorAtRead: ExternalBillModel? = null,
 )
 
 data class LedgerBillView(
@@ -39,10 +33,10 @@ data class LedgerBillView(
     val degraded: Boolean = false,
 )
 
-/** 一木在线时本地只提供识别上下文和未完成队列。查看账单不入库，避免跳过新单复核。 */
-class YiMuLedgerReader private constructor(private val connection: () -> YiMuMcpClient) {
-    constructor(client: YiMuMcpClient) : this({ client })
-    constructor(config: YiMuMcpConfig) : this({ YiMuConnection.client(config) })
+/** 双向模式只展示一木账本。账单缓冲区由宿主独立查询，不覆盖或混入远端记录。 */
+class YiMuLedgerReader private constructor(private val enabled: Boolean, private val connection: () -> YiMuMcpClient) {
+    constructor(client: YiMuMcpClient) : this(true, { client })
+    constructor(config: YiMuMcpConfig) : this(config.enabled, { YiMuConnection.client(config) })
 
     suspend fun listGrouped(
         states: List<String> = emptyList(), year: Int? = null, month: Int? = null, keyword: String = "",
@@ -55,14 +49,14 @@ class YiMuLedgerReader private constructor(private val connection: () -> YiMuMcp
     ): LedgerBillView = withContext(Dispatchers.IO) {
         val filter = states.flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }
             .ifEmpty { BillState.entries.map { it.name } }
-        suspend fun local(degraded: Boolean): LedgerBillView {
+        if (!enabled) {
             val groups = BillAPI.listGrouped(filter.toMutableList(), year, month)
-            return LedgerBillView(groups.mapNotNull { group ->
+            return@withContext LedgerBillView(groups.mapNotNull { group ->
                 val bills = group.bills.filter { it.matches(keyword) }
                 if (bills.isEmpty()) null else group.copy(bills = bills)
-            }, degraded = degraded)
+            })
         }
-        if (BillState.Synced.name !in filter) return@withContext local(false)
+        if (BillState.Synced.name !in filter) return@withContext LedgerBillView(emptyList(), fromRemote = true)
         val period = if (year != null && month != null) YearMonth.of(year, month) else null
         val today = LocalDate.now()
         val start = period?.atDay(1) ?: today.minusDays(89)
@@ -70,79 +64,66 @@ class YiMuLedgerReader private constructor(private val connection: () -> YiMuMcp
         // 关键词必须在附着商户、商品等本地字段后统一过滤。
         val query = if (period != null) BillQuery(month = period, includeExcluded = true)
         else BillQuery(startDate = start, endDate = end, includeExcluded = true, limit = if (recent) 5 else 500)
+        val from = start.startMillis()
+        val until = end.plusDays(1).startMillis() - 1
         runCatchingExceptCancel {
             YiMuSyncBatch.run {
-                val rows = if (recent) connection().queryBills(query).bills else connection().queryAllBills(query)
-                if (rows.any { it.remoteId.isBlank() || it.time <= 0 || it.type.isBlank() || !it.money.isFinite() }) invalidResponse()
-                combine(rows.filter { localDate(it.time) in start..end }.distinctBy { it.remoteId }, filter, period, keyword)
+                val started = System.currentTimeMillis()
+                val incoming = if (recent) connection().queryBills(query).bills else connection().queryAllBills(query)
+                if (incoming.any { it.remoteId.isBlank() || it.time <= 0 || it.type.isBlank() || !it.money.isFinite() }) invalidResponse()
+                val rows = incoming.filter { it.time in from..until }.distinctBy { it.remoteId }
+                refresh(rows, from, until, complete = !recent, started)
+                project(rows, keyword, recent, degraded = false)
             }
         }.getOrElse {
             warn("list", it)
-            val links = mutableMapOf<Long, RemoteBillRef>()
-            val bills = Db.get().offlineRows(start.startMillis(), end.plusDays(1).startMillis() - 1).mapNotNull { cached ->
-                val row = cached.row
-                val context = cached.context
-                val bill = if (row.source.isBlank() && (cached.adjustmentTarget.isEmpty() || cached.missingRate) ||
-                    context != null && context.state != BillState.Synced) {
-                    context ?: return@mapNotNull null
-                } else {
-                    // 缓存不提供发包所需的原始在线指纹。绝不将纯镜像当作本地可插入的新行。
-                    val tags = row.tags()
-                    row.display(context, tags).also {
-                        if (row.source.isNotBlank() || row.remoteId.isNotBlank()) {
-                            links[it.id] = RemoteBillRef(row.remoteId, tags, context == null, context, type = row.type)
-                        }
-                    }
-                }
-                bill.takeIf { it.state.name in filter && it.matches(keyword) }
-            }
-            LedgerBillView(bills.groupBy { localDate(it.time).toString() }
-                .map { (date, list) -> OrderGroup(date, list) }, links, degraded = true)
+            project(Db.get().remoteRows(from, until).map { it.row }, keyword, recent, degraded = true)
         }
     }
 
-    private suspend fun combine(
-        rows: List<ExternalBillModel>, filter: List<String>, period: YearMonth?, keyword: String,
-    ): LedgerBillView {
+    /** 只有完整未过滤的窗口才可裁剪。history 来源给哨兵保留首次分类和查重的机会。 */
+    private suspend fun refresh(rows: List<ExternalBillModel>, start: Long, end: Long, complete: Boolean, started: Long) {
         val db = Db.get()
-        val (contexts, pending, mirrors) = ledgerMutation.withLock {
-            if (rows.any { YiMuSyncBatch.stale(it.remoteId) }) invalidResponse()
-            db.withTransaction {
-                val active = LedgerBinding.current()
-                if (active != null && active != connection().binding) LedgerBinding.blocked()
-                val ids = rows.map { it.remoteId }.chunked(500)
-                val linked = if (active == null) emptyMap() else ids.flatMap { db.mcpWriteAuditDao().contexts(it) }
-                    .distinctBy { it.local.id }.distinctBy { it.remoteBillId }.associateBy { it.remoteBillId }
-                val queue = if (filter.none { it == "Edited" || it == "Wait2Edit" }) emptyList()
-                else db.billInfoDao().pendingBetween(
-                    period?.atDay(1)?.startMillis() ?: 0L,
-                    period?.plusMonths(1)?.atDay(1)?.startMillis() ?: Long.MAX_VALUE,
-                ).filter { it.state.name in filter }
-                val mirrors = if (active == null) emptyMap() else ids.flatMap { db.externalBillDao().findRemote(it) }
-                    .associateBy { it.remoteId }
-                Triple(linked, queue, mirrors)
+        db.withTransaction {
+            val dao = db.externalBillDao()
+            val ids = rows.mapTo(hashSetOf()) { it.remoteId }
+            val old = ids.chunked(400).flatMap { dao.findRemote(it) }.associateBy { it.remoteId }
+            for (row in rows) {
+                if (YiMuSyncBatch.stale(row.remoteId)) invalidResponse()
+                row.mergeRemote(old[row.remoteId], started)?.let { dao.upsert(it) }
+            }
+            if (!complete) return@withTransaction
+            for (cached in dao.ledgerRange(start, end)) {
+                if (cached.remoteId in ids || cached.reviewState in setOf("pending", "duplicate_suspected") ||
+                    cached.syncedAt > started || YiMuSyncBatch.stale(cached.remoteId) ||
+                    db.refundMatchDao().hasUnfinishedRefund(cached.remoteId)) continue
+                dao.delete(cached.source, cached.remoteId)
             }
         }
+    }
+
+    private suspend fun project(
+        rows: List<ExternalBillModel>, keyword: String, recent: Boolean, degraded: Boolean,
+    ): LedgerBillView {
         val links = mutableMapOf<Long, RemoteBillRef>()
-        val bills = pending.filterTo(mutableListOf()) { it.matches(keyword) }
-        for (row in rows) {
-            val context = contexts[row.remoteId]
-            val original = context?.local
-            // 本地编辑可能已经改到另一个月或不再匹配关键词，仍须压住旧的远端版本。
-            if (original != null && original.state != BillState.Synced && original.state.name in filter) continue
-            val tags = row.tagNames()
-            val display = row.display(original, tags)
-            if (!display.matches(keyword)) continue
-            links[display.id] = RemoteBillRef(row.remoteId, tags, original == null, original,
-                context?.writeLogId, row.type, row, connection().binding, mirrors[row.remoteId])
-            bills.add(display)
+        val visible = rows.sortedByDescending { it.time }.let { if (recent) it.take(5) else it }
+        val contexts = visible.map { it.remoteId }.chunked(400)
+            .flatMap { Db.get().mcpWriteAuditDao().contexts(it) }.distinctBy { it.remoteBillId }
+            .associate { it.remoteBillId to it.local }
+        val bills = visible.mapNotNull { row ->
+            val local = contexts[row.remoteId]
+            val tags = row.tags()
+            val display = row.display(local, tags)
+            if (!display.matches(keyword)) return@mapNotNull null
+            links[display.id] = RemoteBillRef(row.remoteId, tags, local?.id ?: 0L, row.type)
+            display
         }
-        val groups = bills.sortedByDescending { it.time }.groupBy { localDate(it.time).toString() }
-            .map { (date, list) -> OrderGroup(date, list) }
-        return LedgerBillView(groups, links, fromRemote = true)
+        val groups = bills.groupBy { localDate(it.time).toString() }.map { (date, list) -> OrderGroup(date, list) }
+        return LedgerBillView(groups, links, fromRemote = !degraded, degraded = degraded)
     }
 
     suspend fun monthlyStats(year: Int, month: Int): Map<String, Double> = withContext(Dispatchers.IO) {
+        if (!enabled) return@withContext BillAPI.getMonthlyStats(year, month).orEmpty()
         runCatchingExceptCancel {
             val period = YearMonth.of(year, month)
             val summary = connection().getOverview(Period(period.atDay(1), period.atEndOfMonth()))
@@ -151,7 +132,7 @@ class YiMuLedgerReader private constructor(private val connection: () -> YiMuMcp
         }.getOrElse {
             warn("overview", it)
             val period = YearMonth.of(year, month)
-            CacheTotals(Db.get().offlineRows(period.atDay(1).startMillis(), period.plusMonths(1).atDay(1).startMillis() - 1)).monthly()
+            CacheTotals(Db.get().remoteRows(period.atDay(1).startMillis(), period.plusMonths(1).atDay(1).startMillis() - 1)).monthly()
         }
     }
 
@@ -168,7 +149,7 @@ class YiMuLedgerReader private constructor(private val connection: () -> YiMuMcp
 
     private fun ExternalBillModel.display(local: BillInfoModel?, tags: List<String>) = BillInfoModel(
         // String.hashCode 容易让 Aa 和 BB 等不同编号共用展示 ID。
-        id = local?.id ?: -1L - fingerprint(remoteId).take(15).toLong(16),
+        id = -1L - fingerprint(remoteId).take(15).toLong(16),
         type = when (type) {
             "expense" -> BillType.Expend
             "income" -> BillType.Income

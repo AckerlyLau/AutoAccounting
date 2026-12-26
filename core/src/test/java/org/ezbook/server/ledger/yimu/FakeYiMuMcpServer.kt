@@ -19,7 +19,7 @@ internal class FakeYiMuMcpServer : Closeable {
             "query_bills", "query_account_flow", "list_debts", "list_reimbursements", "list_investments",
             "query_investment_records", "get_overview", "get_category_stats", "get_time_stats", "get_tag_stats",
             "get_budget", "compare_periods", "get_upcoming", "add_bill", "add_bills", "add_transfer", "update_bill",
-            "set_bill_tags", "delete_bill", "list_write_log", "undo_write",
+            "set_bill_tags", "delete_bill",
         )
     }
 
@@ -34,7 +34,6 @@ internal class FakeYiMuMcpServer : Closeable {
     // 旧退款夹具可分别指定权威原单和下一次写入的回执，不让回读提前消费写入故障。
     @Volatile var refundOrigin: ExternalBillModel? = null
     var nextToolResponse: String? = null
-    var rejectUndo = false
     var brokenCatalog = false
     var redirect = false
     var failWrite = false
@@ -70,15 +69,15 @@ internal class FakeYiMuMcpServer : Closeable {
                         val name = params["name"].asString
                         val arguments = params.getAsJsonObject("arguments")
                         calls.add(name to arguments)
-                        val error = (rejectUndo && name == "undo_write") || (brokenCatalog && name == "list_tags") ||
+                        val error = (brokenCatalog && name == "list_tags") ||
                             (failWrite && name == "add_bill")
                         val original = refundOrigin?.takeIf {
                             name == "query_bills" && arguments["ids"]?.asJsonArray?.singleOrNull()?.asString == it.remoteId
                         }
                         val data = when {
                             original != null -> original.queryResponse()
-                            error -> args("message" to if (name == "undo_write") "账单已手动修改，拒绝撤销" else "拒绝写入",
-                                "remark" to "已手动修改拒绝撤销 Bearer $SECRET").toString()
+                            error -> args("message" to "拒绝写入",
+                                "remark" to "账单被拒绝 Bearer $SECRET").toString()
                             else -> nextToolResponse?.also { nextToolResponse = null } ?: respond?.invoke(name, arguments)
                                 ?: response(name, arguments)
                         }
@@ -117,8 +116,6 @@ internal class FakeYiMuMcpServer : Closeable {
                     "time" to "2026-01-02 06:05", "tags" to listOf("早餐"), "is_excluded" to true)
             }, "truncated" to (end < 1021), "next_offset" to if (stallPage) offset else end).toString()
         }
-        "list_write_log" -> """{"logs":[{"write_log_id":"L1","action":"add_bill"}]}"""
-        "undo_write" -> """{"success":true}"""
         "get_overview" -> """{"expense":15,"income":18,"balance":3}"""
         "compare_periods" -> """{"current":{"expense":5},"previous":{"expense":10}}"""
         "get_budget" -> """{"total":200,"spent":27}"""
@@ -141,11 +138,6 @@ internal class FakeYiMuMcpServer : Closeable {
                 "after" to args("remark" to "Bearer $SECRET", "amount" to 15.6)).toString()
         }
     }
-}
-
-/** 导入已知来源的测试夹具。生产换绑必须使用已确认配置，不能按模拟账单编号反推。 */
-internal suspend fun YiMuMcpConfig.seedBinding() {
-    org.ezbook.server.db.Db.get().settingDao().set(LedgerBinding.KEY, bindingLabel())
 }
 
 internal fun ExternalBillModel.queryResponse() = args("bills" to listOf(args(

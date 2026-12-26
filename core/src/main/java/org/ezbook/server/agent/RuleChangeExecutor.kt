@@ -4,7 +4,6 @@ import kotlinx.coroutines.CancellationException
 
 import androidx.room.withTransaction
 import com.google.gson.JsonParser
-import kotlinx.coroutines.sync.withLock
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.RuleChangeAuditModel
@@ -12,7 +11,6 @@ import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.BillQuery
 import org.ezbook.server.ledger.yimu.YiMuConnection
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
-import org.ezbook.server.ledger.yimu.ledgerMutation
 
 /** 只由确认按钮调用。工具注册表没有对该执行器的引用。 */
 class RuleChangeExecutor(
@@ -48,7 +46,7 @@ class RuleChangeExecutor(
                 operationsJson = json.toJson(changes.map { JsonParser.parseString(it.input) }),
                 beforeJson = json.toJson(before), afterJson = json.toJson(after),
             )
-            AppliedChanges(db.ruleChangeAuditDao().insert(audit), preview.corrections, state.binding)
+            AppliedChanges(db.ruleChangeAuditDao().insert(audit), preview.corrections)
         }
     }
 
@@ -78,16 +76,15 @@ class RuleChangeExecutor(
         var processed = 0
         try {
             val client = YiMuConnection.client(config)
-            if (applied.binding != client.binding) return HistoryResult(0, applied)
             for (group in applied.corrections.chunked(50)) {
                 val bills = client.queryAllBills(BillQuery(ids = group.map { it.remoteId }, includeExcluded = true))
                 for (target in group) {
-                    ledgerMutation.withLock {
-                        val mirror = db.externalBillDao().byId(target.mirrorId) ?: return@withLock
-                        val remote = bills.singleOrNull { it.remoteId == target.remoteId } ?: return@withLock
+                    run {
+                        val mirror = db.externalBillDao().byId(target.mirrorId) ?: return@run
+                        val remote = bills.singleOrNull { it.remoteId == target.remoteId } ?: return@run
                         val now = System.currentTimeMillis()
                         if (target.time !in (now - 7 * DAY)..now || mirror.source != "yimu_mcp" ||
-                            !target.matches(mirror) || !target.matches(remote)) return@withLock
+                            !target.matches(mirror) || !target.matches(remote)) return@run
                         suspend fun contextCurrent(): Boolean {
                             val context = db.mcpWriteAuditDao().contexts(listOf(target.remoteId)).firstOrNull()?.local
                             return target.matchesContext(context)
@@ -102,8 +99,8 @@ class RuleChangeExecutor(
                             }.correctCategory(mirror, target.category)
                             updated++
                         } catch (e: McpException) {
-                            // 仅跳过本地写前校验已经淘汰的候选，真正的审计异常或远端失败仍须报告。
-                            if (!stale || e.kind != McpException.Kind.AUDIT) throw e
+                            // 仅跳过本地写前校验已经淘汰的候选，远端失败仍须报告。
+                            if (!stale) throw e
                         }
                     }
                     processed++
@@ -114,7 +111,7 @@ class RuleChangeExecutor(
         } catch (_: Exception) {
             // 已成功和复核时失效的项目都不再提交。仅保留中断项及尚未处理的项目。
         }
-        return HistoryResult(updated, AppliedChanges(applied.auditId, applied.corrections.drop(processed), applied.binding))
+        return HistoryResult(updated, AppliedChanges(applied.auditId, applied.corrections.drop(processed)))
     }
 }
 

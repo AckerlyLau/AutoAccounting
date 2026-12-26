@@ -15,31 +15,27 @@
 
 package org.ezbook.server.ledger.yimu
 
+import android.net.Uri
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import net.ankio.auto.constant.BookFeatures
+import org.ezbook.server.constant.BillAction
+import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.Db
+import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.BookBillModel
+import org.ezbook.server.ledger.ExternalLedger
+import org.ezbook.server.ledger.LedgerCapabilities
+import org.ezbook.server.ledger.LedgerChannel
+import org.ezbook.server.ledger.LedgerSyncOptions
+import org.ezbook.server.ledger.LedgerSyncResult
+import org.ezbook.server.ledger.ReceiptIdFilter
+import org.ezbook.server.ledger.UriLauncher
+import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.projectAmount
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import org.ezbook.server.db.Db
-import org.ezbook.server.constant.BillAction
-import org.ezbook.server.db.model.BookBillModel
-import org.ezbook.server.ledger.LedgerChannel
-import org.ezbook.server.ledger.LedgerSyncResult
-import org.ezbook.server.ledger.mcp.McpException
-import org.ezbook.server.ledger.ExternalLedger
-import org.ezbook.server.ledger.LedgerCapabilities
-import org.ezbook.server.ledger.LedgerSyncOptions
-import org.ezbook.server.ledger.ReceiptIdFilter
-import org.ezbook.server.ledger.UriLauncher
-
-import android.net.Uri
-import net.ankio.auto.constant.BookFeatures
-
-import org.ezbook.server.db.model.BillInfoModel
-
-import org.ezbook.server.constant.BillType
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -120,13 +116,13 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
     override suspend fun syncBill(
         billInfoModel: BillInfoModel, options: LedgerSyncOptions, launcher: UriLauncher,
     ): LedgerSyncResult = YiMuSyncBatch.run {
-        ledgerMutation.withLock { syncLocked(billInfoModel, options, launcher) }
+        sync(billInfoModel, options, launcher)
     }
 
-    /** 退款的降级路径已经持有 ledgerMutation，不能再次获取同一把锁。 */
-    internal suspend fun syncLocked(
+    private suspend fun sync(
         billInfoModel: BillInfoModel, options: LedgerSyncOptions, launcher: UriLauncher,
     ): LedgerSyncResult {
+        if (billInfoModel.id < 0) return LedgerSyncResult.failed("请从一木账单页直接编辑原单")
         val settings = config()
         val base = if (billInfoModel.currency.isBlank()) null else SettingUtils.baseCurrency()
         val amount = projectAmount(billInfoModel.money, billInfoModel.currency, base) ?: return LedgerSyncResult.failed("缺少有效汇率，请先核对外币账单")
@@ -138,18 +134,14 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
                 return LedgerSyncResult(false, LedgerChannel.MCP, remoteMissing = true,
                     reason = "关联已解除，本批次不再写入。请核对后再次保存。")
             }
-            val active = Db.get().mcpWriteAuditDao().activeForBill(id)
-            if (active.isNotEmpty()) {
-                val link = McpAuditService.linkedBill(id, forUpdate = true)
-                if (link == null || !settings.enabled || !settings.silentWrite ||
-                    !runCatching { link.boundTo(settings.bindingLabel()) }.getOrDefault(false) ||
-                    billInfoModel.type !in listOf(BillType.Expend, BillType.Income)) {
-                    return LedgerSyncResult(false, LedgerChannel.MCP, writeLogId = active.first().writeLogId, needsReview = true,
-                        reason = "请到 MCP 写入与撤销记录核对，撤销或解除关联")
+            val link = Db.get().mcpWriteAuditDao().activeForBill(id).firstOrNull()
+            if (link != null) {
+                if (!settings.enabled || !settings.silentWrite || source.type !in listOf(BillType.Expend, BillType.Income)) {
+                    return LedgerSyncResult.failed("已有一木账单，请在一木中修改或启用 MCP 静默更新", LedgerChannel.MCP)
                 }
-                // 已有远端目标时只允许原地更新，任何连接或鉴权失败都不能再走新增或 URI。
                 return updateExisting(settings, source, link.remoteBillId, options)
             }
+            if (!options.skipDuplicateCheck && pendingDuplicate(id)) return duplicateResult()
         }
         val bill = if (billInfoModel.type == BillType.IncomeRefund) {
             val tag = settings.refundTag.ifBlank { "退款" }
@@ -165,18 +157,14 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
         if (settings.enabled && settings.silentWrite) {
             try {
                 val client = YiMuConnection.client(settings).forSync(options.isCurrent, options.receiptIdFilter ?: ReceiptIdFilter(bill))
+                if (id > 0 && !options.skipDuplicateCheck && SettingUtils.autoGroup() &&
+                    checkBeforeInsert(client, billInfoModel, options.isCurrent)) return duplicateResult()
                 val result = silentWrite(client, bill)
-                client.logWrite(billInfoModel, result, options.receiptIdFilter)
-                if (result.needsReview) return LedgerSyncResult(false, LedgerChannel.MCP, needsReview = true,
-                    reason = "一木写入凭证异常，请先核对写入记录")
-                return LedgerSyncResult(true, LedgerChannel.MCP, result.remoteId, result.writeLogId)
+                ServerLog.i("YiMu syncBill MCP ok localBillId=$id")
+                return LedgerSyncResult(true, LedgerChannel.MCP, result.remoteId)
             } catch (e: McpException) {
                 val fallback = e.safeToFallback && settings.fallbackUri
                 ServerLog.w("YiMu syncBill MCP localBillId=${bill.id} fallback=${if (fallback) "URI" else "none"} ${e.diagnostic()}")
-                if (bill.id > 0 && Db.get().mcpWriteAuditDao().hasUnconfirmedAdd(bill.id)) {
-                    return LedgerSyncResult(false, LedgerChannel.MCP, needsReview = true,
-                        reason = "未收到完整写入回执，请先核对一木账单和写入记录")
-                }
                 if (!fallback) return LedgerSyncResult.failed(e.message.orEmpty(), LedgerChannel.MCP)
             } catch (_: SecurityException) {
                 return LedgerSyncResult.failed("请检查一木 MCP 地址及回环限制", LedgerChannel.MCP)
@@ -185,20 +173,19 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
             return LedgerSyncResult.failed("一木 MCP 未启用，账单待同步")
         }
 
-        return try {
-            YiMuWrites.guardedWrite(bill.id) {
-                val uri = when (bill.type) {
-                    BillType.Expend, BillType.Income -> buildIncomeExpendUri(bill)
-                    else -> buildTransferRepaymentUri(bill, options.isCreditAccount)
-                }
-                val launched = launcher.launch(uri)
-                if (launched) YiMuSelfWrites.remember(bill, uri.getQueryParameter("type"))
-                LedgerSyncResult.uri(launched)
-            }
-        } catch (e: McpException) {
-            LedgerSyncResult.failed(e.message.orEmpty(), LedgerChannel.URI)
+        if (options.isCurrent?.invoke() == false) return LedgerSyncResult.failed("账单已变更，请刷新后重试")
+        val uri = when (bill.type) {
+            BillType.Expend, BillType.Income -> buildIncomeExpendUri(bill)
+            else -> buildTransferRepaymentUri(bill, options.isCreditAccount)
         }
+        val launched = launcher.launch(uri)
+        if (launched) YiMuSelfWrites.remember(bill, uri.getQueryParameter("type"))
+        return LedgerSyncResult.uri(launched)
     }
+
+    private fun duplicateResult() = LedgerSyncResult(
+        false, LedgerChannel.MCP, duplicateSuspected = true, reason = "检测到疑似重复账单，请在账单缓冲区复核",
+    )
 
     private suspend fun silentWrite(client: YiMuMcpClient, bill: BillInfoModel): WriteResult = with(bill) {
         if (type == BillType.Transfer || type == BillType.ExpendRepayment) {
@@ -213,17 +200,14 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
         settings: YiMuMcpConfig, bill: BillInfoModel, remoteId: String, options: LedgerSyncOptions,
     ): LedgerSyncResult = try {
         val client = YiMuConnection.client(settings).forSync(options.isCurrent, options.receiptIdFilter ?: ReceiptIdFilter(bill))
-        val result = client.updateLinkedBill(remoteId, bill.id, bill.asInput(splitIncome = true), options.featureAssetManage)
-        client.logWrite(bill, result, options.receiptIdFilter)
-        LedgerSyncResult(true, LedgerChannel.MCP, remoteId, result.writeLogId)
+        client.updateLinkedBill(remoteId, bill.id, bill.asInput(splitIncome = true), options.featureAssetManage)
+        LedgerSyncResult(true, LedgerChannel.MCP, remoteId)
     } catch (e: McpException) {
         ServerLog.w("YiMu update localBillId=${bill.id} ${e.diagnostic()} failure=${e.toolFailure}")
         if (e.toolFailure == McpException.ToolFailure.NOT_FOUND) {
-            withContext(NonCancellable) { McpAuditService.remoteGone(bill.id, remoteId) }
+            withContext(NonCancellable) { removeRemote(remoteId) }
             LedgerSyncResult(false, LedgerChannel.MCP, remoteMissing = true,
                 reason = "原账单已在一木中删除，已解除关联。如需重新入账，请再次保存。")
-        } else if (Db.get().mcpWriteAuditDao().unresolved().any { it.localBillId == bill.id }) {
-            LedgerSyncResult(false, LedgerChannel.MCP, needsReview = true, reason = "回执未确认，请核对一木账单")
         } else LedgerSyncResult.failed(e.message.orEmpty(), LedgerChannel.MCP)
     } catch (_: SecurityException) {
         LedgerSyncResult.failed("请检查一木 MCP 地址及回环限制", LedgerChannel.MCP)

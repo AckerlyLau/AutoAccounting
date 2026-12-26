@@ -25,7 +25,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +46,7 @@ import org.ezbook.server.constant.BillAction
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.ledger.DuplicateResolution
 import org.ezbook.server.ledger.ExternalLedger
 import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.LedgerSyncOptions
@@ -71,19 +72,15 @@ object AppAdapterManager {
 
     fun adapter(): IAppAdapter = adapters.firstOrNull { it.pkg == PrefManager.bookApp } ?: adapters.first()
 
-    /** 同步批次不能在远端删除成功和本地删除之间把这笔账再次新增。 */
-    suspend fun deleteLinkedBill(bill: BillInfoModel, writeLogId: String) = syncMutex.withLock {
-        val expected = BillAPI.snapshot(bill)
-        check(BillAPI.get(bill.id) == expected)
-        withContext(NonCancellable) {
-            YiMuMcpAPI.deleteRemoteBill(PrefManager.yimuConfig(), bill.id, writeLogId) {
-                BillAPI.get(bill.id) == expected
-            }
-            check(BillAPI.removeIfCurrent(expected))
+    suspend fun resolveDuplicate(id: Long, choice: DuplicateResolution): LedgerSyncResult {
+        if (choice != DuplicateResolution.KEEP_REMOTE && !adapter().capabilities.isBidirectionalMcp) {
+            return LedgerSyncResult.failed(autoApp.getString(R.string.buffer_unavailable))
         }
+        return YiMuMcpAPI.resolveDuplicate(PrefManager.yimuConfig(), id, choice, syncOptions())
     }
 
     private class Bridge(private val ledger: ExternalLedger) : IAppAdapter {
+        override val capabilities get() = ledger.capabilities
         override val pkg get() = ledger.pkg
         override val name get() = ledger.name
         override val icon get() = ledger.icon
@@ -110,16 +107,21 @@ object AppAdapterManager {
             val source = BillAPI.snapshot(billInfoModel)
             if (source.id <= 0L || ledger !is YiMuAdapter) return submit(billInfoModel, source, prepare)
             // 入队可能会把 Wait2Edit 改为 Edited，键必须是独立且不再变动的快照。
-            val key = source.copy(state = BillState.Edited)
+            val key = source.copy(state = BillState.Edited, syncError = "")
             currentCoroutineContext().ensureActive()
-            // 请求归同步器所有。各入口只取消自己的等待，仍共享本批的解绑和镜像变更保护。
+            // 每个等待者独立取消，底层请求由同步队列持有。
             val attempt = syncScope.async(YiMuMcpAPI.syncBatchContext(), start = CoroutineStart.LAZY) {
                 YiMuMcpAPI.withSyncBatch { submit(billInfoModel, source, prepare) }
             }
             val running = pending.putIfAbsent(key, attempt)
             if (running != null) {
                 attempt.cancel()
-                return running.await().also { if (it.success) billInfoModel.state = BillState.Synced }
+                return running.await().also {
+                    if (it.success) {
+                        billInfoModel.state = BillState.Synced
+                        billInfoModel.syncError = ""
+                    }
+                }
             }
             attempt.invokeOnCompletion { pending.remove(key, attempt) }
             attempt.start()
@@ -132,8 +134,9 @@ object AppAdapterManager {
             return syncMutex.withLock {
                 if (source.id > 0) {
                     val current = BillAPI.get(source.id) ?: return@withLock staleBill()
-                    if (current.state == BillState.Synced && current == source.copy(state = BillState.Synced)) {
+                    if (current.state == BillState.Synced && current == source.copy(state = BillState.Synced, syncError = "")) {
                         billInfoModel.state = BillState.Synced
+                        billInfoModel.syncError = ""
                         return@withLock LedgerSyncResult(success = true)
                     }
                     // 队列可能在等待另一笔写入。已删除、合并或编辑的旧版本不能再发出。
@@ -143,37 +146,30 @@ object AppAdapterManager {
                         source.state = BillState.Edited
                         billInfoModel.state = BillState.Edited
                     }
-                    if (ledger is YiMuAdapter) {
-                        val receipt = YiMuMcpAPI.activeWrite(source.id)
-                        // 必须检查原始类型，关闭资产时转账会被裁剪为普通支出。
-                        if (YiMuMcpAPI.hasUnconfirmedAdd(source.id) ||
-                            receipt != null && (source.type !in listOf(BillType.Expend, BillType.Income) ||
-                                !PrefManager.yimuMcpEnabled || !PrefManager.yimuMcpSilentWrite)) {
-                            return@withLock LedgerSyncResult(
-                                success = false, channel = LedgerChannel.MCP,
-                                writeLogId = receipt?.writeLogId.orEmpty(), needsReview = true,
-                                reason = autoApp.getString(R.string.sync_review_receipt),
-                            )
-                        }
-                    }
                 }
 
-                val result = sendBill(prepare(source), source)
+                val result = try {
+                    sendBill(prepare(source), source)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    LedgerSyncResult.failed(autoApp.getString(R.string.buffer_submit_failed))
+                }
                 if (!result.success) {
-                    if (source.id == 0L && result.channel == LedgerChannel.URI) billInfoModel.state = BillState.Edited
-                    return@withLock when {
-                        result.remoteMissing -> result.copy(reason = autoApp.getString(R.string.yimu_remote_missing))
-                        result.needsReview -> result.copy(reason = autoApp.getString(R.string.sync_review_receipt))
-                        else -> result
+                    val reason = when {
+                        result.duplicateSuspected -> autoApp.getString(R.string.buffer_duplicate_hint)
+                        result.channel == null && source.type == BillType.IncomeRefund && source.extendData.isNotBlank() ->
+                            autoApp.getString(R.string.yimu_refund_pending_check)
+                        else -> result.reason.ifBlank { autoApp.getString(R.string.buffer_submit_failed) }
                     }
+                    if (source.id > 0 && BillAPI.get(source.id) == source) BillAPI.setSyncError(source.id, reason)
+                    billInfoModel.state = BillState.Edited
+                    billInfoModel.syncError = reason
+                    return@withLock result.copy(reason = reason)
                 }
-                if (source.id > 0 && !BillAPI.confirmSync(source)) {
-                    // 外部写入已发出，不能把旧回执套到新版本上，也不能自动再发一笔。
-                    val reason = if (result.channel == LedgerChannel.MCP) R.string.sync_review_receipt
-                        else R.string.sync_changed
-                    return@withLock result.copy(success = false, reason = autoApp.getString(reason))
-                }
+                if (source.id > 0 && !BillAPI.confirmSync(source)) return@withLock staleBill()
                 billInfoModel.state = BillState.Synced
+                billInfoModel.syncError = ""
                 result
             }
         }
@@ -181,20 +177,7 @@ object AppAdapterManager {
         private fun staleBill() = LedgerSyncResult.failed(autoApp.getString(R.string.sync_changed))
 
         private suspend fun sendBill(billInfoModel: BillInfoModel, source: BillInfoModel): LedgerSyncResult {
-            val options = LedgerSyncOptions(
-                featureMultiBook = PrefManager.featureMultiBook,
-                featureAssetManage = PrefManager.featureAssetManage,
-                featureFee = PrefManager.featureFee,
-                featureMultiCurrency = PrefManager.featureMultiCurrency,
-                featureTag = PrefManager.featureTag,
-                billFlagNotCount = PrefManager.billFlagNotCount,
-                billFlagNotBudget = PrefManager.billFlagNotBudget,
-                showSuccessPopup = PrefManager.showSuccessPopup,
-                bookCount = ::bookSize,
-                isCreditAccount = ::isCreditAccount,
-                receiptIdFilter = ReceiptIdFilter(source),
-                isCurrent = if (source.id > 0) suspend { BillAPI.get(source.id) == source } else null,
-            )
+            val options = syncOptions(source)
             var rejected: LedgerSyncResult? = null
             val launch = UriLauncher { uri ->
                 // 只在实际走 URI 时检查，包括 MCP 失败后的降级。与 Activity 生命周期在同一线程判断并调起。
@@ -217,6 +200,21 @@ object AppAdapterManager {
             return rejected ?: result
         }
     }
+
+    private fun syncOptions(source: BillInfoModel? = null) = LedgerSyncOptions(
+        featureMultiBook = PrefManager.featureMultiBook,
+        featureAssetManage = PrefManager.featureAssetManage,
+        featureFee = PrefManager.featureFee,
+        featureMultiCurrency = PrefManager.featureMultiCurrency,
+        featureTag = PrefManager.featureTag,
+        billFlagNotCount = PrefManager.billFlagNotCount,
+        billFlagNotBudget = PrefManager.billFlagNotBudget,
+        showSuccessPopup = PrefManager.showSuccessPopup,
+        bookCount = ::bookSize,
+        isCreditAccount = ::isCreditAccount,
+        receiptIdFilter = source?.let(::ReceiptIdFilter),
+        isCurrent = if (source != null && source.id > 0) suspend { BillAPI.get(source.id) == source } else null,
+    )
 
     fun isCreditAccount(accountName: String): Boolean = runBlocking {
         val asset = AssetsAPI.getByName(accountName)

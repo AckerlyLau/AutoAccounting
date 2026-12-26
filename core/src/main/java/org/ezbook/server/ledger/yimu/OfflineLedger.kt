@@ -65,26 +65,26 @@ internal suspend fun AppDatabase.links(local: List<BillInfoModel>, remote: List<
     }
 }
 
+/** 双向账本离线投影仅用一木镜像。策略 A 的镜像保留原值供退款校验，展示时还原净额。 */
+internal suspend fun AppDatabase.remoteRows(start: Long, end: Long): List<CachedBill> = withTransaction {
+    val adjustments = refundMatchDao().byStatus("applied").filter { it.strategy == ADJUST_ORIGIN }
+        .groupBy { it.targetRemoteId }
+    externalBillDao().ledgerRange(start, end).mapNotNull { row ->
+        val refunds = adjustments[row.remoteId].orEmpty()
+        if (refunds.any { it.matchType == "full" }) return@mapNotNull null
+        val net = if (refunds.isEmpty()) row else row.copy(money = (row.money - refunds.sumOf { it.refundAmount }).roundAmount())
+        CachedBill(net, null)
+    }
+}
+
 /** 本地仅补充镜像未覆盖的记录。先去重再按账本和检索条件过滤，避免旧版重新出现。 */
 internal suspend fun AppDatabase.offlineRows(start: Long, end: Long): List<CachedBill> = withTransaction {
     val local = billInfoDao().getBillsByTimeRange(start, end)
     val mirrors = externalBillDao().ledgerRange(start, end)
     val byId = local.associateBy { it.id }
     val applied = refundMatchDao().byStatus("applied")
-    val binding = LedgerBinding.current()
     val origins = buildMap {
-        if (binding == null) return@buildMap
         for (match in applied) match.originDigest?.let { put(match.targetRemoteId, it) }
-        // 手动撤销后，镜像可能仍是打过退款标签的版本。只为撤销前拉到的这份镜像保留抵消依据，
-        // 不参与冲减，不覆盖原文，也不将历史凭证沿用到下一次拉取或另一个连接。
-        if (mirrors.isNotEmpty()) {
-            val synced = mirrors.associate { it.remoteId to it.syncedAt }
-            for (match in refundMatchDao().byStatus("undone")) {
-                val digest = match.originDigest ?: continue
-                val at = synced[match.targetRemoteId] ?: continue
-                if (at > 0 && at in match.createdAt..match.updatedAt) putIfAbsent(match.targetRemoteId, digest)
-            }
-        }
     }
     val visible = mirrors.mapTo(hashSetOf()) { it.remoteId }
     val missing = origins.keys - visible
@@ -126,8 +126,8 @@ internal suspend fun AppDatabase.offlineRows(start: Long, end: Long): List<Cache
                 exact[key] = copies - 1
                 continue
             }
-            if (binding != null && proven.isNotEmpty() && row.type == "expense") {
-                val origin = proven[row.consumptionDigest(binding)]?.removeFirstOrNull()
+            if (proven.isNotEmpty() && row.type == "expense") {
+                val origin = proven[row.consumptionDigest()]?.removeFirstOrNull()
                 if (origin in visible || origin in moved) continue
                 target = origin?.takeIf { it in adjustments }
             }
@@ -150,7 +150,7 @@ internal suspend fun AppDatabase.offlineRows(start: Long, end: Long): List<Cache
 private fun ExternalBillModel.identity() =
     listOf(time, type, money, fee, bookName, category, subCategory, account, toAccount, remark, isExcluded, isReimburse, tags().toSortedSet())
 
-internal fun ExternalBillModel.consumptionDigest(binding: String) = fingerprint(binding, identity())
+internal fun ExternalBillModel.consumptionDigest() = fingerprint(identity())
 
 // 只有已经执行过的退款才能留下原消费身份。后续分次退款沿用首次摘要，显示时剥离内部元数据。
 private const val ORIGIN = "origin-v1:"
@@ -158,7 +158,14 @@ internal val RefundMatchModel.originDigest: String?
     get() = reason.takeIf { it.startsWith(ORIGIN) }?.substringBefore('|')?.removePrefix(ORIGIN)
         ?.takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' } }
 
-internal fun RefundMatchModel.withOrigin(digest: String) = copy(reason = "$ORIGIN$digest|$reason")
+// 原镜像缺失时仅用摘要验证重算的总额和已退额，不保留任何写入回执或账单正文。
+private const val BALANCE = "balance-v1:"
+internal fun RefundMatchModel.withOrigin(digest: String, gross: Double, refunded: Double) = copy(
+    reason = "$ORIGIN$digest|$BALANCE${fingerprint(gross, refunded)}|$reason",
+)
+
+internal fun RefundMatchModel.matchesBalance(gross: Double, refunded: Double) =
+    selectionReason.startsWith("$BALANCE${fingerprint(gross, refunded)}|")
 
 internal val RefundMatchModel.selectionReason get() = if (originDigest == null) reason else reason.substringAfter('|', "")
 

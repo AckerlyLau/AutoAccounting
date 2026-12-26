@@ -17,8 +17,7 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.engine.RuleGenerator
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
-import org.ezbook.server.ledger.yimu.seedBinding
-import org.ezbook.server.ledger.yimu.YiMuMcpClient
+
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
 import org.ezbook.server.testing.CoreTestBase
@@ -660,7 +659,6 @@ class RuleChangeExecutorTest : CoreTestBase() {
 
     @Test fun correctionsSkipChangedEvidenceEvenIfBothMirrorAndRemoteHaveRefreshed() = runBlocking {
         FakeYiMuMcpServer().use { fake ->
-            fake.config().seedBinding()
             val id = db.externalBillDao().insert(mirror())
             val op = createRule().apply {
                 getAsJsonArray("conditions").add(obj("type" to "moneyRange", "minAmount" to 10, "maxAmount" to 10))
@@ -683,9 +681,8 @@ class RuleChangeExecutorTest : CoreTestBase() {
 
     @Test fun correctionsSkipChangedRecognitionContext() = runBlocking {
         FakeYiMuMcpServer().use { fake ->
-            fake.config().seedBinding()
             val localId = seedBill()
-            db.mcpWriteAuditDao().insert(McpWriteAuditModel(summary = fake.config().bindingLabel() + "|", localBillId = localId, remoteBillId = "R",
+            db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = localId, remoteBillId = "R",
                 action = "add_bill", writeLogId = "L"))
             db.externalBillDao().insert(mirror().copy(remark = ""))
             val applied = executor.apply(validated(createRule()), setOf(1))
@@ -701,9 +698,8 @@ class RuleChangeExecutorTest : CoreTestBase() {
         }
     }
 
-    @Test fun correctionRequiresSeparateActionAndUsesExistingMcpAuditAndUndo() = runBlocking {
+    @Test fun correctionRequiresSeparateActionAndLocalRollbackDoesNotUndoRemote() = runBlocking {
         FakeYiMuMcpServer().use { fake ->
-            fake.config().seedBinding()
             db.externalBillDao().insert(mirror())
             db.externalBillDao().insert(mirror(time - 8 * DAY, "old"))
             val applied = executor.apply(validated(createRule()), setOf(1))
@@ -716,21 +712,24 @@ class RuleChangeExecutorTest : CoreTestBase() {
             assertEquals(1, executor.correctHistory(applied, config).updated)
             assertEquals(listOf("query_bills", "update_bill"), fake.calls.map { it.first })
             assertEquals("饮品", fake.calls.last().second["sub_category"].asString)
-            val log = db.mcpWriteAuditDao().list().single()
+            assertTrue(db.mcpWriteAuditDao().list().isEmpty())
             assertEquals("餐饮", db.externalBillDao().find("yimu_mcp", "R")!!.category)
-            YiMuMcpClient(config).undoWrite(log.writeLogId)
-            assertEquals("原分类", db.externalBillDao().find("yimu_mcp", "R")!!.category)
+            executor.rollback(applied.auditId)
+            assertTrue(db.ruleChangeAuditDao().get(applied.auditId)!!.undone)
+            assertEquals("餐饮", db.externalBillDao().find("yimu_mcp", "R")!!.category)
+            assertEquals(2, fake.calls.size)
         }
     }
 
-    @Test fun fileAndMcpWithSameIdentityCountOnceInPreview() = runBlocking {
+    @Test fun legacyFilesArePreservedButOnlyMcpMirrorsCountInPreview() = runBlocking {
         db.externalBillDao().insert(mirror().copy(source = "yimu_file", money = 20.0))
         db.externalBillDao().insert(mirror())
         db.externalBillDao().insert(mirror(time, "other").copy(source = "yimu_file"))
+        assertEquals(3, db.externalBillDao().count())
         val samples = db.samples(30, time + 1)
-        assertEquals(2, samples.size)
+        assertEquals(1, samples.size)
         assertEquals("yimu_mcp", samples.single { it.external?.remoteId == "R" }.external?.source)
-        assertEquals(2, validated(createRule()).changes.single().impact.hits)
+        assertEquals(1, validated(createRule()).changes.single().impact.hits)
     }
 
     @Test fun toggleThenReorderDynamicDefaultWithoutPinningOrSkippingDirectionChecks() = runBlocking {
@@ -758,7 +757,6 @@ class RuleChangeExecutorTest : CoreTestBase() {
 
     @Test fun partialHistoryFailureRetainsOnlyUnfinishedTargetsForRetry() = runBlocking {
         FakeYiMuMcpServer().use { fake ->
-            fake.config().seedBinding()
             for (i in 1..3) db.externalBillDao().insert(mirror(time - i, "R$i"))
             val applied = executor.apply(validated(createRule()), setOf(1))
             assertEquals(3, applied.corrections.size)
@@ -780,7 +778,7 @@ class RuleChangeExecutorTest : CoreTestBase() {
             val retry = executor.correctHistory(partial.remaining, fake.config())
             assertEquals(2, retry.updated)
             assertTrue(retry.remaining.corrections.isEmpty())
-            assertEquals(3, db.mcpWriteAuditDao().list().size)
+            assertTrue(db.mcpWriteAuditDao().list().isEmpty())
             assertEquals(4, writes)
         }
     }

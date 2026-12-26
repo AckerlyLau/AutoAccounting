@@ -11,9 +11,6 @@ import java.util.concurrent.TimeUnit
 import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
-import org.ezbook.server.db.model.ExternalBillModel
-import org.ezbook.server.db.model.McpWriteAuditModel
-import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.McpException.ToolFailure
@@ -34,15 +31,10 @@ class YiMuLinkedBillTest : CoreTestBase() {
 
     private suspend fun FakeYiMuMcpServer.sync(
         row: BillInfoModel = bill, settings: YiMuMcpConfig = config(),
-    ) = YiMuAdapter { settings }.syncBill(row, LedgerSyncOptions(featureAssetManage = true)) { error("unexpected URI") }
-
-    // 不确定的写入必须先人工核销。每个独立反例均应真正抵达模拟服务。
-    private suspend fun resolvePending() {
-        db.mcpWriteAuditDao().unresolved().forEach { YiMuMcpAPI.dismiss(it) }
-    }
+    ) = YiMuAdapter { settings }.syncBill(row, LedgerSyncOptions(featureAssetManage = true, skipDuplicateCheck = true)) { error("unexpected URI") }
 
     private suspend fun mirror() = db.externalBillDao().find("yimu_mcp", "R1")
-    private suspend fun receipt() = YiMuMcpAPI.activeWrite(bill.id)
+    private suspend fun receipt() = db.mcpWriteAuditDao().activeForBill(bill.id).singleOrNull()
 
     @Test fun expenseAndIncomeUpdateInPlaceAndUseTagSetDifference() = scenario {
         assertTrue(sync().success)
@@ -71,7 +63,7 @@ class YiMuLinkedBillTest : CoreTestBase() {
         assertEquals("收入", last("update_bill").str("category"))
         assertEquals("", mirror()!!.subCategory)
         assertEquals(listOf("add_bill","update_bill","set_bill_tags","update_bill"), calls.map { it.first })
-        assertEquals(4, db.mcpWriteAuditDao().byLocalBill(bill.id).size)
+        assertEquals(1, db.mcpWriteAuditDao().byLocalBill(bill.id).size)
     }
 
     @Test fun notFoundClearsAllOldLinksAndDoesNotAddUntilNextSave() = scenario {
@@ -83,13 +75,12 @@ class YiMuLinkedBillTest : CoreTestBase() {
         assertTrue(result.remoteMissing)
         assertNull(receipt())
         assertNull(mirror())
-        assertTrue(db.mcpWriteAuditDao().byLocalBill(bill.id).all { it.undone })
+        assertTrue(db.mcpWriteAuditDao().byLocalBill(bill.id).isEmpty())
         assertEquals(1, calls.count { it.first == "add_bill" })
         assertTrue(sync(edited).success)
         assertEquals(2, calls.count { it.first == "add_bill" })
         val fresh = requireNotNull(receipt())
-        YiMuMcpAPI.dismiss("L1")
-        assertEquals(fresh, receipt())
+        assertNotEquals("R1", fresh.remoteBillId)
     }
 
     @Test fun forbiddenOrUnrelatedErrorsNeverUnlinkOrStartUri() = scenario {
@@ -149,7 +140,7 @@ class YiMuLinkedBillTest : CoreTestBase() {
         overlap { assertTrue(sync(edited).success) }
         assertEquals(edited.money, mirror()!!.money, 0.0)
         assertEquals(listOf("乙","丙"), mirror()!!.tagNames())
-        overlap { YiMuMcpAPI.deleteRemoteBill(config(), bill.id) }
+        overlap { YiMuMcpAPI.deleteRemoteBill(config(), "R1", bill.id) }
         assertNull(mirror())
     }
 
@@ -165,28 +156,10 @@ class YiMuLinkedBillTest : CoreTestBase() {
             val result = sync(edited)
             assertFalse(result.success || result.remoteMissing)
             nextToolResponse = refusal
-            val e = runCatching { YiMuMcpAPI.deleteRemoteBill(config(), bill.id) }.exceptionOrNull() as McpException
-            assertEquals(ToolFailure.OTHER, e.toolFailure)
+            assertFalse(YiMuMcpAPI.deleteRemoteBill(config(), "R1", bill.id).success)
             assertEquals("R1", receipt()!!.remoteBillId)
             assertNotNull(mirror())
         }
-    }
-
-    @Test fun undoRestoresOnlyTheEditedStepAndNextSaveReappliesTags() = scenario {
-        assertTrue(sync().success)
-        val initial = mirror()!!
-        assertTrue(sync(edited).success)
-        YiMuMcpAPI.undo(config(), "L3")
-        assertEquals(initial.tagsJson, mirror()!!.tagsJson)
-        assertEquals(edited.money, mirror()!!.money, 0.0)
-        assertTrue(sync(edited).success)
-        assertEquals(2, calls.count { it.first == "set_bill_tags" })
-        assertEquals("丙", last("set_bill_tags").items("add").single().asString)
-        assertEquals("甲", last("set_bill_tags").items("remove").single().asString)
-        assertEquals(1, calls.count { it.first == "update_bill" }) // 重试只有标签变化
-        YiMuMcpAPI.undo(config(), listOf("L2", "L4"))
-        val restored = mirror()!!
-        assertEquals(initial.copy(syncedAt = restored.syncedAt, remark = "", account = "").withFingerprint(), restored)
     }
 
     @Test fun explicitNegativeReceiptsCannotMarkUpdatedOrDelete() = scenario {
@@ -194,11 +167,10 @@ class YiMuLinkedBillTest : CoreTestBase() {
         nextToolResponse = """{"updated":false,"write_log_id":"deny"}"""
         assertFalse(sync(edited).success)
         nextToolResponse = """{"bill_id":"other","write_log_id":"wrong"}"""
-        assertTrue(runCatching { YiMuMcpAPI.deleteRemoteBill(config(), bill.id) }.isFailure)
-        resolvePending()
+        assertFalse(YiMuMcpAPI.deleteRemoteBill(config(), "R1", bill.id).success)
         nextToolResponse = """{"deleted":0,"write_log_id":"deny"}"""
-        assertTrue(runCatching { YiMuMcpAPI.deleteRemoteBill(config(), bill.id) }.isFailure)
-        assertEquals("L1", receipt()!!.writeLogId)
+        assertFalse(YiMuMcpAPI.deleteRemoteBill(config(), "R1", bill.id).success)
+        assertEquals("R1", receipt()!!.remoteBillId)
         assertEquals(bill.money, mirror()!!.money, 0.0)
     }
 
@@ -223,11 +195,9 @@ class YiMuLinkedBillTest : CoreTestBase() {
             nextToolResponse = data.toString()
             val result = sync(edited)
             assertFalse(result.remoteMissing || result.success)
-            resolvePending()
             nextToolResponse = data.toString()
-            assertTrue(runCatching { YiMuMcpAPI.deleteRemoteBill(config(), bill.id) }.isFailure)
-            resolvePending()
-            assertEquals("L1", receipt()!!.writeLogId)
+            assertFalse(YiMuMcpAPI.deleteRemoteBill(config(), "R1", bill.id).success)
+            assertEquals("R1", receipt()!!.remoteBillId)
             assertEquals(bill.money, mirror()!!.money, 0.0)
         }
     }
@@ -266,13 +236,11 @@ class YiMuLinkedBillTest : CoreTestBase() {
             nextToolResponse = item.toString()
             val result = sync(edited)
             assertFalse(result.success || result.remoteMissing)
-            resolvePending()
             nextToolResponse = item.toString()
-            assertTrue(runCatching { YiMuMcpAPI.deleteRemoteBill(config(), bill.id) }.isFailure)
-            resolvePending()
-            assertEquals("L1", receipt()!!.writeLogId)
+            assertFalse(YiMuMcpAPI.deleteRemoteBill(config(), "R1", bill.id).success)
+            assertEquals("R1", receipt()!!.remoteBillId)
             assertEquals(bill.money, mirror()!!.money, 0.0)
-            assertNull(db.mcpWriteAuditDao().find("bad"))
+            assertEquals(1, db.mcpWriteAuditDao().list().size)
         }
     }
 
@@ -288,11 +256,9 @@ class YiMuLinkedBillTest : CoreTestBase() {
                 nextToolResponse = item.toString()
                 val result = sync(edited)
                 assertFalse(result.success || result.remoteMissing)
-                resolvePending()
                 nextToolResponse = item.toString()
-                assertTrue(runCatching { YiMuMcpAPI.deleteRemoteBill(config(), bill.id) }.isFailure)
-                resolvePending()
-                assertEquals("L1", receipt()!!.writeLogId)
+                assertFalse(YiMuMcpAPI.deleteRemoteBill(config(), "R1", bill.id).success)
+                assertEquals("R1", receipt()!!.remoteBillId)
                 assertEquals(bill.money, mirror()!!.money, 0.0)
             }
         }
@@ -310,7 +276,7 @@ class YiMuLinkedBillTest : CoreTestBase() {
             if (ambiguous.has("result")) assertEquals(ToolFailure.NOT_FOUND, error.toolFailure)
             else {
                 assertEquals(McpException.Kind.PROTOCOL, error.kind)
-                assertTrue(error.uncertainWrite)
+                assertFalse(error.safeToFallback)
             }
         }
         nextToolResponse = args("status" to "success", "write_log_id" to "updated").toString()
@@ -333,11 +299,10 @@ class YiMuLinkedBillTest : CoreTestBase() {
             item.addProperty("write_log_id", "refused")
             respond = { tool, _ -> if (tool == "set_bill_tags") item.toString() else null }
             assertFalse(sync(edited).success)
-            assertNull(db.mcpWriteAuditDao().find("refused"))
-            assertEquals("update_bill", receipt()!!.action)
+            assertEquals(1, db.mcpWriteAuditDao().list().size)
+            assertEquals("add_bill", receipt()!!.action)
             assertEquals(edited.money, mirror()!!.money, 0.0)
             assertEquals(listOf("甲","乙"), mirror()!!.tagNames())
-            resolvePending()
         }
         respond = null
         assertTrue(sync(edited).success)
@@ -354,11 +319,10 @@ class YiMuLinkedBillTest : CoreTestBase() {
             bad.addProperty("write_log_id", "wrong")
             respond = { tool, _ -> if (tool == "set_bill_tags") bad.toString() else null }
             assertFalse(sync(edited).success)
-            assertNull(db.mcpWriteAuditDao().find("wrong"))
-            assertEquals("update_bill", receipt()!!.action)
+            assertEquals(1, db.mcpWriteAuditDao().list().size)
+            assertEquals("add_bill", receipt()!!.action)
             assertEquals(edited.money, mirror()!!.money, 0.0)
             assertEquals(listOf("甲","乙"), mirror()!!.tagNames())
-            resolvePending()
         }
         respond = null
         assertTrue(sync(edited).success)
@@ -388,70 +352,6 @@ class YiMuLinkedBillTest : CoreTestBase() {
         assertEquals(ids, client.setBillTags(ids, listOf("标签")).remoteIds)
     }
 
-    @Test fun conflictingUndoDetailCannotRetireAValidReceipt() = scenario {
-        assertTrue(sync().success)
-        val client = YiMuMcpClient(config())
-        for (bad in listOf(
-            args("undone" to false),
-            args("success" to false, "message" to "已手动修改"),
-            args("undone_write_log_id" to "foreign"),
-            args("remote_bill_ids" to listOf("foreign")),
-        )) {
-            nextToolResponse = args("success" to true, "results" to listOf(args("data" to bad))).toString()
-            assertTrue(runCatching { client.undoWrite("L1") }.isFailure)
-            assertEquals("L1", receipt()!!.writeLogId)
-            assertNotNull(mirror())
-            resolvePending()
-        }
-        client.undoWrite("L1")
-        assertNull(receipt())
-        assertNull(mirror())
-    }
-
-    @Test fun undoRefusalCanBeDismissedOfflineAndUnconfirmedAddStaysBlocked() = scenario {
-        sync()
-        rejectUndo = true
-        val error = runCatching { YiMuMcpAPI.undo(config(), "L1") }.exceptionOrNull() as McpException
-        assertEquals(ToolFailure.MODIFIED, error.toolFailure)
-        assertNotNull(receipt())
-        rejectUndo = false
-        nextToolResponse = """{"undone":false,"message":"no such bill"}"""
-        val missing = runCatching { YiMuMcpAPI.undo(config(), "L1") }.exceptionOrNull() as McpException
-        assertEquals(ToolFailure.NOT_FOUND, missing.toolFailure)
-        assertNotNull(receipt())
-        YiMuMcpAPI.dismiss("L1")
-        assertNull(receipt())
-        nextToolResponse = """{"success":true,"write_log_id":"pending"}"""
-        assertFalse(sync().success)
-        assertTrue(YiMuMcpAPI.hasUnconfirmedAdd(bill.id))
-        assertFalse(sync().success)
-        assertFalse(sync(edited, config().copy(enabled = false)).success)
-        assertEquals(4, calls.size)
-        YiMuMcpAPI.dismiss("pending")
-        assertFalse(YiMuMcpAPI.hasUnconfirmedAdd(bill.id))
-        assertTrue(sync().success)
-    }
-
-    @Test fun dismissalIsScopedToOneRefundAndRollsBackBalanceOnlyOnce() = scenario {
-        db.externalBillDao().insert(ExternalBillModel(source = "yimu_mcp", remoteId = "parent", refundedAmount = 32.0))
-        val audit = db.mcpWriteAuditDao()
-        for ((key, target) in listOf("tag" to "parent", "income" to "child", "other" to "untouched")) {
-            audit.insert(McpWriteAuditModel(writeLogId = key, localBillId = if (key == "other") 54 else bill.id,
-                remoteBillId = target, action = if (key == "tag") "set_bill_tags" else "add_bill"))
-        }
-        val match = db.refundMatchDao().insert(RefundMatchModel(localBillId = bill.id, status = "applied",
-            refundAmount = 12.0, targetRemoteId = "parent", writeLogIdsJson = """["tag","income"]"""))
-        assertNull(YiMuMcpAPI.deletableWrite(bill.id))
-        assertFalse(sync(edited).success)
-        YiMuMcpAPI.dismiss("income")
-        YiMuMcpAPI.dismiss("tag")
-        assertEquals("undone", db.refundMatchDao().byId(match)!!.status)
-        assertEquals(20.0, db.externalBillDao().find("yimu_mcp","parent")!!.refundedAmount, 0.0)
-        assertNull(receipt())
-        assertNotNull(YiMuMcpAPI.activeWrite(54))
-        assertTrue(calls.isEmpty())
-    }
-
     @Test fun refusalClassifierUsesErrorTextOnlyAndDiscardsRawResponse() {
         for ((text, expected) in listOf("账单不存在","账单已删除","bill not found","no such bill",
             "无法修改：原账单已删除", "原账单已被手动删除", "the bill has been deleted", "找不到该账单")
@@ -469,7 +369,7 @@ class YiMuLinkedBillTest : CoreTestBase() {
         assertEquals(ToolFailure.OTHER, error.toolFailure)
     }
 
-    @Test fun exclusionCanBeSetClearedAndUndone() = scenario {
+    @Test fun exclusionCanBeSetAndCleared() = scenario {
         assertTrue(sync().success)
         for (value in listOf(true, false)) {
             val row = bill.copy(flag = if (value) BillInfoModel.FLAG_NOT_COUNT else 0)
@@ -477,24 +377,17 @@ class YiMuLinkedBillTest : CoreTestBase() {
             assertEquals(value, last("update_bill")["is_excluded"].asBoolean)
             assertEquals(value, mirror()!!.isExcluded)
         }
-        YiMuMcpAPI.undo(config(), receipt()!!.writeLogId)
-        assertTrue(mirror()!!.isExcluded)
+        assertEquals(1, db.mcpWriteAuditDao().activeForBill(bill.id).size)
     }
 
-    @Test fun auditRetainsUndoWithoutFreeTextOrSensitiveAccountData() = scenario {
+    @Test fun linkContainsIdsWithoutFreeTextOrSensitiveAccountData() = scenario {
         respond = { name, _ -> if (name == "update_bill")
             """{"write_log_id":"L2","summary":"receipt-body","before":{"remark":"old-private"},"after":{"remark":"new-private"}}""" else null }
         assertTrue(sync().success)
         assertTrue(sync(edited.copy(tags = bill.tags)).success)
-        val row = db.mcpWriteAuditDao().find("L2")!!
-        val text = row.summary + row.beforeJson + row.afterJson
-        for (piece in listOf("receipt-body", "old-private", "new-private", "原账户", "新账户", "原备注", "新备注")) {
-            assertFalse(text.contains(piece))
-        }
-        assertNull(AuditSnapshot.open(row.beforeJson, "other", row.remoteBillId, true))
-        assertFalse(AuditSnapshot.open(row.beforeJson, "L2", row.remoteBillId, true)!!.has("remark"))
-        assertEquals("legacy", AuditSnapshot.open("""{"remark":"legacy"}""", "old", "old", true)!!.str("remark"))
-        YiMuMcpAPI.undo(config(), "L2")
-        assertEquals("", mirror()!!.remark)
+        val row = db.mcpWriteAuditDao().list().single()
+        assertTrue(row.writeLogId.isEmpty() && row.beforeJson.isEmpty() && row.afterJson.isEmpty() && row.summary.isEmpty())
+        assertEquals(bill.id, row.localBillId)
+        assertEquals("R1", row.remoteBillId)
     }
 }

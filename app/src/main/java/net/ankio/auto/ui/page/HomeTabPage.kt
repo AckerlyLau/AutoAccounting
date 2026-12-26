@@ -142,7 +142,10 @@ class HomeTabPage : ComposePage() {
                 onAction = { switchTab(net.ankio.auto.ui.screen.home.HomeTabs.ORDER) },
             ) {
                 RecentBillsCard(recent?.let { recentBills(it.groups) }) { bill ->
-                    BillEditorDialog.showLedgerBill(requireContext(), bill, recent?.remoteLinks?.get(bill.id)) {
+                    val link = recent?.remoteLinks?.get(bill.id)
+                    if (recent?.degraded == true || BillRepository.Default.capabilities.isBidirectionalMcp != (link != null)) {
+                        ToastUtils.warn(R.string.buffer_read_only)
+                    } else BillEditorDialog.showLedgerBill(requireContext(), bill, link) {
                         resumeTick++
                     }
                 }

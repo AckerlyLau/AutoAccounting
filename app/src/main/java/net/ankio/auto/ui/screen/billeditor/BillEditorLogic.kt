@@ -33,7 +33,7 @@ data class BillEditorFeatures(
     val flagNotBudget: Boolean = true,
     val showRuleName: Boolean = true,
     val yiMu: Boolean = false,
-    val remoteOnly: Boolean = false,
+    val remoteEdit: Boolean = false,
 )
 
 /** 账户区域布局 */
@@ -42,12 +42,12 @@ enum class AccountLayout { SINGLE, SINGLE_WITH_BILLS, TRANSFER, ACCOUNT_TO_PERSO
 object BillEditorLogic {
     fun mainTypes(f: BillEditorFeatures) = buildList {
         add(BillType.Expend); add(BillType.Income)
-        if (f.assetManage && !f.remoteOnly) add(BillType.Transfer)
+        if (f.assetManage && !f.remoteEdit) add(BillType.Transfer)
     }
 
     /** 某主类型下可选的子类型（顺序与旧 chip 组一致） */
     fun subTypes(main: BillType, f: BillEditorFeatures): List<BillType> {
-        if (f.remoteOnly) return emptyList()
+        if (f.remoteEdit) return emptyList()
         val debt = f.assetManage && f.debt
         return when (main) {
             BillType.Expend -> buildList {

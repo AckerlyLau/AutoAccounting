@@ -62,23 +62,18 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
     var refund by mutableStateOf<RefundMatchDecision?>(null)
         private set
     // 缓存的推荐与最终采纳的选择分开。旧账单的 extendData 只能用于展示，不能签发选择来源。
-    private var recommendationBinding: String? = null
-    var selectionBinding: String? = null
-        private set
     var selectionFingerprint: String = ""
         private set
     val refundMatchId: Long get() = refund?.takeIf {
-        selectionBinding != null && recommendationBinding == selectionBinding &&
+        selectionFingerprint.isNotBlank() &&
             it.matchedCandidate?.remoteId == bill.extendData
     }?.matchId ?: 0L
 
-    fun recommendationFor(binding: String) =
-        refund?.takeIf { recommendationBinding == binding && matchInput == refundInput }
+    fun recommendationFor() =
+        refund?.takeIf { matchInput == refundInput }
 
     private fun resetSelection() {
-        selectionBinding = null
         selectionFingerprint = ""
-        recommendationBinding = null
         selectedRefund = null
         autoLinked = null
         manualExpense = null
@@ -110,27 +105,24 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
         return true
     }
 
-    fun recommend(snapshot: BillInfoModel, result: RefundMatchDecision, selectionBinding: String? = null) {
+    fun recommend(snapshot: BillInfoModel, result: RefundMatchDecision) {
         if (saving || chosenByUser || !features.yiMu || !RefundDetector.isRefundSignal(snapshot) ||
             snapshot.id != bill.id || snapshot.matchInput() != refundInput) return
         refund = result
-        recommendationBinding = selectionBinding
         if (result.tier == RefundTier.HIGH && bill.extendData.isBlank()) {
             val row = result.matchedCandidate ?: return
             autoLinked = row.remoteId
-            this.selectionBinding = selectionBinding
             selectionFingerprint = YiMuMcpAPI.refundFingerprint(row)
             edit { extendData = row.remoteId }
         }
     }
 
     fun chooseRefund(
-        id: String, expense: BookBillModel? = null, selectionBinding: String? = null,
+        id: String, expense: BookBillModel? = null,
         selectionFingerprint: String = "",
     ) {
         if (saving) return
-        if (recommendationBinding != selectionBinding || matchInput != refundInput) resetSelection()
-        this.selectionBinding = selectionBinding?.takeIf { id.isNotBlank() }
+        if (matchInput != refundInput) resetSelection()
         this.selectionFingerprint = if (id.isBlank()) "" else selectionFingerprint
         matchInput = refundInput
         selectedRefund = id
@@ -142,9 +134,8 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
 
     /** 保存被拒后保留草稿和解绑入口，强制下次选单重查，不得反复复用失效的推荐。 */
     fun requireReselection() {
-        if (selectionBinding == null) return
+        if (selectionFingerprint.isBlank()) return
         selectionFingerprint = ""
-        recommendationBinding = null
         refund = null
         manualExpense = null
     }

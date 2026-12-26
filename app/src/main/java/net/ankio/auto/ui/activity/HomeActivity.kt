@@ -35,6 +35,7 @@ import net.ankio.auto.service.PendingSyncNotification
 import net.ankio.auto.service.YiMuSentinelCoordinator
 import net.ankio.auto.service.YiMuReviewNotification
 import net.ankio.auto.R
+import net.ankio.auto.ui.page.BillBufferPage
 import net.ankio.auto.ui.api.BaseComposeActivity
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.dialog.UpdateDialog
@@ -137,7 +138,7 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
         LaunchedEffect(controller, reviewRequested) {
             if (reviewRequested) {
                 reviewRequested = false
-                navigator.navigate(R.id.yiMuReviewPage)
+                navigator.navigate(R.id.billBufferPage, BillBufferPage.pendingArgs())
             }
         }
         CompositionLocalProvider(LocalAppNavigator provides navigator) { HomeScreen(controller) }

@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.ezbook.server.db.Db
+import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.LogModel
 import org.ezbook.server.runtime.CoreRuntime
@@ -34,10 +35,12 @@ class DatabaseApiTest {
 
     @Test fun exportImportClearRoundTrip() = runBlocking<Unit> {
         SettingAPI.set("k", "exported")
+        val source = Db.get().dataDao().insert(AppDataModel().apply { image = "image" })
+        val id = BillAPI.put(BillInfoModel(money = 2.5, appDataId = source, syncError = "网络不可达"))
         Db.get().logDao().insert(LogModel(message = "noise"))
         assertTrue(DatabaseAPI.export(exported))
         SQLiteDatabase.openDatabase(exported.path, null, SQLiteDatabase.OPEN_READWRITE).use { copy ->
-            assertEquals(23, copy.version)
+            assertEquals(24, copy.version)
             copy.rawQuery("SELECT value FROM SettingModel WHERE `key`='k'", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals("exported", it.getString(0))
@@ -54,7 +57,13 @@ class DatabaseApiTest {
             assertEquals(1, it.getInt(0))
         }
         SettingAPI.set("k", "changed")
+        BillAPI.clear()
+        AppDataAPI.clear()
         assertTrue(DatabaseAPI.import(exported))
+        val restored = BillAPI.get(id)!!
+        assertEquals("网络不可达", restored.syncError)
+        assertEquals(source, restored.appDataId)
+        assertEquals("image", AppDataAPI.get(restored.appDataId)?.image)
         assertEquals("exported", SettingAPI.get("k", ""))
         Db.get().openHelper.writableDatabase.query("SELECT count(*) FROM LogModel").use {
             assertTrue(it.moveToFirst())

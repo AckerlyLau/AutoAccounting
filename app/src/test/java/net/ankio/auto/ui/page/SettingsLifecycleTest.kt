@@ -103,14 +103,14 @@ class SettingsLifecycleTest : AppServerTestBase() {
         PrefManager.yimuMcpSilentWrite = false
         val page = YiMuMcpPage()
         compose.setContent { page.Render(nav) }
-        val order = listOf("loopback", "probe", "bind", "silent", "fallback", "localBillCacheDays", "sentinel")
+        val order = listOf("loopback", "probe", "silent", "fallback", "localBillCacheDays", "sentinel")
         val positions = order.map { item(it).fetchSemanticsNode().positionInRoot.y }
         assertTrue(positions.zipWithNext().all { (first, second) -> first < second })
-        val dependent = listOf("probe", "bind", "silent", "fallback", "localBillCacheDays", "sentinel", "pay",
-            "open", "worker", "mode", "reviews", "pull", "refundAi", "strategy", "done", "partial",
+        val dependent = listOf("probe", "silent", "fallback", "localBillCacheDays", "sentinel", "pay",
+            "open", "worker", "mode", "pull", "refundAi", "strategy", "done", "partial",
             "refundCategory", "refundTag", "sync")
         for (key in dependent) item(key).assertIsNotEnabled()
-        for (key in listOf("enabled", "paste", "endpoint", "token", "loopback", "import", "audit")) {
+        for (key in listOf("enabled", "paste", "endpoint", "token", "loopback", "reviews")) {
             item(key).assertIsEnabled()
         }
         item("silent").performScrollTo().performClick()
@@ -125,28 +125,31 @@ class SettingsLifecycleTest : AppServerTestBase() {
         item("enabled").performScrollTo().performClick()
         item("hours").assertIsNotEnabled()
         item("probe").assertIsNotEnabled()
-        item("audit").performScrollTo().performClick()
-        assertEquals(R.id.mcpAuditPage, destination)
+        item("reviews").performScrollTo().performClick()
+        assertEquals(R.id.billBufferPage, destination)
     }
 
-    @Test fun billsExposeAuditOnlyForTheActiveYiMuLedgerAndRefreshOnReturn() {
+    @Test fun bufferIsAlwaysAvailableAndClearFollowsLedgerCapabilities() {
         LedgerTestServer(license)
         PrefManager.yimuMcpEnabled = false
         val page = BillPage()
         compose.setContent { page.Render(nav) }
-        val audit = compose.onNodeWithTag(BillTags.MCP_AUDIT)
-        audit.assertDoesNotExist()
+        val buffer = compose.onNodeWithTag(BillTags.BUFFER)
+        buffer.assertIsDisplayed().assertContentDescriptionEquals(app.getString(R.string.buffer_title))
+        compose.onNodeWithTag(BillTags.CLEAR).assertExists()
         compose.runOnIdle {
             PrefManager.yimuMcpEnabled = true
             page.onResume()
         }
-        audit.assertIsDisplayed().assertContentDescriptionEquals(app.getString(R.string.yimu_audit)).performClick()
-        assertEquals(R.id.mcpAuditPage, destination)
+        compose.onNodeWithTag(BillTags.CLEAR).assertDoesNotExist()
+        buffer.performClick()
+        assertEquals(R.id.billBufferPage, destination)
         compose.runOnIdle {
             PrefManager.bookApp = "other.test.book"
             page.onResume()
         }
-        audit.assertDoesNotExist()
+        buffer.assertIsDisplayed()
+        compose.onNodeWithTag(BillTags.CLEAR).assertExists()
     }
 
     @Test fun detachedSettingsStillReportsActivationFailure() {

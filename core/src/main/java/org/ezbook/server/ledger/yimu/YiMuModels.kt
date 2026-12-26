@@ -90,13 +90,10 @@ data class BillPatch(
     }
 }
 
-data class WriteResult(
-    val writeLogId: String, val remoteId: String, val summary: String, val beforeJson: String,
-    val afterJson: String, val remoteIds: List<String>,
-    // 一木已返回写入回执，但编号含敏感信息，不能作为可用的关联凭证。
-    val needsReview: Boolean = false,
-)
-data class WriteLog(val id: String, val action: String, val summary: String, val undone: Boolean, val time: Long)
+data class WriteResult(val remoteIds: List<String>) {
+    val remoteId get() = remoteIds.firstOrNull().orEmpty()
+}
+
 data class AccountFlow(val id: String, val time: Long, val amount: Double, val balance: Double, val remark: String)
 data class Debt(val id: String, val account: String, val type: String, val amount: Double, val remaining: Double?)
 data class Reimbursement(val billId: String, val amount: Double, val status: String, val remark: String)
@@ -148,7 +145,7 @@ internal fun JsonElement.str(vararg keys: String): String {
         else -> ""
     }
 }
-/** 查账必须区分真正的 0 元和缺失、溢出等无效金额。可选的审计快照仍允许缺字段。 */
+/** 查账必须区分真正的 0 元和缺失、溢出等无效金额。非查询的可选字段仍允许缺失。 */
 private fun JsonElement.decimal(): BigDecimal {
     val value = takeIf { it.isJsonPrimitive }?.asString?.trim()?.toBigDecimalOrNull() ?: invalidResponse()
     val number = value.toDouble()

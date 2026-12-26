@@ -12,7 +12,12 @@ data class LedgerCapabilities(
     val supportsSilentWrite: Boolean = false,
     val supportsRefundUpdate: Boolean = false,
     val supportsUriFallback: Boolean = false,
-)
+) {
+    val isBidirectionalMcp: Boolean get() = supportsBillQuery && supportsSilentWrite
+    val supportsDirectRemoteEdit: Boolean get() = supportsBillQuery && supportsRefundUpdate
+}
+
+enum class DuplicateResolution { KEEP_REMOTE, UPDATE_REMOTE_WITH_LOCAL, KEEP_BOTH }
 
 fun interface UriLauncher {
     suspend fun launch(uri: Uri): Boolean
@@ -31,8 +36,9 @@ data class LedgerSyncOptions(
     val isCreditAccount: (String) -> Boolean = { false },
     /** 异步等待后、发出实际写入前，由宿主核对本地原始账单是否仍有效。 */
     val isCurrent: (suspend () -> Boolean)? = null,
-    /** 日志须核对原始字段，包括发送前按用户偏好移除的账户。 */
+    /** 写入关联前核对原始字段，包括发送前按用户偏好移除的账户。 */
     val receiptIdFilter: ReceiptIdFilter? = null,
+    val skipDuplicateCheck: Boolean = false,
 )
 
 /** 仅供回执保护使用。不要把原始账单或字段放进 LedgerSyncOptions 的 toString。 */
@@ -40,8 +46,6 @@ class ReceiptIdFilter(
     private val source: BillInfoModel,
     private val related: List<String> = emptyList(),
 ) {
-    private fun key(text: String) = text.filter(Char::isLetterOrDigit).lowercase()
-
     internal fun echoesText(id: String): Boolean = with(source) {
         sequenceOf(shopName, shopItem, remark, accountNameFrom, accountNameTo,
             rawAccountNameFrom, rawAccountNameTo, bookName, cateName, tags)
@@ -62,16 +66,6 @@ class ReceiptIdFilter(
                 candidate.contains(normalized, true)
         }
     }
-
-    internal fun allows(id: String): Boolean {
-        val candidate = key(id)
-        if (candidate.isEmpty()) return false
-        return with(source) {
-            sequenceOf(shopName, shopItem, remark, accountNameFrom, accountNameTo,
-                rawAccountNameFrom, rawAccountNameTo, bookName, cateName, tags)
-                .map(::key).none { it.isNotEmpty() && (candidate.contains(it) || it.contains(candidate)) }
-        }
-    }
 }
 
 enum class LedgerChannel { LOCAL, MCP, URI }
@@ -80,13 +74,12 @@ data class LedgerSyncResult(
     val success: Boolean,
     val channel: LedgerChannel? = null,
     val remoteId: String = "",
-    val writeLogId: String = "",
     val reason: String = "",
     val bills: List<BookBillModel> = emptyList(),
     val defaultBook: String = "",
     /** 本次只清理了不存在的远端关联；不得在同一次同步中自动新增。 */
     val remoteMissing: Boolean = false,
-    val needsReview: Boolean = false,
+    val duplicateSuspected: Boolean = false,
 ) {
     companion object {
         fun uri(started: Boolean) = LedgerSyncResult(

@@ -109,6 +109,13 @@ object BillAPI {
 
     suspend fun get(id: Long): BillInfoModel? = coreCall(null) { dao.queryId(id) }
 
+    suspend fun uncommitted(): List<BillInfoModel> = coreCall(emptyList()) { dao.loadUncommitted() }
+
+    suspend fun bufferBills(sinceMillis: Long): List<BillInfoModel> =
+        coreCall(emptyList()) { dao.loadBuffer(sinceMillis) }
+
+    suspend fun setSyncError(id: Long, error: String) = coreCall(Unit) { dao.updateSyncError(id, error) }
+
     private fun monthBounds(year: Int, month: Int): Pair<Long, Long> {
         val calendar = Calendar.getInstance().apply {
             set(year, month - 1, 1, 0, 0, 0)

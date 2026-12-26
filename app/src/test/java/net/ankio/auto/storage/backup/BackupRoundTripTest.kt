@@ -17,6 +17,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.ezbook.server.db.Db
 import org.ezbook.server.constant.Setting
+import org.ezbook.server.db.model.AppDataModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -70,16 +71,26 @@ class BackupRoundTripTest : AppServerTestBase() {
     @Test fun restoresV203WithRealV21SchemaAndOriginalBill() = restoreLegacy(21)
     @Test fun restoresV203WithRealV22SchemaAndOriginalBill() = restoreLegacy(22)
 
-    @Test fun ruleAuditSurvivesV23Backup() = runBlocking<Unit> {
+    @Test fun restoresV203WithRealV23SchemaAndOriginalBill() = restoreLegacy(23)
+
+    @Test fun ruleAuditAndBufferSurviveV24Backup() = runBlocking<Unit> {
         val audit = org.ezbook.server.db.model.RuleChangeAuditModel(
             summary = "test", operationsJson = "[]", beforeJson = "{}", afterJson = "{}"
         )
         val id = db.ruleChangeAuditDao().insert(audit)
+        val source = db.dataDao().insert(AppDataModel().apply { data = "Synthetic source" })
+        val bill = BillInfoModel(money = 32.1, appDataId = source, syncError = "Offline")
+        val billId = BillAPI.put(bill)
         val out = File(app.cacheDir, "audit.pk")
         drive { BackupFileManager(app).packData(out.absolutePath) }
         db.ruleChangeAuditDao().markUndone(id)
+        BillAPI.remove(billId)
+        db.dataDao().delete(source)
         drive { BackupFileManager(app).unpackData(out) }
         assertEquals(audit.copy(id = id), Db.get().ruleChangeAuditDao().get(id))
+        assertEquals(source, BillAPI.get(billId)!!.appDataId)
+        assertEquals("Synthetic source", Db.get().dataDao().byId(source)?.data)
+        assertEquals("Offline", BillAPI.get(billId)!!.syncError)
     }
 
     private fun restoreLegacy(version: Int) = runBlocking<Unit> {
@@ -93,7 +104,9 @@ class BackupRoundTripTest : AppServerTestBase() {
             File("../core/schemas/org.ezbook.server.db.AppDatabase/$version.json").readText()
         ).asJsonObject.getAsJsonObject("database")
         SQLiteDatabase.openDatabase(temp.resolve("auto.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { file ->
-            file.execSQL("DROP TABLE rule_change_audit")
+            file.execSQL("ALTER TABLE BillInfoModel DROP COLUMN appDataId")
+            file.execSQL("ALTER TABLE BillInfoModel DROP COLUMN syncError")
+            if (version < 23) file.execSQL("DROP TABLE rule_change_audit")
             if (version == 21) listOf("external_bill", "refund_match", "mcp_write_audit", "ledger_sync_state").forEach {
                 file.execSQL("DROP TABLE $it")
             }
@@ -107,7 +120,9 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertEquals(null, setting("marker"))
         assertEquals(108.75, BillAPI.get(id)!!.money, 0.0)
         assertEquals("旧版账单", BillAPI.get(id)!!.remark)
-        assertEquals(23, Db.get().openHelper.readableDatabase.version)
+        assertEquals(0L, BillAPI.get(id)!!.appDataId)
+        assertEquals("", BillAPI.get(id)!!.syncError)
+        assertEquals(24, Db.get().openHelper.readableDatabase.version)
         assertEquals(0, Db.get().externalBillDao().count())
     }
 

@@ -4,7 +4,7 @@ import androidx.room.withTransaction
 import org.ezbook.server.constant.DefaultData
 import java.util.concurrent.TimeUnit
 
-/** 仅删除本机缓存。保留审计记录，用于撤销及追溯。 */
+/** 只裁剪双向模式的本机缓存，保留账单关联。其他模式的本地账本不设期限。 */
 object BillCacheCleaner {
     data class Pruned(val synced: Int, val external: Int, val retentionDays: Int)
 
@@ -15,7 +15,7 @@ object BillCacheCleaner {
         localBillCacheDays: Int = DefaultData.LOCAL_BILL_CACHE_DAYS,
         now: Long = System.currentTimeMillis(),
     ): Pruned {
-        if (!yimuMcpEnabled) return Pruned(0, 0, 365)
+        if (!yimuMcpEnabled) return Pruned(0, 0, 0)
         val days = retentionDays(localBillCacheDays)
         fun cutoff(age: Int) = now - TimeUnit.DAYS.toMillis(age.toLong())
         val db = Db.get()

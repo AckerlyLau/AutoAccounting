@@ -15,6 +15,7 @@
 
 package org.ezbook.server.db.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import org.ezbook.server.constant.BillState
@@ -152,7 +153,15 @@ data class BillInfoModel(
     /**
      * 映射前的原始目标账户名。
      */
-    var rawAccountNameTo: String = ""
+    var rawAccountNameTo: String = "",
+
+    /** 原始通知、短信或截图的记录编号。旧账单没有来源时为 0。 */
+    @ColumnInfo(defaultValue = "0")
+    var appDataId: Long = 0L,
+
+    /** 上次提交失败的可展示原因，成功后清空。 */
+    @ColumnInfo(defaultValue = "''")
+    var syncError: String = "",
 ) {
     companion object {
         /** 标志位：无 */

@@ -245,4 +245,30 @@ class RecognitionSafetyTest : CoreTestBase() {
         db.openHelper.writableDatabase.execSQL("CREATE TRIGGER no_op BEFORE UPDATE ON BillInfoModel BEGIN SELECT RAISE(ABORT,'unexpected'); END")
         assertTrue(AssetsMapAPI.reapply())
     }
+
+    @Test fun localDedupUsesConfiguredTimeAndConvertedAmountBeforeChannelRules() = runBlocking<Unit> {
+        SettingAPI.setBatch(mapOf(
+            Setting.AUTO_GROUP to "true", Setting.AUTO_GROUP_TIME_THRESHOLD to "12",
+            Setting.SETTING_BASE_CURRENCY to "EUR",
+        ))
+        val base = BillInfoModel(
+            type = BillType.Income, money = 9.0, time = 100000, channel = "银行", accountNameFrom = "卡(1234)",
+            appDataId = 19L,
+        )
+        val bills = db.billInfoDao()
+        val parent = bills.insert(base)
+        val refund = base.copy(
+            type = BillType.IncomeRefund, money = 10.0, time = base.time + 12000, channel = "支付",
+            currency = CurrencyModel("USD", "EUR", 0.90).toJson(), accountNameFrom = "银行卡",
+            rawAccountNameFrom = "尾号1234", appDataId = 20L,
+        )
+        for (invalid in listOf(
+            refund.copy(time = refund.time + 1), refund.copy(rawAccountNameFrom = "尾号5678"),
+            refund.copy(currency = "USD"), refund.copy(money = 11.0), refund.copy(channel = base.channel),
+        )) assertNull(DuplicateDetector.detect(invalid))
+        refund.id = bills.insert(refund)
+        assertEquals(parent, DuplicateDetector.detect(refund)!!.id)
+        assertEquals(19L, bills.queryId(parent)!!.appDataId)
+        assertEquals(20L, bills.queryGroup(parent).single().appDataId)
+    }
 }

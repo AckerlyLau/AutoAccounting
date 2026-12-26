@@ -56,6 +56,8 @@ subprojects {
             "-XX:+UseParallelGC",
             "-XX:+TieredCompilation",
             "-XX:TieredStopAtLevel=1",
+            // JDK 21 的 C1 模式只预留 48 MiB，连续运行 Robolectric 时方法句柄会耗尽代码缓存。
+            "-XX:ReservedCodeCacheSize=128m",
         )
     }
 

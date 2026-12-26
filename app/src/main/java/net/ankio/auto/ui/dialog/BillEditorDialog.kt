@@ -34,6 +34,7 @@ import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.RemoteBillRef
 import net.ankio.auto.App
 import net.ankio.auto.R
+import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.http.api.AssetsAPI
 import net.ankio.auto.http.api.AssetsMapAPI
 import net.ankio.auto.http.api.BookNameAPI
@@ -41,7 +42,6 @@ import net.ankio.auto.http.api.CategoryRuleAPI
 import net.ankio.auto.http.api.RuleManageAPI
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposeSheetDialog
-import net.ankio.auto.ui.screen.billeditor.AccountLayout
 import net.ankio.auto.ui.screen.billeditor.BillEditor
 import net.ankio.auto.ui.screen.billeditor.BillEditorFeatures
 import net.ankio.auto.ui.screen.billeditor.BillEditorHost
@@ -78,13 +78,13 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     fun setOnConfirm(callback: (BillInfoModel) -> Unit) = apply { onConfirmClick = callback }
 
     private fun features() = BillEditorFeatures(
-        yiMu = remote == null && PrefManager.usesYiMuLedger() && PrefManager.yimuMcpSilentWrite,
+        yiMu = remote == null && PrefManager.refundConfig() != null,
         assetManage = PrefManager.featureAssetManage, debt = PrefManager.featureDebt, reimbursement = PrefManager.featureReimbursement,
         fee = PrefManager.featureFee, multiCurrency = PrefManager.featureMultiCurrency, tag = PrefManager.featureTag,
         flagNotCount = PrefManager.billFlagNotCount, flagNotBudget = PrefManager.billFlagNotBudget, showRuleName = PrefManager.showRuleName,
     ).let { features ->
-        if (remote?.remoteOnly == true) features.copy(
-            remoteOnly = true, fee = false, multiCurrency = false, flagNotCount = false, flagNotBudget = false,
+        if (remote != null) features.copy(
+            remoteEdit = true, fee = false, multiCurrency = false, flagNotCount = false, flagNotBudget = false,
             showRuleName = false,
         ) else features
     }
@@ -102,14 +102,12 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
                 !bill.money.isFinite() || bill.money <= 0) return@LaunchedEffect
             val snapshot = bill.copy()
             val config = PrefManager.refundConfig() ?: return@LaunchedEffect
-            val binding = runCatchingExceptCancel { config.bindingLabel() }.getOrNull() ?: return@LaunchedEffect
             s.matching = true
             try {
                 delay(350)
-                if (binding != PrefManager.refundBinding()) return@LaunchedEffect
                 val result = runCatchingExceptCancel { YiMuMcpAPI.matchRefund(snapshot, config) }.getOrNull()
-                if (result != null && binding == PrefManager.refundBinding()) {
-                    s.recommend(snapshot, result, binding)
+                if (result != null && PrefManager.refundConfig() != null) {
+                    s.recommend(snapshot, result)
                 }
             } finally {
                 s.matching = false
@@ -175,12 +173,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
             .apply {
                 val editor = state
                 if (editor != null && editor.canMatch) {
-                    val binding = PrefManager.refundBinding()
-                    if (binding == null) {
-                        ToastUtils.warn(R.string.yimu_refund_reselect)
-                        return
-                    }
-                    setBoundRefund(editor, binding)
+                    setRefundEditor(editor)
                 } else setCallback { edit { extendData = selected.joinToString(", ") } }
             }.show()
     }
@@ -216,11 +209,11 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         val bill = s.bill
         if (!validAmount(bill)) return
         val link = remote
-        if (link?.remoteOnly == true) {
+        if (link != null) {
             saveRemote(bill, link)
             return
         }
-        if (bill.id < 0 || link != null && !PrefManager.usesYiMuLedger()) {
+        if (bill.id < 0) {
             ToastUtils.warn(R.string.yimu_edit_changed)
             return
         }
@@ -230,8 +223,8 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         val asset = s.rememberAsset
         val createRule = s.shouldRememberCategory()
         updating = true
-        BillTool.saveBill(snapshot, refundMatchId = s.refundMatchId, link = link,
-            selectionBinding = s.selectionBinding, selectionFingerprint = s.selectionFingerprint,
+        BillTool.saveBill(snapshot, refundMatchId = s.refundMatchId,
+            selectionFingerprint = s.selectionFingerprint,
             onResult = { result ->
                 if (result == BillTool.SaveResult.Saved) {
                     rememberSettings(snapshot, category, asset, createRule)
@@ -280,7 +273,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     }
 
     private fun saveRemote(bill: BillInfoModel, link: RemoteBillRef) {
-        if (!PrefManager.usesYiMuLedger()) {
+        if (!AppAdapterManager.adapter().capabilities.supportsDirectRemoteEdit) {
             ToastUtils.warn(R.string.yimu_edit_changed)
             return
         }
@@ -294,12 +287,13 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         App.launch {
             try {
                 val result = runCatchingExceptCancel {
-                    YiMuMcpAPI.updateRemoteOnlyBill(config, link.remoteId, snapshot, link.initialTags, expected = link)
+                    YiMuMcpAPI.updateRemoteBill(config, link.remoteId, snapshot, link.initialTags, link.localBillId)
                 }
                 val failure = result.exceptionOrNull()
                 when {
-                    failure == null -> ToastUtils.info(R.string.yimu_edit_saved)
-                    (failure as? McpException)?.toolFailure == McpException.ToolFailure.NOT_FOUND ->
+                    result.getOrNull()?.success == true -> ToastUtils.info(R.string.yimu_edit_saved)
+                    result.getOrNull()?.remoteMissing == true ||
+                        (failure as? McpException)?.toolFailure == McpException.ToolFailure.NOT_FOUND ->
                         ToastUtils.warn(R.string.yimu_edit_gone)
                     else -> {
                         ToastUtils.error(R.string.yimu_edit_failed)
@@ -318,22 +312,16 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         fun showLedgerBill(
             context: Context, bill: BillInfoModel, link: RemoteBillRef?, onConfirm: (BillInfoModel) -> Unit,
         ) {
-            if (bill.id < 0 && link?.remoteOnly != true) {
+            if (bill.id < 0 && link == null) {
                 ToastUtils.warn(R.string.yimu_edit_changed)
                 return
             }
-            if (link?.remoteOnly == true && bill.type != BillType.Income && bill.type != BillType.Expend) {
+            if (link != null && bill.type != BillType.Income && bill.type != BillType.Expend) {
                 ToastUtils.warn(R.string.yimu_edit_unsupported)
                 return
             }
             // 编辑投影的独立副本，取消、拒绝和网络失败均不修改列表。
-            // 在生成出站快照前补回仅用于本地保存的元数据，确保回执校验与入库版本一致。
-            val source = link?.localSnapshot
-            val editing = when {
-                source != null -> bill.copy(app = source.app, auto = source.auto, currency = source.currency)
-                link != null -> bill.copy()
-                else -> bill
-            }
+            val editing = bill.copy()
             BaseSheetDialog.create<BillEditorDialog>(context)
                 .apply { remote = link }
                 .setBillInfo(editing)

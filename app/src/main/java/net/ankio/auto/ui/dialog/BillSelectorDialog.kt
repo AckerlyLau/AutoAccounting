@@ -61,20 +61,18 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
         decision = result
     }
 
-    private var queryBinding: String? = null
     private var fingerprints = emptyMap<String, String>()
 
     /** A preexisting ID is not a fresh selection, even when another ledger uses the same ID. */
-    internal fun setBoundRefund(editor: BillEditorState, binding: String) = apply {
+    internal fun setRefundEditor(editor: BillEditorState) = apply {
         val input = editor.refundInput
-        queryBinding = binding
-        if (editor.selectionBinding != binding || editor.selectionFingerprint.isBlank()) selectedBills.clear()
-        setRefund(editor.bill.copy(), editor.recommendationFor(binding)) { id, expense ->
-            if (editor.refundInput != input || !editor.canMatch || binding != PrefManager.refundBinding() ||
+        if (editor.selectionFingerprint.isBlank()) selectedBills.clear()
+        setRefund(editor.bill.copy(), editor.recommendationFor()) { id, expense ->
+            if (editor.refundInput != input || !editor.canMatch || PrefManager.refundConfig() == null ||
                 id.isNotBlank() && (expense == null || id !in fingerprints)) {
                 ToastUtils.warn(R.string.yimu_refund_reselect)
             } else {
-                editor.chooseRefund(id, expense, binding, fingerprints[id].orEmpty())
+                editor.chooseRefund(id, expense, fingerprints[id].orEmpty())
             }
         }
     }
@@ -82,11 +80,9 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
     private suspend fun fetch(): List<BookBillModel> {
         val input = refund ?: return AppAdapterManager.adapter().syncWaitBills(billType, bookName).bills
         val config = PrefManager.refundConfig() ?: return emptyList()
-        val binding = config.bindingLabel()
-        if (queryBinding != null && binding != queryBinding) return emptyList()
         val rows = decision?.candidates?.takeIf { it.isNotEmpty() }
             ?: YiMuMcpAPI.refundCandidates(input, config)
-        if (binding != PrefManager.refundBinding()) {
+        if (PrefManager.refundConfig() == null) {
             ToastUtils.warn(R.string.yimu_refund_reselect)
             return emptyList()
         }
@@ -112,7 +108,7 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
         }
         LaunchedEffect(state) { state.refresh() }
         BillSelector(state) {
-            if (queryBinding != null && (state.loading || !state.interacted)) {
+            if (onRefund != null && (state.loading || !state.interacted)) {
                 dismiss()
                 return@BillSelector
             }

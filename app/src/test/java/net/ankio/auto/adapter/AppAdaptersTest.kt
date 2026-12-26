@@ -77,25 +77,16 @@ class AppAdaptersTest : AppServerTestBase() {
         assertEquals(BillState.Synced, BillAPI.get(bill.id)!!.state)
     }
 
-    @Test fun pendingAuditCannotBeBypassedBySwitchingToUri() = drive {
+    @Test fun capabilitiesFollowConfigurationWithoutAProbeOrSilentWrite() {
         val yiMu = AppAdapterManager.adapterList().single { it.pkg == "com.wangc.bill" }
-        val bill = BillInfoModel(type = BillType.IncomeRefund, money = 7.0, state = BillState.Edited)
-        bill.id = BillAPI.put(bill)
-        val audit = db.mcpWriteAuditDao()
-        audit.insert(org.ezbook.server.db.model.McpWriteAuditModel(
-            writeLogId = "unconfirmed", action = "add_bill", localBillId = bill.id,
-        ))
-        for (enabled in listOf(false, true)) {
-            PrefManager.yimuMcpEnabled = enabled
-            PrefManager.yimuMcpSilentWrite = !enabled
-            assertTrue(!yiMu.syncBill(bill).success)
-            assertEquals(null, shadowOf(app).nextStartedActivity)
-            assertEquals(BillState.Edited, BillAPI.get(bill.id)!!.state)
-            assertEquals(BillState.Edited, bill.state)
-        }
-        audit.markUndone("unconfirmed")
-        assertTrue(yiMu.syncBill(bill).success)
-        assertEquals("yimu", shadowOf(app).nextStartedActivity.data?.scheme)
+        PrefManager.yimuMcpEnabled = false
+        assertTrue(!yiMu.capabilities.isBidirectionalMcp)
+        PrefManager.yimuMcpEnabled = true
+        PrefManager.yimuMcpSilentWrite = false
+        assertTrue(yiMu.capabilities.isBidirectionalMcp)
+        assertTrue(yiMu.capabilities.supportsDirectRemoteEdit)
+        assertTrue(AppAdapterManager.adapterList().filter { it !== yiMu }.none { it.capabilities.isBidirectionalMcp })
+        assertEquals(0, license.requestCount)
     }
 
     @Test fun mcpPreferencesSyncOnlyNonSecrets() = drive {

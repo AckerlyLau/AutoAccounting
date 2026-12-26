@@ -15,51 +15,56 @@
 
 package net.ankio.auto.ui.screen.bill
 
-import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
-import androidx.compose.ui.Alignment
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Box
-import net.ankio.auto.ui.screen.common.SectionLabel
-import net.ankio.auto.ui.screen.common.RowDivider
-import net.ankio.auto.ui.screen.common.DesignChip
-import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.BillRow
 import net.ankio.auto.ui.screen.common.BillRowPrefs
 import net.ankio.auto.ui.screen.common.ConfirmSheet
+import net.ankio.auto.ui.screen.common.DesignCard
+import net.ankio.auto.ui.screen.common.DesignChip
 import net.ankio.auto.ui.screen.common.EmptyHint
-import net.ankio.auto.ui.screen.common.FilterDropdown
 import net.ankio.auto.ui.screen.common.ListPage
+import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.auto.ui.screen.common.SearchField
+import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.theme.AnkioTheme
-import net.ankio.theme.compat.ThemeCheckbox
-import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
-import net.ankio.theme.settings.ThemeSectionHeader
+import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.BillInfoModel
 
 object BillTags {
     const val SEARCH = "bill:search"
     const val SYNC = "bill:sync"
-    const val MCP_AUDIT = "bill:mcpAudit"
+    const val BUFFER = "bill:buffer"
     const val CLEAR = "bill:clear"
     fun chip(key: String) = "bill:chip:$key"
 }
@@ -76,7 +81,9 @@ fun BillScreen(
     onPickMonth: () -> Unit,
     onSync: () -> Unit,
     prefs: BillRowPrefs = BillRowPrefs(),
-    onMcpAudit: (() -> Unit)? = null,
+    onBuffer: () -> Unit = {},
+    onReview: () -> Unit = onBuffer,
+    onEditPending: (BillInfoModel) -> Unit = onEdit,
 ) {
     val colors = AnkioTheme.colorScheme
     ListPage(stringResource(R.string.title_order), onBack, actions = {
@@ -87,12 +94,10 @@ fun BillScreen(
         ThemeIconButton(onClick = onSync, modifier = Modifier.testTag(BillTags.SYNC)) {
             ThemeIcon(R.drawable.ic_sync2, stringResource(R.string.item_sync), tint = colors.onSurface)
         }
-        if (onMcpAudit != null) {
-            ThemeIconButton(onClick = onMcpAudit, modifier = Modifier.testTag(BillTags.MCP_AUDIT)) {
-                ThemeIcon(R.drawable.ic_history, stringResource(R.string.yimu_audit), tint = colors.onSurface)
-            }
+        ThemeIconButton(onClick = onBuffer, modifier = Modifier.testTag(BillTags.BUFFER)) {
+            ThemeIcon(R.drawable.ic_history, stringResource(R.string.buffer_title), tint = colors.primary)
         }
-        ThemeIconButton(onClick = vm::requestClear, modifier = Modifier.testTag(BillTags.CLEAR)) {
+        if (!vm.bidirectional) ThemeIconButton(onClick = vm::requestClear, modifier = Modifier.testTag(BillTags.CLEAR)) {
             ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.item_clear), tint = colors.onSurface)
         }
     }) {
@@ -110,25 +115,49 @@ fun BillScreen(
                 stringResource(R.string.item_wait_sync) to BillState.Edited,
                 stringResource(R.string.item_wait_edit) to BillState.Wait2Edit,
             )
-            states.forEach { (label, st) ->
+            if (!vm.bidirectional) states.forEach { (label, st) ->
                 DesignChip(label, vm.state == st, BillTags.chip(st.name)) { vm.selectState(if (vm.state == st) null else st) }
             }
         }
         if (vm.degraded || vm.boundedWindow) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            val warning = AnkioTheme.design.colors.warning
+            Row(Modifier.fillMaxWidth().then(if (vm.degraded) Modifier.background(warning.copy(alpha = .16f))
+                else Modifier).padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (vm.degraded) ThemeIcon(Icons.Filled.Warning, null, tint = warning)
                 ThemeText(stringResource(if (vm.degraded) R.string.yimu_ledger_offline else R.string.yimu_ledger_window),
-                    AnkioTheme.textStyles.body2, colors.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    AnkioTheme.textStyles.body2, colors.onSurface, modifier = Modifier.weight(1f))
                 if (vm.degraded) ThemeText(stringResource(R.string.yimu_ledger_retry), AnkioTheme.textStyles.body1,
                     colors.primary, modifier = Modifier.testTag("bill.retry").clickable { vm.reload() }.padding(8.dp))
             }
         }
         val groups = vm.groups
-        if (vm.loaded && groups.isEmpty()) EmptyHint(
+        var expanded by remember(vm, vm.pending.isEmpty()) { mutableStateOf(true) }
+        if (vm.loaded && groups.isEmpty() && vm.pending.isEmpty()) EmptyHint(
             title = stringResource(R.string.empty_bill_title), hint = stringResource(R.string.empty_bill_hint),
             icon = androidx.compose.material.icons.Icons.Outlined.ReceiptLong,
         )
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (vm.pending.isNotEmpty()) {
+                item("pending") {
+                    DesignCard {
+                        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f).testTag("bill.pending.toggle").clickable { expanded = !expanded }
+                                .padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                ThemeText(stringResource(R.string.buffer_count, vm.pending.size), AnkioTheme.design.type.rowTitle,
+                                    colors.onSurface, Modifier.weight(1f))
+                                ThemeIcon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                    null, tint = colors.onSurface)
+                            }
+                            BufferAction(R.string.buffer_all, "bill.pending.all", onClick = onBuffer)
+                        }
+                    }
+                }
+                if (expanded) items(vm.pending, key = { "pending_${it.bill.id}" }) { row ->
+                    DesignCard { PendingBillRow(row, vm.submitting == null, onEditPending, vm::submit, onReview) }
+                }
+            }
             // 设计稿：按日期分组，每天一张卡片，行间细分隔线
             groups.forEach { g ->
                 item(key = "h_" + g.date) { BillDayHeaderRow(g.date, g.bills) }
@@ -136,7 +165,11 @@ fun BillScreen(
                     DesignCard {
                         g.bills.forEachIndexed { i, b ->
                             if (i > 0) RowDivider(start = 66.dp)
-                            BillRow(b, onClick = { onEdit(b) }, onLongClick = { vm.requestDelete(b) }, onMore = if (b.id > 0) ({ onMore(b) }) else null, prefs = prefs, container = false)
+                            BillRow(b, onClick = {
+                                if (vm.canEdit(b)) onEdit(b) else ToastUtils.warn(R.string.buffer_read_only)
+                            }, onLongClick = { vm.requestDelete(b) },
+                                onMore = if (!vm.bidirectional && b.id > 0) ({ onMore(b) }) else null,
+                                prefs = prefs, container = false)
                         }
                     }
                 }
@@ -144,17 +177,9 @@ fun BillScreen(
         }
     }
     vm.pendingDelete?.let {
-        ConfirmSheet(stringResource(R.string.delete_title), stringResource(if (vm.deletingRemoteOnly) R.string.yimu_remote_only_delete else R.string.delete_bill_message),
-            vm::confirmDeletePending, vm::cancelDelete) {
-            if (vm.canDeleteRemote) {
-                Row(Modifier.clickable { vm.selectRemoteDelete(!vm.deleteRemote) },
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemeCheckbox(vm.deleteRemote, vm::selectRemoteDelete, Modifier.testTag("bill.deleteRemote"))
-                    ThemeText(stringResource(R.string.yimu_delete_linked), AnkioTheme.textStyles.body1,
-                        AnkioTheme.colorScheme.onSurface)
-                }
-            }
-        }
+        ConfirmSheet(stringResource(R.string.delete_title),
+            stringResource(if (vm.deletingRemote) R.string.yimu_remote_only_delete else R.string.delete_bill_message),
+            vm::confirmDeletePending, vm::cancelDelete)
     }
     if (vm.confirmClear) {
         ConfirmSheet(stringResource(R.string.delete_data), stringResource(R.string.delete_msg), vm::clearAll, vm::cancelClear)

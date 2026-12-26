@@ -20,61 +20,69 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import java.util.Calendar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
-import org.ezbook.server.ledger.yimu.LedgerBillView
-import org.ezbook.server.ledger.yimu.RemoteBillRef
-import org.ezbook.server.ledger.yimu.YiMuLedgerReader
-import org.ezbook.server.tools.runCatchingExceptCancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
-import net.ankio.auto.utils.PrefManager
-import org.ezbook.server.ledger.mcp.McpException
 import net.ankio.auto.ui.models.OrderGroup
+import net.ankio.auto.utils.BillTool
+import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.BillInfoModel
-import java.util.Calendar
+import org.ezbook.server.ledger.LedgerCapabilities
+import org.ezbook.server.ledger.mcp.McpException
+import org.ezbook.server.ledger.yimu.LedgerBillView
+import org.ezbook.server.ledger.yimu.RemoteBillRef
+import org.ezbook.server.ledger.yimu.YiMuLedgerReader
+import org.ezbook.server.tools.runCatchingExceptCancel
+
+data class PendingBill(val bill: BillInfoModel, val duplicate: Boolean)
 
 interface BillRepository {
+    val capabilities: LedgerCapabilities get() = LedgerCapabilities()
+    suspend fun uncommitted(): List<PendingBill> = emptyList()
     /** year/month 为空表示全部时间 */
     suspend fun grouped(states: List<String>, year: Int?, month: Int?, keyword: String): List<OrderGroup>
     suspend fun ledgerView(states: List<String>, year: Int?, month: Int?, keyword: String) =
         LedgerBillView(grouped(states, year, month, keyword))
-    suspend fun removeRemoteOnly(link: RemoteBillRef) { error("No remote ledger") }
+    suspend fun removeRemote(link: RemoteBillRef): Boolean = false
     suspend fun remove(id: Long)
-    suspend fun linkedReceipt(id: Long): String? = null
-    suspend fun removeLinked(bill: BillInfoModel, receipt: String) { error("No remote bill") }
     suspend fun clear()
 
     object Default : BillRepository {
+        override val capabilities get() = AppAdapterManager.adapter().capabilities
+
+        override suspend fun uncommitted(): List<PendingBill> {
+            val bills = BillAPI.uncommitted()
+            if (bills.isEmpty()) return emptyList()
+            val duplicates = YiMuMcpAPI.pendingReviews().filter { it.reviewState == "duplicate_suspected" }
+                .mapNotNull { it.reviewPatch()?.localBillId }.toSet()
+            return bills.map { PendingBill(it, it.id in duplicates) }
+        }
+
         override suspend fun grouped(states: List<String>, year: Int?, month: Int?, keyword: String) =
             ledgerView(states, year, month, keyword).groups
 
         override suspend fun ledgerView(states: List<String>, year: Int?, month: Int?, keyword: String) =
-            if (PrefManager.usesYiMuLedger()) {
+            if (capabilities.isBidirectionalMcp) {
                 YiMuLedgerReader(PrefManager.yimuConfig()).listGrouped(states, year, month, keyword)
             } else LedgerBillView(BillAPI.listGrouped(states.toMutableList(), year, month, keyword))
 
         suspend fun recent(): LedgerBillView {
-            if (PrefManager.usesYiMuLedger()) return YiMuLedgerReader(PrefManager.yimuConfig()).recent()
+            if (capabilities.isBidirectionalMcp) return YiMuLedgerReader(PrefManager.yimuConfig()).recent()
             val cal = Calendar.getInstance()
             return ledgerView(billStates(null), cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, "")
         }
 
-        override suspend fun linkedReceipt(id: Long) =
-            if (PrefManager.usesYiMuLedger()) YiMuMcpAPI.deletableWrite(id)?.writeLogId else null
-        override suspend fun removeLinked(bill: BillInfoModel, receipt: String) {
-            check(PrefManager.usesYiMuLedger())
-            AppAdapterManager.deleteLinkedBill(bill, receipt)
-        }
-        override suspend fun removeRemoteOnly(link: RemoteBillRef) {
-            check(PrefManager.usesYiMuLedger())
-            YiMuMcpAPI.deleteRemoteOnlyBill(PrefManager.yimuConfig(), link.remoteId, expected = link)
+        override suspend fun removeRemote(link: RemoteBillRef): Boolean {
+            if (!capabilities.supportsDirectRemoteEdit) return false
+            return YiMuMcpAPI.deleteRemoteBill(PrefManager.yimuConfig(), link.remoteId, link.localBillId).success
         }
         override suspend fun remove(id: Long) { check(BillAPI.removeConfirmed(id)) }
         override suspend fun clear() { BillAPI.clear() }
@@ -99,12 +107,22 @@ class BillViewModel(
     private val confirmDelete: () -> Boolean = { true },
     now: Calendar = Calendar.getInstance(),
     private val searchDebounceMs: Long = 300,
-    private val onDeleteFailure: (Int) -> Unit = {},
+    private val onError: (Int) -> Unit = {},
 ) : ViewModel() {
     private var ledger by mutableStateOf(LedgerBillView(emptyList()))
     val groups get() = ledger.groups
     val degraded get() = ledger.degraded
-    val boundedWindow get() = ledger.fromRemote && month == null
+    var bidirectional by mutableStateOf(repo.capabilities.isBidirectionalMcp); private set
+    val boundedWindow get() = bidirectional && month == null
+    var pending by mutableStateOf(emptyList<PendingBill>()); private set
+    var submitting by mutableStateOf<Long?>(null); private set
+
+    fun canEdit(bill: BillInfoModel): Boolean {
+        val current = repo.capabilities
+        if (current.isBidirectionalMcp != bidirectional) return false
+        return if (bidirectional) !degraded && current.supportsDirectRemoteEdit && linkFor(bill) != null
+        else bill.id > 0
+    }
     fun linkFor(bill: BillInfoModel) = ledger.remoteLinks[bill.id]
     var loaded by mutableStateOf(false); private set
     /** null 表示全部时间 */
@@ -114,23 +132,51 @@ class BillViewModel(
     var searching by mutableStateOf(false); private set
     var pendingDelete by mutableStateOf<BillInfoModel?>(null); private set
     private var deleteLink: RemoteBillRef? = null
-    val deletingRemoteOnly get() = pendingDelete != null && deleteLink?.remoteOnly == true
-    private var deleteReceipt by mutableStateOf<String?>(null)
-    val canDeleteRemote get() = deleteReceipt != null
-    var deleteRemote by mutableStateOf(false); private set
+    val deletingRemote get() = pendingDelete != null && deleteLink != null
     private var deleting = false
     var confirmClear by mutableStateOf(false); private set
 
     private var loadJob: Job? = null
+    private var pendingJob: Job? = null
+
+    fun submit(bill: BillInfoModel) {
+        if (submitting != null || bill.state == BillState.Synced) return
+        submitting = bill.id
+        viewModelScope.launch {
+            try {
+                runCatchingExceptCancel { BillTool.syncBill(bill.copy()) }
+                    .onFailure { onError(R.string.buffer_submit_failed) }
+                reload()
+            } finally {
+                submitting = null
+            }
+        }
+    }
 
     fun reload(debounce: Boolean = false) {
         loadJob?.cancel()
+        if (bidirectional != repo.capabilities.isBidirectionalMcp) {
+            bidirectional = repo.capabilities.isBidirectionalMcp
+            ledger = LedgerBillView(emptyList())
+            state = null
+            loaded = false
+            cancelDelete()
+            cancelClear()
+        }
+        if (!debounce) {
+            pendingJob?.cancel()
+            pendingJob = viewModelScope.launch {
+                val rows = runCatchingExceptCancel { repo.uncommitted() }.getOrDefault(emptyList())
+                ensureActive()
+                pending = rows
+            }
+        }
         loadJob = viewModelScope.launch {
             if (debounce) delay(searchDebounceMs)
             val m = month
             val result = runCatchingExceptCancel {
-                repo.ledgerView(billStates(state), m?.first, m?.second, keyword)
-            }.getOrDefault(LedgerBillView(emptyList()))
+                repo.ledgerView(billStates(if (bidirectional) BillState.Synced else state), m?.first, m?.second, keyword)
+            }.getOrDefault(LedgerBillView(emptyList(), degraded = bidirectional))
             ensureActive()
             ledger = result
             loaded = true
@@ -153,63 +199,37 @@ class BillViewModel(
     }
 
     fun requestDelete(bill: BillInfoModel) {
-        if (deleting || pendingDelete != null) return
-        val link = linkFor(bill)
-        if (bill.id < 0 && link?.remoteOnly != true) return
-        val expected = bill.copy()
-        deleting = true
-        viewModelScope.launch {
-            try {
-                val receipt = if (link?.remoteOnly == true) null else repo.linkedReceipt(expected.id)
-                if (receipt != null && link != null) check(receipt == link.writeLogId)
-                // 即使普通删单免确认，有远端关联时也让用户选择，默认只删本地。
-                if (link?.remoteOnly == true || receipt != null || confirmDelete()) {
-                    deleteLink = link
-                    deleteReceipt = receipt
-                    deleteRemote = false
-                    pendingDelete = expected
-                } else {
-                    repo.remove(expected.id)
-                    removed(expected.id)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                onDeleteFailure(R.string.yimu_delete_failed)
-            } finally {
-                deleting = false
-            }
-        }
+        if (deleting || pendingDelete != null || !canEdit(bill)) return
+        deleteLink = linkFor(bill)
+        pendingDelete = bill.copy()
+        if (!bidirectional && !confirmDelete()) confirmDeletePending()
     }
-
-    fun selectRemoteDelete(selected: Boolean) { deleteRemote = selected && canDeleteRemote }
 
     fun cancelDelete() {
         pendingDelete = null
         deleteLink = null
-        deleteReceipt = null
-        deleteRemote = false
     }
 
     fun confirmDeletePending() {
         val bill = pendingDelete ?: return
         val link = deleteLink
-        val receipt = deleteReceipt.takeIf { deleteRemote }
         cancelDelete()
+        if (!canEdit(bill) || link != linkFor(bill)) return
         deleting = true
         viewModelScope.launch {
             try {
-                when {
-                    link?.remoteOnly == true -> repo.removeRemoteOnly(link)
-                    receipt != null -> repo.removeLinked(link?.localSnapshot ?: bill, receipt)
-                    else -> repo.remove(bill.id)
-                }
+                if (link != null) {
+                    if (!repo.removeRemote(link)) {
+                        onError(R.string.yimu_delete_failed)
+                        return@launch
+                    }
+                } else repo.remove(bill.id)
                 removed(bill.id)
-                if (link?.remoteOnly == true || receipt != null) reload()
+                if (link != null) reload() else pending = pending.filterNot { it.bill.id == bill.id }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onDeleteFailure(when ((e as? McpException)?.kind) {
+                onError(when ((e as? McpException)?.kind) {
                     McpException.Kind.TOOL -> R.string.yimu_delete_denied
                     McpException.Kind.AUTH, McpException.Kind.CONNECTION -> R.string.yimu_delete_unavailable
                     else -> R.string.yimu_delete_failed
@@ -219,10 +239,11 @@ class BillViewModel(
             }
         }
     }
-    fun requestClear() { confirmClear = true }
+
+    fun requestClear() { if (!bidirectional) confirmClear = true }
     fun cancelClear() { confirmClear = false }
     fun clearAll() {
         confirmClear = false
-        viewModelScope.launch { repo.clear(); reload() }
+        if (!bidirectional && !repo.capabilities.isBidirectionalMcp) viewModelScope.launch { repo.clear(); reload() }
     }
 }

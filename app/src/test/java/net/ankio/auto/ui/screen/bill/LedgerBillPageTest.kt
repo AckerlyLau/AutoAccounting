@@ -62,15 +62,29 @@ class LedgerBillPageTest : AppServerTestBase() {
         BillAPI.put(BillInfoModel(time = System.currentTimeMillis(), type = BillType.Expend, money = 88.0, state = BillState.Synced))
     }
 
-    @Test fun offlineHintRetriesAndReplacesLocalResult() {
+    private fun mirror() = drive {
+        db.externalBillDao().insert(org.ezbook.server.db.model.ExternalBillModel(
+            source = "yimu_mcp", remoteId = "cached", type = "expense", money = 33.0,
+            category = "cached category", time = System.currentTimeMillis()))
+    }
+
+    @Test fun offlineLedgerIsReadOnlyAndDoesNotShowLocalHistory() {
+        mirror()
         val cached = cacheLocal()
         ledger.unavailable = true
         openPage()
         await { compose.onAllNodesWithTag("bill.retry").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(app.getString(R.string.yimu_ledger_offline)).assertExists()
-        compose.onNodeWithTag("bill_row_$cached").assertExists()
+        compose.onNodeWithTag("bill_row_$cached").assertDoesNotExist()
+        compose.onNodeWithTag(BillTags.CLEAR).assertDoesNotExist()
+        compose.onNode(remoteRow).performClick()
+        compose.onNodeWithTag(BillEditorTags.SAVE).assertDoesNotExist()
+        compose.onNode(remoteRow).performTouchInput { longClick() }
+        compose.onNodeWithTag(ConfirmTags.OK).assertDoesNotExist()
+        assertTrue(ledger.tools.isEmpty())
         ledger.unavailable = false
         compose.onNodeWithTag("bill.retry").performClick()
+        await { compose.onAllNodesWithTag("bill.retry").fetchSemanticsNodes().isEmpty() }
         waitRemote()
         compose.onNodeWithTag("bill.retry").assertDoesNotExist()
         compose.onNodeWithTag("bill_row_$cached").assertDoesNotExist()
@@ -79,19 +93,21 @@ class LedgerBillPageTest : AppServerTestBase() {
 
     @Test fun nonFiniteTotalsAndListAmountsFallBackTogetherAndRetryCleanly() {
         val cached = cacheLocal()
+        mirror()
         val monthly = MonthlyCardViewModel()
         ledger.overview = """{"income":55,"expense":"Infinity"}"""
         monthly.refresh()
-        await { monthly.expenseAmount == BillTool.formatAmount(88.0) }
+        await { monthly.expenseAmount == BillTool.formatAmount(33.0) }
         assertEquals(BillTool.formatAmount(0.0), monthly.incomeAmount)
         val valid = ledger.rows
         ledger.rows = valid.replace("19.25", "\"NaN\"")
         openPage()
         await { compose.onAllNodesWithTag("bill.retry").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("bill_row_$cached").assertExists()
-        compose.onNode(remoteRow).assertDoesNotExist()
+        compose.onNodeWithTag("bill_row_$cached").assertDoesNotExist()
+        compose.onNode(remoteRow).assertExists()
         ledger.rows = valid
         compose.onNodeWithTag("bill.retry").performClick()
+        await { compose.onAllNodesWithTag("bill.retry").fetchSemanticsNodes().isEmpty() }
         waitRemote()
         compose.onNodeWithTag("bill.retry").assertDoesNotExist()
     }
@@ -108,12 +124,12 @@ class LedgerBillPageTest : AppServerTestBase() {
             compose.onNodeWithTag(ConfirmTags.OK).performClick()
         }
         confirm()
-        await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.yimu_delete_denied) }
+        await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.yimu_delete_failed) }
         compose.onNode(remoteRow).assertExists()
         ledger.reply = """{"success":true,"write_log_id":"w2"}"""
         confirm()
-        await { ledger.tools.size == 6 && compose.onAllNodes(remoteRow).fetchSemanticsNodes().isEmpty() }
-        assertEquals(listOf("query_bills", "query_bills", "delete_bill", "query_bills", "delete_bill", "query_bills"), ledger.tools)
+        await { ledger.tools.size == 4 && compose.onAllNodes(remoteRow).fetchSemanticsNodes().isEmpty() }
+        assertEquals(listOf("query_bills", "delete_bill", "delete_bill", "query_bills"), ledger.tools)
         assertTrue(runBlocking { BillAPI.range().isEmpty() })
     }
 
@@ -134,54 +150,27 @@ class LedgerBillPageTest : AppServerTestBase() {
         await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
         compose.field(BillEditorTags.REMARK).performTextReplacement("changed")
         compose.onNodeWithTag(BillEditorTags.SAVE).performScrollTo().assertIsDisplayed().performClick()
-        await { ledger.tools.size >= 4 }
+        await { ledger.tools.size >= 3 }
         assertTrue("changed" in ledger.updated)
-        assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills"), ledger.tools)
+        assertEquals(listOf("query_bills", "update_bill", "query_bills"), ledger.tools)
         assertTrue(runBlocking { BillAPI.range().isEmpty() })
     }
 
-    private fun editWithExclusionFlag(onList: String, onRead: String, accepted: Boolean) {
-        val row = ledger.rows
-        ledger.rows = row.replace("}]", ",$onList}]")
-        openPage()
-        waitRemote()
-        compose.onNode(remoteRow).performClick()
-        await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
-        ledger.rows = row.replace("}]", ",$onRead}]")
-        compose.field(BillEditorTags.REMARK).performTextReplacement("changed")
-        compose.onNodeWithTag(BillEditorTags.SAVE).performScrollTo().performClick()
-        val failed = app.getString(R.string.yimu_edit_failed)
-        await { ledger.tools.size >= 4 || ShadowToast.getTextOfLatestToast() == failed }
-        if (accepted) {
-            assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills"), ledger.tools)
-            assertTrue("changed" in ledger.updated)
-        } else {
-            assertEquals(listOf("query_bills", "query_bills"), ledger.tools)
-            assertEquals(failed, ShadowToast.getTextOfLatestToast())
-            compose.onNodeWithTag(BillEditorTags.SAVE).assertExists()
-            assertTrue(drive { db.mcpWriteAuditDao().list().isEmpty() })
-        }
-        assertTrue(drive { BillAPI.range().isEmpty() })
-    }
-
-    @Test fun equivalentExclusionFlagAllowsRemoteEdit() =
-        editWithExclusionFlag(""""is_excluded":true""", """"excluded":1""", accepted = true)
-
-    @Test fun changedExclusionFlagBlocksRemoteEdit() =
-        editWithExclusionFlag(""""is_excluded":true""", """"is_excluded":0""", accepted = false)
-
-    @Test fun recentUsesFreshRemoteRowsAndAlwaysKeepsLocalQueue() {
+    @Test fun recentContainsOnlyRemoteRowsAndOfflineMirror() {
         cacheLocal()
         val pending = drive { BillAPI.put(BillInfoModel(time = System.currentTimeMillis(), money = 10.0)) }
         val first = drive { BillRepository.Default.recent() }
-        val rows = first.groups.flatMap { it.bills }
-        assertEquals(2, rows.size)
-        assertEquals(19.25, rows.single { it.id < 0 }.money, 0.0)
-        assertEquals(pending, rows.single { it.id > 0 }.id)
-        ledger.rows = "[]"
-        assertEquals(pending, drive { BillRepository.Default.recent() }.groups.single().bills.single().id)
+        val remote = first.groups.single().bills.single()
+        assertEquals(19.25, remote.money, 0.0)
+        assertTrue(remote.id < 0)
         ledger.unavailable = true
-        assertEquals(2, drive { BillRepository.Default.recent() }.groups.flatMap { it.bills }.size)
+        val cached = drive { BillRepository.Default.recent() }
+        assertTrue(cached.degraded)
+        assertEquals(remote.id, cached.groups.single().bills.single().id)
+        assertEquals(pending, drive { BillAPI.uncommitted() }.single().id)
+        ledger.unavailable = false
+        ledger.rows = "[]"
+        assertTrue(drive { BillRepository.Default.recent() }.groups.isEmpty())
     }
 
     @Test fun disabledOrDifferentBookStaysLocalAndOverviewRecoversFromOutage() {
@@ -202,9 +191,10 @@ class LedgerBillPageTest : AppServerTestBase() {
         monthly.refresh()
         await { monthly.incomeAmount == BillTool.formatAmount(35.0) }
         assertEquals(BillTool.formatAmount(14.0), monthly.expenseAmount)
+        mirror()
         ledger.unavailable = true
         monthly.refresh()
-        await { monthly.expenseAmount == BillTool.formatAmount(88.0) }
+        await { monthly.expenseAmount == BillTool.formatAmount(33.0) }
         ledger.unavailable = false
         monthly.refresh()
         await { monthly.expenseAmount == BillTool.formatAmount(14.0) }

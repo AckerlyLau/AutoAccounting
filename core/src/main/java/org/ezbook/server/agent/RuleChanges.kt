@@ -92,13 +92,12 @@ internal suspend fun AppDatabase.ruleRows() = buildList {
 }
 
 /** 变更的只读依赖。历史样本只是评估依据，不把有新账单入队当成配置冲突。 */
-internal data class RuleState(val rows: List<RuleRow>, val catalog: Catalog, val common: String, val binding: String?) {
+internal data class RuleState(val rows: List<RuleRow>, val catalog: Catalog, val common: String) {
     fun matches(current: RuleState) = rows == current.rows && common == current.common &&
-        binding == current.binding && catalog.sameDirectory(current.catalog)
+        catalog.sameDirectory(current.catalog)
 }
 
-internal suspend fun AppDatabase.ruleState() = RuleState(ruleRows(), catalog(), SettingUtils.jsCommon(),
-    org.ezbook.server.ledger.yimu.LedgerBinding.current())
+internal suspend fun AppDatabase.ruleState() = RuleState(ruleRows(), catalog(), SettingUtils.jsCommon())
 
 internal data class Catalog(
     val books: Map<String, String>,
@@ -195,7 +194,7 @@ class RuleChangePlan internal constructor(
     internal val mutations: List<Mutation>,
 )
 class AppliedChanges internal constructor(
-    val auditId: Long, val corrections: List<HistoryCorrection>, internal val binding: String? = null,
+    val auditId: Long, val corrections: List<HistoryCorrection>,
 )
 
 class RuleValidationError(val field: String, val candidates: List<String> = emptyList()) :

@@ -42,9 +42,14 @@ class YiMuSentinelTest : AppServerTestBase() {
         db.settingDao().set(Setting.DEBUG_MODE, "true")
         db.settingDao().set(Setting.SETTING_ASSET_MANAGER, "true")
         val input = "支付 ¥25.60 收款方：保密商户，保密备注"
-        val bill = BillInfoModel(shopName = "保密商户", remark = "保密备注", accountNameFrom = "保密账户")
+        db.settingDao().set(Setting.AUTO_GROUP, "true")
+        val bill = BillInfoModel(time = 1_800_000L, money = 25.60, channel = "sms",
+            shopName = "保密商户", remark = "保密备注", accountNameFrom = "保密账户")
         AssetsMap().setAssetsMap(bill, useAi = false)
-        DuplicateDetector.detect(bill)
+        val parentId = db.billInfoDao().insert(bill.copy(channel = "notification"))
+        bill.id = db.billInfoDao().insert(bill)
+        assertEquals(parentId, DuplicateDetector.detect(bill)?.id)
+        assertEquals(parentId, db.billInfoDao().queryId(bill.id)?.groupId)
         val sentinel = YiMuSentinelCoordinator(this, {
             if (currentTime == 5000L) error("Authorization: Bearer secret-diagnostic $input")
             PullResult(listOf(ExternalBillModel(reviewState = "pending", remark = "保密备注")), 1)
@@ -57,7 +62,7 @@ class YiMuSentinelTest : AppServerTestBase() {
             val expected = listOf(
                 "source=yimu_notice attempt=1", "source=app_resume attempt=1",
                 "source=pay_notice attempt=1 failed", "source=pay_notice attempt=2 processed=1 new=1 pending=1",
-                "资产映射完成", "去重：开始",
+                "资产映射完成", "去重：合并完成",
             )
             withTimeout(5000) {
                 while (true) {

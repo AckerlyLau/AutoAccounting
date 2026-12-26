@@ -48,4 +48,24 @@ class BillMergerLockTest {
         assertEquals("工商银行(1234)", parent.accountNameFrom) // 未锁定：具体卡号优先于通用钱包
         assertEquals("美团 财付通", parent.shopName)
     }
+
+    @Test fun existingSourceWinsAndLegacyParentInheritsMissingSource() {
+        for (state in BillState.entries) {
+            val parent = BillInfoModel(state = state, syncError = "失败")
+            BillMerger.mergeBillData(child.copy(appDataId = 4), parent, emptyList())
+            assertEquals(4L, parent.appDataId)
+            BillMerger.mergeBillData(child.copy(appDataId = 5), parent, emptyList())
+            assertEquals(4L, parent.appDataId)
+            assertEquals("失败", parent.syncError)
+        }
+    }
+
+    @Test fun matchingMappedAccountRetainsTheChildCardForTheNextChannel() {
+        val parent = BillInfoModel(money = 18.0, channel = "银行", accountNameFrom = "日用卡")
+        val second = parent.copy(channel = "支付", rawAccountNameFrom = "借记卡（1234）")
+        BillMerger.mergeBillData(second, parent, emptyList())
+        assertEquals(second.rawAccountNameFrom, parent.rawAccountNameFrom)
+        val third = second.copy(channel = "通知", rawAccountNameFrom = "借记卡（5678）")
+        assertFalse(DuplicateDetector.isDuplicate(parent, third))
+    }
 }

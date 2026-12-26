@@ -62,20 +62,21 @@ class ScreenLifecycleTest : AppServerTestBase() {
         assertEquals(1, pops)
     }
 
-    @Test fun dialogTakesTheUpdatedRowByIdAndRefundsRequireSilentWrite() {
+    @Test fun dialogTakesTheUpdatedRowByIdAndShowsRefundMatchingWithoutSilentWrite() {
         ToastUtils.init(app)
         PrefManager.bookApp = "com.wangc.bill"
         PrefManager.yimuMcpEnabled = true
         PrefManager.yimuRefundAiEnabled = false
-        for (silent in listOf(false, true)) {
+        for ((pkg, silent) in listOf("com.wangc.bill" to false, "com.wangc.bill" to true, "com.mutangtech.qianji" to false)) {
+            PrefManager.bookApp = pkg
             PrefManager.yimuMcpSilentWrite = silent
             val bill = BillInfoModel(id = 12, money = 18.0)
-            val dialog = compose.runOnIdle { BillEditorDialog(compose.activity).setBillInfo(bill).also { it.show() } }
+            val dialog = compose.runOnUiThread { BillEditorDialog(compose.activity).setBillInfo(bill).also { it.show() } }
             compose.waitForIdle()
             val field = BillEditorDialog::class.java.getDeclaredField("state").apply { isAccessible = true }
             compose.runOnIdle {
                 val state = field.get(dialog) as BillEditorState
-                assertEquals(silent, state.features.yiMu)
+                assertEquals(pkg == "com.wangc.bill", state.features.yiMu)
                 dialog.setBillInfo(bill.copy(money = 19.0, shopName = "新商户", fee = -2.0))
                 assertEquals("19", state.amountText)
                 assertEquals("新商户", state.bill.shopName)

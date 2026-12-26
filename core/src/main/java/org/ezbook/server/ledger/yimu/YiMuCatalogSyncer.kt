@@ -61,7 +61,6 @@ class YiMuCatalogSyncer(private val client: YiMuMcpClient) {
         // 所有账本、账户、标签均已成功读取，才在同一事务替换本地目录。
         val db = Db.get()
         return db.withTransaction {
-            LedgerBinding.ensure(client.binding)
             val current = db.settingDao().query(Setting.DEFAULT_BOOK_NAME)?.value
             val default = source.firstOrNull { it.name == current } ?: source.firstOrNull { it.isDefault } ?: source.first()
             db.bookNameDao().put(books.toTypedArray())

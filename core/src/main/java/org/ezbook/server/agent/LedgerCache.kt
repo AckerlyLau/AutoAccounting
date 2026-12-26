@@ -5,12 +5,13 @@ import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.minute
 import org.ezbook.server.ledger.yimu.offlineRows
+import org.ezbook.server.ledger.yimu.remoteRows
 import org.ezbook.server.ledger.yimu.tags
 
 internal const val YIMU = "yimu_mcp"
 
-internal suspend fun AppDatabase.cached(window: Window) =
-    offlineRows(window.start, window.end).filter { window.includes(it.row) }
+internal suspend fun AppDatabase.cached(window: Window, bidirectional: Boolean = false) =
+    (if (bidirectional) remoteRows(window.start, window.end) else offlineRows(window.start, window.end)).filter { window.includes(it.row) }
 
 internal fun Window.includes(row: ExternalBillModel) =
     row.time in start..end && (period.book == null || row.bookName == period.book)

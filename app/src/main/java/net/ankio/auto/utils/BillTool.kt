@@ -18,7 +18,6 @@ package net.ankio.auto.utils
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -36,7 +35,6 @@ import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.LedgerChannel
-import org.ezbook.server.ledger.yimu.RemoteBillRef
 import org.ezbook.server.ledger.LedgerSyncResult
 import java.util.Locale
 
@@ -161,9 +159,9 @@ object BillTool {
         }
     }
 
-    // 未进入写入通道的原单校验失败。核对凭据、远端已删及 URI 错误沿用各自的提示。
+    // 退款保留原单选择与重试入口，不将失败伪报为已提交。
     private fun LedgerSyncResult.checkRefundSelection(bill: BillInfoModel): Boolean =
-        channel == null && bill.type == BillType.IncomeRefund && bill.extendData.isNotBlank() &&
+        !success && bill.type == BillType.IncomeRefund && bill.extendData.isNotBlank() &&
             PrefManager.usesYiMuLedger()
 
     private suspend fun syncPendingBills() {
@@ -180,8 +178,7 @@ object BillTool {
         }
 
         var syncedCount = 0
-        var reviewReceipt = false
-        var remoteMissing = false
+        var duplicate = false
         var checkRefund = false
         billsToSync.forEachIndexed { index, bill ->
             try {
@@ -189,17 +186,15 @@ object BillTool {
                 if (result.success) {
                     syncedCount++
                     if (result.channel == LedgerChannel.URI && index < billsToSync.lastIndex) delay(3000L)
-                } else if (result.remoteMissing) {
-                    remoteMissing = true
-                } else if (result.needsReview || result.writeLogId.isNotBlank()) {
-                    reviewReceipt = true
+                } else if (result.duplicateSuspected) {
+                    duplicate = true
                 } else if (result.checkRefundSelection(bill)) {
                     checkRefund = true
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Logger.e("同步账单失败: ${bill.id}", e)
+                Logger.w("Bill submission failed")
             }
         }
         val pendingCount = BillAPI.syncResult().getOrElse {
@@ -208,10 +203,8 @@ object BillTool {
             return
         }.size
         if (pendingCount == 0) PendingSyncNotification.cancel(autoApp)
-        if (remoteMissing) {
-            ToastUtils.warn(R.string.yimu_remote_missing)
-        } else if (reviewReceipt) {
-            ToastUtils.info(R.string.sync_review_receipt)
+        if (duplicate) {
+            ToastUtils.info(R.string.buffer_duplicate_hint)
         } else if (pendingCount == 0) {
             ToastUtils.info(autoApp.resources.getQuantityString(R.plurals.sync_completed, syncedCount, syncedCount))
         } else {
@@ -261,37 +254,31 @@ object BillTool {
     enum class SaveResult { Saved, Changed, Failed }
 
     fun saveBill(
-        bill: BillInfoModel, refundMatchId: Long = 0, link: RemoteBillRef? = null,
-        onResult: (SaveResult) -> Unit = {},
-        onComplete: (() -> Unit)? = null,
-    ) = saveBill(bill, refundMatchId, link, null, "", onResult, onComplete)
-
-    fun saveBill(
-        bill: BillInfoModel, refundMatchId: Long = 0, link: RemoteBillRef? = null,
-        selectionBinding: String?, selectionFingerprint: String = "",
+        bill: BillInfoModel, refundMatchId: Long = 0, selectionFingerprint: String = "",
         onResult: (SaveResult) -> Unit = {},
         onComplete: (() -> Unit)? = null,
     ) {
-        if (bill.id < 0 || link?.remoteOnly == true) {
+        if (bill.id < 0) {
             try { onResult(SaveResult.Changed) } finally { onComplete?.invoke() }
             return
         }
         val original = bill
-        val draft = bill.copy(state = BillState.Edited)
+        val draft = bill.copy(state = BillState.Edited, syncError = "")
         App.launchIO {
             val bill = draft
             val refundTarget = bill.type == BillType.IncomeRefund && bill.extendData.isNotBlank()
-            val newSelection = selectionBinding != null || selectionFingerprint.isNotEmpty() || refundMatchId != 0L
+            val newSelection = selectionFingerprint.isNotEmpty() || refundMatchId != 0L
             var outcome = SaveResult.Failed
             var messageId = R.string.pending_sync_saved
             try {
+                // 编辑器打开期间，延迟队列可能已经成功提交该草稿。
+                if (bill.id > 0 && original.state != BillState.Synced && BillAPI.get(bill.id)?.state == BillState.Synced) {
+                    outcome = SaveResult.Changed
+                    return@launchIO
+                }
                 // 旧单只改备注等字段可以保留原关联，不能把随草稿带来的新 ID 当作可信选择。
-                if (!newSelection && refundTarget && (link != null || PrefManager.usesYiMuLedger())) {
-                    val stored = when {
-                        link != null -> link.localSnapshot
-                        bill.id > 0 -> BillAPI.get(bill.id)
-                        else -> null
-                    }
+                if (!newSelection && refundTarget && PrefManager.refundConfig() != null) {
+                    val stored = if (bill.id > 0) BillAPI.get(bill.id) else null
                     if (stored == null || stored.type != bill.type || stored.extendData != bill.extendData ||
                         stored.money != BillAPI.snapshot(bill).money) {
                         outcome = SaveResult.Changed
@@ -301,21 +288,17 @@ object BillTool {
                 val savedId = when {
                     newSelection -> {
                         outcome = SaveResult.Changed
-                        if (!refundTarget || link != null || selectionBinding.isNullOrBlank() ||
-                            selectionFingerprint.isBlank() || selectionBinding != PrefManager.refundBinding()) return@launchIO
-                        YiMuMcpAPI.saveRefundDraft(bill, refundMatchId, selectionBinding, selectionFingerprint)
+                        if (!refundTarget || selectionFingerprint.isBlank() || PrefManager.refundConfig() == null) return@launchIO
+                        YiMuMcpAPI.saveRefundDraft(bill, refundMatchId, selectionFingerprint)
                     }
-                    link != null -> if (PrefManager.usesYiMuLedger()) YiMuMcpAPI.saveLinkedEdit(bill, link) else 0L
                     else -> BillAPI.put(bill)
                 }
                 if (savedId <= 0) {
-                    if (link != null || bill.id != 0L) outcome = SaveResult.Changed
+                    if (bill.id != 0L) outcome = SaveResult.Changed
                     return@launchIO
                 }
                 outcome = SaveResult.Saved
                 bill.id = savedId
-                // 绑定可能在事务提交后、同步前发生切换。保留待同步状态，交由队列重新核对。
-                if (selectionBinding != null && selectionBinding != PrefManager.refundBinding()) return@launchIO
                 messageId = if (bill.isChild()) R.string.auto_success else R.string.pending_sync_saved
                 // 若未开启手动同步，则根据延迟同步阈值决定同步策略
                 if (!PrefManager.manualSync && !bill.isChild()) {
@@ -325,8 +308,7 @@ object BillTool {
                         val result = syncBill(bill)
                         messageId = when {
                             result.success -> R.string.auto_success
-                            result.remoteMissing -> R.string.yimu_remote_missing
-                            result.needsReview || result.writeLogId.isNotBlank() -> R.string.sync_review_receipt
+                            result.duplicateSuspected -> R.string.buffer_duplicate_hint
                             result.channel == LedgerChannel.URI -> R.string.pending_sync_saved
                             result.checkRefundSelection(bill) -> R.string.yimu_refund_pending_check
                             else -> R.string.yimu_pending_sync
@@ -356,10 +338,10 @@ object BillTool {
                             SaveResult.Saved -> {
                                 original.id = bill.id
                                 original.state = bill.state
-                                if (refundTarget && (messageId == R.string.yimu_refund_pending_check ||
-                                        messageId == R.string.sync_review_receipt)) {
+                                original.syncError = bill.syncError
+                                if (messageId == R.string.yimu_refund_pending_check || messageId == R.string.buffer_duplicate_hint) {
                                     ToastUtils.warn(messageId)
-                                } else if (PrefManager.showSuccessPopup || messageId == R.string.yimu_remote_missing) {
+                                } else if (PrefManager.showSuccessPopup) {
                                     ToastUtils.info(autoApp.getString(messageId, bill.money.toString()))
                                 }
                             }

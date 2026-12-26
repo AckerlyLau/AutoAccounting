@@ -148,17 +148,16 @@ class CatalogIntegrityTest : CoreTestBase() {
         SettingUtils.setBoolean(Setting.DEBUG_MODE, false)
     }
 
-    @Test fun noPublicWriteCanClaimCloudRowsOrChangeLedgerBinding() = runBlocking<Unit> {
-        for (key in listOf(Setting.MANAGED_CATEGORIES, "yimu_active_binding")) {
-            db.settingDao().set(key, "managed")
-            SettingAPI.set(key, "unexpected")
-            assertTrue(runCatching { SettingUtils.setBoolean(key, true) }.isFailure)
-            assertTrue(runCatching { SettingUtils.setInt(key, 123) }.isFailure)
-            assertFalse(SettingAPI.setBatch(mapOf(key to "unexpected")))
-            assertEquals("managed", db.settingDao().query(key)?.value)
-            SettingAPI.clearLocalSecrets()
-            assertEquals("managed", db.settingDao().query(key)?.value)
-        }
+    @Test fun noPublicWriteCanClaimCloudRows() = runBlocking<Unit> {
+        val key = Setting.MANAGED_CATEGORIES
+        db.settingDao().set(key, "managed")
+        SettingAPI.set(key, "unexpected")
+        assertTrue(runCatching { SettingUtils.setBoolean(key, true) }.isFailure)
+        assertTrue(runCatching { SettingUtils.setInt(key, 123) }.isFailure)
+        assertFalse(SettingAPI.setBatch(mapOf(key to "unexpected")))
+        assertEquals("managed", db.settingDao().query(key)?.value)
+        SettingAPI.clearLocalSecrets()
+        assertEquals("managed", db.settingDao().query(key)?.value)
     }
 
     @Test fun systemRuleIdentityIncludesDirectionAndKeepsLegacyUnguardedRows() = runBlocking<Unit> {

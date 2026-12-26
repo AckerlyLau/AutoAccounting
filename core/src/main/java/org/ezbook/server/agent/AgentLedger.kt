@@ -47,7 +47,7 @@ internal class AgentLedger(
                 online { client ->
                     YiMuSyncBatch.run {
                         val rows = client.queryAllBills(window.query()).checked(window)
-                        db.reconcile(window, rows, evaluator, privacy, client.binding)
+                        db.reconcile(window, rows, evaluator, privacy)
                     }
                 } ?: db.reconcile(window, null, evaluator, privacy)
             }
@@ -100,7 +100,7 @@ internal class AgentLedger(
             val page = client.queryBills(query, privacy::redact)
             render(page.bills.checked(window).filter(window::includes), page)
         } ?: run {
-            val cache = db.cached(window)
+            val cache = db.cached(window, config.enabled)
             render(cache.asSequence().filter { !it.missingRate && it.matches(query) }
                 .drop(query.offset).take(query.limit + 1).map { it.row }.toList(), missing = cache.count { it.missingRate })
         }
@@ -174,12 +174,12 @@ internal class AgentLedger(
     private suspend fun cachedStats(q: StatsQuery): String {
         if (q.window == null || q.metric == "budget") return obj("metric" to q.metric, "available" to false,
             "reason" to "yimu_mcp_unavailable", "degraded" to true).toString()
-        val totals = CacheTotals(db.cached(q.window))
+        val totals = CacheTotals(db.cached(q.window, config.enabled))
         val current = totals.included
         val groups = when (q.metric) {
             "overview" -> return statsResult(q, totals.report(), cached = true)
             "compare_periods" -> {
-                val previous = CacheTotals(db.cached(checkNotNull(q.comparison)))
+                val previous = CacheTotals(db.cached(checkNotNull(q.comparison), config.enabled))
                 return statsResult(q, obj("current" to totals.report(), "previous" to previous.report()), cached = true)
             }
             "category_stats" -> current.filter {

@@ -15,9 +15,12 @@
 
 package org.ezbook.server.analysis
 
-import org.ezbook.server.tools.*
-
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.CurrencyModel
+import org.ezbook.server.db.model.ExternalBillModel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -116,5 +119,87 @@ class DuplicateDetectorTest {
         assertTrue(DuplicateDetector.compatibleAccount("", "工商银行(1234)"))
         assertTrue(DuplicateDetector.compatibleAccount("微信支付", "工商银行(1234)"))
         assertFalse(DuplicateDetector.compatibleAccount("工商银行(1234)", "招商银行(9999)"))
+    }
+
+    @Test fun currencySnapshotMustProjectToTheCurrentBaseWithoutInventingRates() {
+        val source = BillInfoModel(
+            type = BillType.Expend, money = 10.0, currency = CurrencyModel("usd", "CNY", 7.2).toJson(),
+            time = 123, tags = "红, 蓝", rawAccountNameFrom = "卡尾号1234",
+        )
+        val local = source.toDedupCandidate("CNY")!!
+        assertEquals(72.0, local.baseAmount, 0.0)
+        assertEquals("卡尾号1234", local.rawAccountFrom)
+        assertEquals(listOf("红", "蓝"), local.tags)
+        assertNull(source.toDedupCandidate("EUR"))
+        for (invalid in listOf("USD", """{"code":"USD"}""", """{"code":"USD","rate":0}""",
+            """{"code":"USD","rate":-1}""", """{"code":"USD","rate":"NaN"}""", "{")) {
+            assertNull(source.copy(currency = invalid).toDedupCandidate("CNY"))
+        }
+        val external = ExternalBillModel(
+            type = "expense", money = 72.0, time = 123, account = "卡(1234)",
+            category = "餐饮", subCategory = "午餐", tagsJson = """["红","蓝"]""",
+        ).toDedupCandidate()!!
+        assertEquals("", external.currencyCode)
+        assertEquals("餐饮 - 午餐", external.cateName)
+        assertEquals(local.tags, external.tags)
+        assertTrue(DuplicateDetector.isPotentialDuplicate(local, external, 0))
+        assertNull(ExternalBillModel(type = "unknown", money = 72.0).toDedupCandidate())
+        assertNull(ExternalBillModel(type = "expense", money = Double.NaN).toDedupCandidate())
+    }
+
+    @Test fun directionWindowHalfCentAndNonDefaultBooksMatchSymmetrically() {
+        val local = BillInfoModel(
+            type = BillType.IncomeRefund, money = 10.0, time = 1200, bookName = "日常", currency = "CNY",
+        ).toDedupCandidate("CNY")!!
+        assertEquals("income", local.direction)
+        assertEquals("repayment", BillInfoModel(type = BillType.ExpendRepayment).toDedupCandidate("CNY")!!.direction)
+        val remote = local.copy(baseAmount = 10.005, time = 1300, bookName = "默认账本", currencyCode = "cny")
+        assertTrue(DuplicateDetector.isPotentialDuplicate(local, remote, 100))
+        assertTrue(DuplicateDetector.isPotentialDuplicate(remote, local, 100))
+        for (other in listOf(
+            remote.copy(time = 1301), remote.copy(baseAmount = 10.0051), remote.copy(baseAmount = Double.NaN),
+            remote.copy(currencyCode = "USD"), remote.copy(bookName = "旅行"), remote.copy(direction = "expense"),
+        )) {
+            assertFalse(DuplicateDetector.isPotentialDuplicate(local, other, 100))
+            assertFalse(DuplicateDetector.isPotentialDuplicate(other, local, 100))
+        }
+    }
+
+    @Test fun mappedAndRawAccountsOnEitherChannelMustAgreeOnEachTransferLeg() {
+        val local = DedupCandidate("transfer", 8.0, 1, accountFrom = "银行卡", rawAccountFrom = "工行尾号1234",
+            accountTo = "信用卡", rawAccountTo = "交行(5678)")
+        val remote = DedupCandidate("transfer", 8.0, 1, accountFrom = "工行（1234）", accountTo = "交行5678")
+        assertTrue(DuplicateDetector.isPotentialDuplicate(local, remote, 0))
+        for (other in listOf(
+            remote.copy(accountFrom = "借记卡尾号8765"), remote.copy(accountTo = "信用卡*8765"),
+            remote.copy(rawAccountFrom = "卡（4321）"), remote.copy(rawAccountTo = "卡 8765"),
+        )) {
+            assertFalse(DuplicateDetector.isPotentialDuplicate(local, other, 0))
+            assertFalse(DuplicateDetector.isPotentialDuplicate(other, local, 0))
+        }
+        assertFalse(DuplicateDetector.compatibleAccount("6222 1111 2222 3333", "6222 4444 2222 3333"))
+        assertTrue(DuplicateDetector.compatibleAccount("6222 1111 2222 3333", "尾号3333"))
+        assertFalse(DuplicateDetector.compatibleAccount("6222****1234", "6222****5678"))
+        val legacy = DedupCandidate("income", 8.0, 1, rawAccountTo = "尾号5678")
+        val incoming = DedupCandidate("income", 8.0, 1, accountFrom = "借记卡尾号1234")
+        assertFalse(DuplicateDetector.isPotentialDuplicate(legacy, incoming, 0))
+    }
+
+    @Test fun scoringUsesAllVisibleSignalsAndPrefersLocalEvidenceOnTies() {
+        val bare = DedupCandidate("expense", 9.0, 1, bookName = "默认账本")
+        for (category in listOf("", " ", "其他", "其它", "未分类")) {
+            assertEquals(0, DuplicateDetector.completenessScore(bare.copy(cateName = category, tags = listOf(""))))
+        }
+        val complete = bare.copy(
+            direction = "transfer", bookName = "日常", cateName = "出行 - 通勤", accountFrom = "现金",
+            accountTo = "钱包", shopName = "车站", shopItem = "车票", remark = "单程", tags = listOf("工作"),
+        )
+        assertEquals(14, DuplicateDetector.completenessScore(complete))
+        assertEquals(2, DuplicateDetector.completenessScore(bare.copy(shopName = "车站", remark = "车站")))
+        assertEquals(3, DuplicateDetector.completenessScore(bare.copy(shopName = "中心车站", remark = "中心车站")))
+        assertEquals("local", DuplicateDetector.recommendSide(bare, complete))
+        assertEquals("remote", DuplicateDetector.recommendSide(complete, bare))
+        assertEquals("remote", DuplicateDetector.recommendSide(bare, bare))
+        assertEquals("local", DuplicateDetector.recommendSide(bare.copy(accountFrom = "现金"), bare.copy(shopName = "车站")))
     }
 }

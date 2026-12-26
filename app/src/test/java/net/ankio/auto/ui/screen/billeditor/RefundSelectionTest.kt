@@ -9,7 +9,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
 import net.ankio.auto.R
 import net.ankio.auto.http.api.BillAPI
@@ -30,7 +29,6 @@ import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.BookBillModel
 import org.ezbook.server.db.model.ExternalBillModel
-import org.ezbook.server.ledger.yimu.McpAuditService
 import org.ezbook.server.refund.RefundMatchTool
 import org.ezbook.server.settings.SettingUtils
 import org.junit.Assert.*
@@ -120,14 +118,12 @@ class RefundSelectionTest : AppServerTestBase() {
             yimuMcpFallbackUri = false
             yimuRefundAiEnabled = false
         }
-        bind("A")
+        activate("A")
     }
 
-    private fun bind(path: String) = drive { activate(path) }
-    private suspend fun activate(path: String) {
+    private fun activate(path: String) {
         PrefManager.yimuMcpUrl = license.url("/$path").toString()
         PrefManager.yimuMcpToken = "SyntheticOnlyQQAA"
-        YiMuMcpAPI.confirmBinding(PrefManager.yimuConfig())
     }
 
     private fun bill() = BillInfoModel(type = BillType.IncomeRefund, money = 50.0, time = now, remark = "退款")
@@ -135,13 +131,13 @@ class RefundSelectionTest : AppServerTestBase() {
     private fun row() = drive { YiMuMcpAPI.refundCandidates(bill(), PrefManager.yimuConfig()).single() }
     private fun BillEditorState.pick(pick: ExternalBillModel = row()) {
         val expense = BookBillModel().apply { remoteId = pick.remoteId; money = pick.money; remark = pick.remark }
-        chooseRefund(pick.remoteId, expense, PrefManager.refundBinding(), YiMuMcpAPI.refundFingerprint(pick))
+        chooseRefund(pick.remoteId, expense, YiMuMcpAPI.refundFingerprint(pick))
     }
 
     private fun BillEditorState.save(): SaveResult {
         prepareSave()
         val result = CompletableDeferred<SaveResult>()
-        BillTool.saveBill(bill.copy(), refundMatchId = refundMatchId, selectionBinding = selectionBinding,
+        BillTool.saveBill(bill.copy(), refundMatchId = refundMatchId,
             selectionFingerprint = selectionFingerprint, onResult = { result.complete(it) }, onComplete = ::finishSave)
         return drive { withTimeout(4000) { result.await() } }
     }
@@ -149,7 +145,7 @@ class RefundSelectionTest : AppServerTestBase() {
     private fun queued() = drive { BillAPI.syncResult().getOrThrow() }
     private fun sync() = drive { BillTool.syncBill(BillAPI.syncResult().getOrThrow().single()).success }
 
-    @Test fun manualChoiceSurvivesRemarkReloadAndSyncsOnlyOnOriginalLedger() {
+    @Test fun manualChoiceSurvivesRemarkReloadAndSyncs() {
         val state = editor()
         state.pick()
         state.reload(state.bill.copy(remark = "退款补充"))
@@ -163,25 +159,20 @@ class RefundSelectionTest : AppServerTestBase() {
         assertEquals(BillState.Synced, drive { BillAPI.get(saved.id) }?.state)
     }
 
-    @Test fun savedThenSwitchedRequiresExplicitReselectionEvenForSameRemoteId() {
-        assertEquals(SaveResult.Saved, editor().apply { pick() }.save())
-        val saved = queued().single()
-        bind("B")
-        val replacement = row()
-        assertEquals("/B-0", replacement.remark)
+    @Test fun disabledMcpStillOffersCachedExpenseAndRetainsDraftWhenSyncFails() {
+        val cached = row()
+        PrefManager.yimuMcpEnabled = false
+        val requests = reads.get()
+        assertEquals(cached.remoteId, row().remoteId)
+        val saved = queueInDialog(bill())
         assertFalse(sync())
-        val reopened = editor(saved)
-        reopened.edit { remark = "仅改备注" }
-        assertNull(reopened.selectionBinding)
-        assertEquals(SaveResult.Saved, reopened.save())
-        assertEquals("isolated", drive { db.refundMatchDao().byLocalBill(saved.id).single().status })
-        assertFalse(sync())
+        assertTrue(queued().single().syncError.isNotBlank())
+        assertEquals(saved.id, queued().single().id)
+        assertEquals(requests, reads.get())
         assertTrue(writes.isEmpty())
-
-        reopened.pick(replacement)
-        assertEquals(SaveResult.Saved, reopened.save())
+        PrefManager.yimuMcpEnabled = true
         assertTrue(sync())
-        assertEquals(listOf("/B delete_bill 330"), writes)
+        assertEquals("", drive { BillAPI.get(saved.id)!!.syncError })
     }
 
     @Test fun oldApiCannotAuthorizeDraftOrNewTargetByEditingStoredId() {
@@ -219,7 +210,7 @@ class RefundSelectionTest : AppServerTestBase() {
         revision++
         assertEquals("/A-1", row().remark)
         assertFalse(sync())
-        bind("B")
+        activate("B")
         assertEquals("/B-1", row().remark)
         assertFalse(sync())
         val saved = queued().single()
@@ -238,50 +229,17 @@ class RefundSelectionTest : AppServerTestBase() {
                 .match(state.bill, listOf(pick), config)
         }
         assertTrue(decision.matchId > 0)
-        val binding = config.bindingLabel()
-        state.recommend(state.bill.copy(), decision, binding)
-        assertSame(decision, state.recommendationFor(binding))
-        assertNull(state.recommendationFor("different"))
+        state.recommend(state.bill.copy(), decision)
+        assertSame(decision, state.recommendationFor())
         assertEquals(decision.matchId, state.refundMatchId)
         assertEquals(YiMuMcpAPI.refundFingerprint(pick), state.selectionFingerprint)
         assertEquals(SaveResult.Saved, state.save())
         val saved = queued().single()
         assertEquals(saved.id, drive { db.refundMatchDao().byId(decision.matchId) }?.localBillId)
-        state.chooseRefund("331", selectionBinding = binding, selectionFingerprint = "other")
+        state.chooseRefund("331", selectionFingerprint = "other")
         assertEquals(0L, state.refundMatchId)
         assertEquals(SaveResult.Changed, state.save())
         assertEquals(saved, queued().single())
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test fun switchingWhileRecommendationIsInFlightCannotAttachTheLateSuggestion() {
-        val choice = row()
-        val config = PrefManager.yimuConfig().copy(refundAiEnabled = true)
-        val entered = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<Unit>()
-        drive {
-            SettingUtils.setFeatureAiAvailable(true)
-            withTimeout(6000) {
-                val delayed = async {
-                    try {
-                        RefundMatchTool { _, _ ->
-                            entered.complete(Unit)
-                            release.await()
-                            """{"candidateIndex":1,"matchType":"full","confidence":0.99}"""
-                        }.match(bill(), listOf(choice), config)
-                        fail("Old response accepted")
-                    } catch (_: org.ezbook.server.ledger.mcp.McpException) {
-                        // Binding was changed after the request left the editor.
-                    }
-                }
-                entered.await()
-                activate("B")
-                release.complete(Unit)
-                delayed.await()
-            }
-            assertTrue(db.refundMatchDao().list().isEmpty())
-        }
-        assertTrue(queued().isEmpty())
         assertTrue(writes.isEmpty())
     }
 
@@ -290,7 +248,6 @@ class RefundSelectionTest : AppServerTestBase() {
         state.pick()
         state.onAmount("19")
         state.beginMatch()
-        assertNull(state.selectionBinding)
         assertEquals("", state.selectionFingerprint)
         assertEquals("", state.bill.extendData)
         state.pick()
@@ -298,7 +255,6 @@ class RefundSelectionTest : AppServerTestBase() {
         val reopened = editor(queued().single())
         reopened.pick()
         reopened.chooseRefund("")
-        assertNull(reopened.selectionBinding)
         assertEquals("", reopened.selectionFingerprint)
         assertEquals(SaveResult.Saved, reopened.save())
         assertEquals("", queued().single().extendData)
@@ -318,7 +274,8 @@ class RefundSelectionTest : AppServerTestBase() {
     }
 
     private fun selectInDialog(source: BillInfoModel, saved: (BillInfoModel) -> Unit) {
-        compose.runOnIdle { BillEditorDialog.showLedgerBill(compose.activity, source, null, saved) }
+        // 先显示唯一的 Compose 根，随后用实际选择按钮作为就绪条件。
+        compose.runOnUiThread { BillEditorDialog.showLedgerBill(compose.activity, source, null, saved) }
         await { visible(BillEditorTags.BILLS) }
         openPicker()
         click(BillSelectorTags.OK)
@@ -347,10 +304,13 @@ class RefundSelectionTest : AppServerTestBase() {
 
     private fun assertPreserved(saved: BillInfoModel) {
         assertTrue(writes.isEmpty())
-        assertEquals(saved, queued().single())
-        assertEquals(saved, drive { BillAPI.get(saved.id) })
+        val failure = queued().single()
+        assertTrue(failure.syncError.isNotBlank())
+        assertEquals(saved.copy(syncError = failure.syncError), failure)
+        assertEquals(failure, drive { BillAPI.get(saved.id) })
         val match = selection(saved)
-        assertEquals("suggested", match.status)
+        if (match.status == "failed") assertTrue(match.errorMessage.isNotBlank())
+        else assertEquals("suggested", match.status)
         assertEquals("330", match.targetRemoteId)
         assertEquals(saved.money, match.refundAmount, 0.0)
         assertTrue(drive { db.mcpWriteAuditDao().list().isEmpty() })
@@ -404,7 +364,7 @@ class RefundSelectionTest : AppServerTestBase() {
         assertTrue("a local mirror cannot prove the expense still matches", reads.get() > before)
         assertEquals(listOf("330"), verifiedTargets)
         assertPreserved(saved)
-        assertTrue("verification must preserve the saved selection", selection(saved) == chosen)
+        assertEquals(chosen.reason, selection(saved).reason)
     }
 
     @Test fun fullRefundRechecksTheRemoteAmountWithoutAnotherSearch() = staleAtSource(50.0) { remoteAmount = 8.0 }
@@ -430,7 +390,7 @@ class RefundSelectionTest : AppServerTestBase() {
             assertTrue(queued().isEmpty())
         } else {
             assertPreserved(saved)
-            assertTrue(selection(saved) == chosen)
+            assertEquals(chosen.reason, selection(saved).reason)
             assertTrue(drive { db.externalBillDao().find("yimu_mcp", "330") } == mirror)
         }
     }
@@ -515,24 +475,20 @@ class RefundSelectionTest : AppServerTestBase() {
         assertTrue(queued().isEmpty())
         syncBatch()
         assertEquals(listOf("/A delete_bill 330", "/A set_bill_tags 330", "/A add_bill income 50.0"), writes)
-        val receipts = drive { db.mcpWriteAuditDao().activeForBill(saved.id) }
-        assertEquals(2, receipts.size)
-        assertEquals(mapOf("set_bill_tags" to "330", "add_bill" to "331"),
-            receipts.associate { it.action to it.remoteBillId })
+        val linked = drive { db.mcpWriteAuditDao().activeForBill(saved.id).single() }
+        assertEquals("331", linked.remoteBillId)
     }
 
-    @Test fun uncertainDeletionShowsReceiptReviewAndCannotBeRetriedAsAnUnsentRefund() {
+    @Test fun timeoutRetainsFailedRefundAndDoesNotAutomaticallyResend() {
         val saved = queueInDialog(bill())
         deleteError = "Server timeout waiting for write confirmation"
-        repeat(2) {
-            syncBatch()
-            assertEquals(app.getString(R.string.sync_review_receipt), ShadowToast.getTextOfLatestToast())
-            assertEquals(listOf("/A delete_bill 330"), writes)
-            assertEquals(saved, queued().single())
-            val intent = drive { db.mcpWriteAuditDao().activeForBill(saved.id).single() }
-            assertEquals("delete_bill", intent.action)
-            assertTrue(McpAuditService.requiresManualReview(intent.writeLogId))
-        }
+        syncBatch()
+        assertEquals(listOf("/A delete_bill 330"), writes)
+        val pending = queued().single()
+        assertTrue(pending.syncError.isNotBlank())
+        assertEquals(saved.copy(syncError = pending.syncError), pending)
+        assertTrue(drive { db.mcpWriteAuditDao().activeForBill(saved.id).isEmpty() })
+        assertNull(shadowOf(app).nextStartedActivity)
     }
 
     private fun immediateRefund(beforeSave: () -> Unit): BillInfoModel {
@@ -550,11 +506,11 @@ class RefundSelectionTest : AppServerTestBase() {
         return pending
     }
 
-    @Test fun immediateSyncShowsTheReceiptWarningEvenWhenSuccessPopupsAreOff() {
+    @Test fun immediateSyncStoresErrorEvenWhenSuccessPopupsAreOff() {
         val pending = immediateRefund { deleteError = "Server timeout waiting for write confirmation" }
         assertEquals("330", pending.extendData)
         assertEquals(listOf("/A delete_bill 330"), writes)
-        assertEquals(app.getString(R.string.sync_review_receipt), ShadowToast.getTextOfLatestToast())
+        assertTrue(pending.syncError.isNotBlank())
     }
 
     @Test fun immediateSyncRejectsChangedExpenseEvenWhenSuccessPopupsAreOff() {
@@ -563,34 +519,15 @@ class RefundSelectionTest : AppServerTestBase() {
         assertEquals(app.getString(R.string.yimu_refund_pending_check), ShadowToast.getTextOfLatestToast())
     }
 
-    @Test fun realPickerRejectsLateConfirmationAfterSwitch() {
-        compose.runOnIdle { BillEditorDialog.showLedgerBill(compose.activity, bill(), null) { fail() } }
-        await { visible(BillEditorTags.BILLS) }
-        openPicker()
-        bind("B")
-        click(BillSelectorTags.OK)
-        await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.yimu_refund_reselect) }
-        assertFalse(visible("refund:unlink"))
-        assertTrue(queued().isEmpty())
-        assertTrue(writes.isEmpty())
-        click(BillEditorTags.CANCEL)
-    }
-
-    @Test fun realEditorRejectsStaleSelectionThenAllowsFreshSelectionOnB() = reselectAfterChange(true)
-
-    @Test fun realEditorCanReselectTheNewVersionOfAnExpenseOnTheSameConnection() = reselectAfterChange(false)
-
-    private fun reselectAfterChange(switch: Boolean) {
+    @Test fun realEditorCanReselectTheNewVersionOfAnExpenseOnTheSameConnection() {
         var confirmed: BillInfoModel? = null
         compose.runOnIdle { BillEditorDialog.showLedgerBill(compose.activity, bill(), null) { confirmed = it } }
         await { visible(BillEditorTags.BILLS) }
         openPicker()
         click(BillSelectorTags.OK)
         await { visible("refund:unlink") }
-        if (switch) bind("B") else {
-            revision++
-            assertEquals("/A-1", row().remark)
-        }
+        revision++
+        assertEquals("/A-1", row().remark)
         click(BillEditorTags.SAVE)
         await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.yimu_refund_reselect) }
         assertNull(confirmed)
@@ -603,7 +540,6 @@ class RefundSelectionTest : AppServerTestBase() {
         await { confirmed != null }
         assertEquals("330", queued().single().extendData)
         assertTrue(sync())
-        val path = if (switch) "/B" else "/A"
-        assertEquals(listOf("$path delete_bill 330"), writes)
+        assertEquals(listOf("/A delete_bill 330"), writes)
     }
 }

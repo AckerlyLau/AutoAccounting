@@ -10,7 +10,7 @@ import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
-import org.ezbook.server.ledger.yimu.seedBinding
+
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
@@ -37,7 +37,7 @@ class AgentLedgerTest : CoreTestBase() {
         db.seedDirectory()
         mcp = FakeYiMuMcpServer()
         config = mcp.config()
-        config.seedBinding()
+
         tools = AgentToolRegistry(db, RuleChangeValidator(db, DryRunEvaluator(hostJs))) { config }
     }
 
@@ -67,7 +67,7 @@ class AgentLedgerTest : CoreTestBase() {
         val id = db.billInfoDao().insert(BillInfoModel(type = BillType.Expend, state = state, time = time,
             bookName = "日常", money = money, shopName = shop, cateName = category))
         if (target != null) db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = id,
-            action = "add_bill", summary = config.bindingLabel() + "|", writeLogId = "not-for-model-$id", remoteBillId = target, undone = undo))
+            action = "add_bill", writeLogId = "not-for-model-$id", remoteBillId = target, undone = undo))
         return id
     }
 
@@ -214,12 +214,12 @@ class AgentLedgerTest : CoreTestBase() {
         dao.insert(mirror("fileOnly", money = 2.0).copy(source = "yimu_file", time = start - 1))
         val separate = call(STATS, "metric" to "compare_periods", "month" to month)
         val combined = call(STATS, "metric" to "overview", "startDate" to "2024-01-01", "endDate" to "2024-02-29")
-        assertEquals(2.0, separate["previous"].asJsonObject["expense"].asDouble, 0.0)
+        assertEquals(0.0, separate["previous"].asJsonObject["expense"].asDouble, 0.0)
         assertEquals(32.8, separate["current"].asJsonObject["expense"].asDouble, 0.0)
-        assertEquals(34.8, combined["expense"].asDouble, 0.0)
-        assertEquals(2, combined["count"].asInt)
+        assertEquals(32.8, combined["expense"].asDouble, 0.0)
+        assertEquals(1, combined["count"].asInt)
         val january = call(BILLS, "month" to "2024-01")
-        assertEquals(2.0, january["items"].asJsonArray.single().asJsonObject["amount"].asDouble, 0.0)
+        assertEquals(0, january["items"].asJsonArray.size())
         assertTrue(mcp.calls.isEmpty())
     }
 
@@ -281,7 +281,7 @@ class AgentLedgerTest : CoreTestBase() {
         local("drift", shop = "咖啡店")
         local("manual", undo = true)
         db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = 5000,
-            summary = config.bindingLabel() + "|", writeLogId = "old", remoteBillId = "expired", action = "add_bill"))
+            writeLogId = "old", remoteBillId = "expired", action = "add_bill"))
         db.externalBillDao().insert(mirror("manual", "pending"))
         db.externalBillDao().insert(mirror("other", "duplicate_suspected"))
         db.externalBillDao().insert(mirror("stale", "pending"))
@@ -303,7 +303,7 @@ class AgentLedgerTest : CoreTestBase() {
         assertEquals(true, response.flag("yimuOnline"))
         assertEquals(true, response.flag("rulesEvaluated"))
         val counts = response["summary"].asJsonObject
-        for ((name, count) in mapOf("unsyncedLocal" to 3, "missingInYiMu" to 1, "drifted" to 1,
+        for ((name, count) in mapOf("unsyncedLocal" to 2, "missingInYiMu" to 1, "drifted" to 1,
             "yimuOnly" to 2, "pending" to 1, "duplicate_suspected" to 1, "misclassifiedCandidates" to 2)) {
             assertEquals(name, count, counts[name].asInt)
         }
@@ -341,7 +341,8 @@ class AgentLedgerTest : CoreTestBase() {
     }
 
     @Test fun invalidStatsAndInconsistentPagesNeverCreateFictitiousTotalsOrMissingBills() = runBlocking {
-        local("primary", money = 42.25)
+        local("primary", money = 35.0)
+        db.externalBillDao().insert(mirror("primary", money = 42.25))
         mcp.nextToolResponse = """{"current":{"expense":"NaN"},"previous":{"expense":12}}"""
         val comparison = call(STATS, "metric" to "compare_periods", "month" to month)
         assertEquals("local_cache", comparison.string("source"))
@@ -554,15 +555,16 @@ class AgentLedgerTest : CoreTestBase() {
         assertFalse(note in logs)
     }
 
-    @Test fun switchingConnectionDoesNotReconcileUnrelatedBillsWithMatchingIds() = runBlocking<Unit> {
+    @Test fun switchingConnectionReusesPlainLinksAndReadsTheSelectedServer() = runBlocking<Unit> {
         local("same")
         FakeYiMuMcpServer().use { other ->
             config = other.config()
             other.respond = { _, _ -> obj("bills" to listOf(remote("same", amount = 99.0))).toString() }
             val report = call(RECONCILE, "month" to month)
-            assertFalse(report["yimuOnline"].asBoolean)
-            assertFalse(report.has("drifted") || report.has("missingInYiMu"))
-            assertFalse(other.calls.any { it.first != "query_bills" })
+            assertTrue(report["yimuOnline"].asBoolean)
+            assertEquals(1, report["summary"].asJsonObject["drifted"].asInt)
+            assertEquals(0, report["summary"].asJsonObject["missingInYiMu"].asInt)
+            assertEquals("query_bills", other.calls.single().first)
         }
     }
 }

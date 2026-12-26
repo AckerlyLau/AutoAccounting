@@ -1,6 +1,5 @@
 package net.ankio.auto.ui.page.settings
 
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.ankio.auto.R
+import net.ankio.auto.ui.page.BillBufferPage
 import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.ui.api.PrefsPage
 import net.ankio.auto.ui.screen.common.ConfirmSheet
@@ -26,17 +26,15 @@ import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 
-internal fun mcpError(error: Exception, undo: Boolean = false) = when ((error as? McpException)?.kind) {
+internal fun mcpError(error: Exception) = when ((error as? McpException)?.kind) {
     McpException.Kind.AUTH -> R.string.yimu_auth
     McpException.Kind.CONNECTION -> R.string.yimu_unavailable
-    McpException.Kind.TOOL -> if (undo) R.string.yimu_denied else R.string.yimu_error
     else -> R.string.yimu_error
 }
 
 class YiMuMcpPage : PrefsPage() {
     override val titleRes = R.string.yimu_title
     private var localSuggestion by mutableStateOf<String?>(null)
-    private var confirmBinding by mutableStateOf(false)
     private var confirmSync by mutableStateOf(false)
     private var pending = 0
     private var busy = false
@@ -58,16 +56,6 @@ class YiMuMcpPage : PrefsPage() {
     private fun configureSync() = YiMuSyncScheduler.configure(requireContext())
 
     private var probeResult: String? = null
-    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) perform("import") {
-            val resolver = requireContext().contentResolver
-            val stats = withContext(Dispatchers.IO) {
-                requireNotNull(resolver.openInputStream(uri)).use { YiMuMcpAPI.importFile(it) }
-            }
-            ToastUtils.info(getString(R.string.yimu_import_ok, stats.inserted, stats.updated, stats.skipped))
-        }
-    }
-
     private fun perform(action: String, task: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -80,7 +68,7 @@ class YiMuMcpPage : PrefsPage() {
                 throw e
             } catch (e: Exception) {
                 Logger.w("YiMu settings action=$action failed kind=${(e as? McpException)?.kind ?: "other"}")
-                ToastUtils.error(if (action == "import") R.string.yimu_import_error else mcpError(e))
+                ToastUtils.error(mcpError(e))
             } finally {
                 busy = false
                 controller.invalidate()
@@ -140,16 +128,6 @@ class YiMuMcpPage : PrefsPage() {
                 onDismiss = { localSuggestion = null },
             )
         }
-        if (confirmBinding) {
-            ConfirmSheet(getString(R.string.yimu_confirm_binding), getString(R.string.yimu_binding_note),
-                onConfirm = {
-                    confirmBinding = false
-                    perform("bind") {
-                        YiMuMcpAPI.confirmBinding(PrefManager.yimuConfig())
-                        ToastUtils.info(R.string.yimu_binding_ok)
-                    }
-                }, onDismiss = { confirmBinding = false })
-        }
         if (confirmSync) {
             ConfirmSheet(getString(R.string.yimu_sync), getString(R.string.yimu_sync_note),
                 onConfirm = { confirmSync = false; sync() }, onDismiss = { confirmSync = false })
@@ -179,8 +157,6 @@ class YiMuMcpPage : PrefsPage() {
                     { PrefManager.yimuMcpLoopbackOnly }, { PrefManager.yimuMcpLoopbackOnly = it; probeResult = null }, available),
                 ClickPref("probe", icon, R.string.yimu_probe, { if (busy) it.getString(R.string.loading) else probeResult },
                     ::probe, mcp),
-                ClickPref("bind", icon, R.string.yimu_confirm_binding, { it.getString(R.string.yimu_binding_note) },
-                    { confirmBinding = true }, mcp),
             )),
             PrefSection(R.string.yimu_routing, listOf(
                 SwitchPref("silent", icon, R.string.yimu_silent, null,
@@ -208,11 +184,11 @@ class YiMuMcpPage : PrefsPage() {
                 }, { PrefManager.yimuSyncWorkHours.toString() },
                     { PrefManager.yimuSyncWorkHours = it.toInt(); configureSync() }, { mcp() && PrefManager.yimuSyncWorkEnabled }),
                 ChoicePref("mode", icon, R.string.yimu_mode, { ctx -> listOf(
-                    ctx.getString(R.string.yimu_suggest) to "suggest", ctx.getString(R.string.yimu_popup) to "popup",
+                    ctx.getString(R.string.yimu_suggest) to "suggest",
                     ctx.getString(R.string.yimu_auto) to "auto_apply",
-                ) }, { PrefManager.yimuReviewMode }, { PrefManager.yimuReviewMode = it }, mcp),
+                ) }, { if (PrefManager.yimuReviewMode == "auto_apply") "auto_apply" else "suggest" }, { PrefManager.yimuReviewMode = it }, mcp),
                 ClickPref("reviews", R.drawable.ic_history, R.string.yimu_reviews,
-                    { it.getString(R.string.yimu_pending_count, pending) }, { appNav().navigate(R.id.yiMuReviewPage) }, mcp),
+                    { it.getString(R.string.yimu_pending_count, pending) }, { appNav().navigate(R.id.billBufferPage, BillBufferPage.pendingArgs()) }, available),
                 ClickPref("pull", icon, R.string.yimu_pull, { it.getString(R.string.yimu_pull_note) }, ::pull, mcp),
             )),
             PrefSection(R.string.yimu_matching, listOf(
@@ -236,13 +212,6 @@ class YiMuMcpPage : PrefsPage() {
             PrefSection(R.string.yimu_operations, listOf(
                 ClickPref("sync", icon, R.string.yimu_sync, { it.getString(R.string.yimu_sync_note) },
                     { confirmSync = true }, mcp),
-                ClickPref("import", R.drawable.setting2_icon_backup, R.string.yimu_import,
-                    { it.getString(R.string.yimu_import_note) }, {
-                        picker.launch(arrayOf("text/csv", "text/plain", "application/vnd.ms-excel",
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream"))
-                    }, available),
-                ClickPref("audit", R.drawable.ic_history, R.string.yimu_audit, { null },
-                    { appNav().navigate(R.id.mcpAuditPage) }, available),
             )),
         ))
     }

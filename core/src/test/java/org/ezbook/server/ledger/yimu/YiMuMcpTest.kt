@@ -2,9 +2,6 @@ package org.ezbook.server.ledger.yimu
 
 import android.net.Uri
 import com.google.gson.JsonParser
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.constant.AssetsType
@@ -28,7 +25,7 @@ class YiMuMcpTest : CoreTestBase() {
     private val local = BillInfoModel(id = 5, type = BillType.Expend, time = time, money = 15.6, fee = 0.5,
         accountNameFrom = "钱包", accountNameTo = "信用卡", cateName = "餐饮-早餐", bookName = "家庭", tags = "早餐,",
         remark = "包子")
-    private val options = LedgerSyncOptions()
+    private val options = LedgerSyncOptions(skipDuplicateCheck = true)
 
     private fun scenario(block: suspend FakeYiMuMcpServer.() -> Unit) = runBlocking {
         FakeYiMuMcpServer().use { it.block() }
@@ -37,17 +34,19 @@ class YiMuMcpTest : CoreTestBase() {
     @Test fun handshakeSseAndCapabilityProbeUseTheSessionAndPersist() = scenario {
         val cfg = config()
         val adapter = YiMuAdapter { cfg }
-        assertFalse(adapter.capabilities.supportsSilentWrite)
-        val caps = YiMuMcpAPI.confirmBinding(cfg)
+        assertTrue(adapter.capabilities.isBidirectionalMcp)
+        val client = YiMuConnection.client(cfg)
+        client.ping()
+        val caps = client.probeCapabilities()
         assertTrue(caps.supportsSilentWrite && caps.supportsBillQuery && caps.supportsCatalogSync && caps.supportsRefundUpdate)
         assertEquals(caps, adapter.capabilities)
         assertEquals(listOf("initialize", "notifications/initialized", "ping", "tools/list"), methods.toList())
         val cache = db.ledgerSyncStateDao().get()!!
         assertTrue(JsonParser.parseString(cache.capabilitiesJson).asJsonObject["supportsSilentWrite"].asBoolean)
         availableTools = listOf("query_bills")
-        val readOnly = YiMuMcpAPI.confirmBinding(cfg)
+        val readOnly = YiMuMcpAPI.probe(cfg)
         assertTrue(readOnly.supportsBillQuery && !readOnly.supportsSilentWrite)
-        assertFalse(adapter.capabilities.supportsCatalogSync)
+        assertTrue(adapter.capabilities.isBidirectionalMcp)
     }
 
     @Test fun rejectsLanAndMalformedEndpointsBeforeSendingAndDoesNotFollowRedirects() = scenario {
@@ -68,7 +67,7 @@ class YiMuMcpTest : CoreTestBase() {
         assertEquals(1, server.requestCount)
     }
 
-    @Test fun authorizationAndBusinessErrorsAndAuditNeverEchoBearer() = scenario {
+    @Test fun authorizationAndBusinessErrorsAndLinksNeverEchoBearer() = scenario {
         val secret = FakeYiMuMcpServer.SECRET
         val error = runCatching { YiMuMcpAPI.probe(config().copy(token = secret + "bad")) }.exceptionOrNull() as McpException
         assertEquals(401, error.code)
@@ -79,13 +78,12 @@ class YiMuMcpTest : CoreTestBase() {
         assertFalse(result.toString().contains(secret))
         val audit = db.mcpWriteAuditDao().byLocalBill(2).single()
         assertFalse(audit.toString().contains(secret))
-        assertTrue(audit.beforeJson.contains("\"version\":2"))
+        assertEquals("", audit.beforeJson + audit.afterJson + audit.summary)
         assertFalse(config().toString().contains(secret))
-        rejectUndo = true
-        val denial = runCatching { McpAuditService(client).undo(result.writeLogId) }.exceptionOrNull() as McpException
-        assertTrue(denial.message!!.contains("手动修改"))
+        failWrite = true
+        val denial = runCatching { client.addBill(bill, 3) }.exceptionOrNull() as McpException
         assertFalse(denial.stackTraceToString().contains(secret))
-        assertFalse(McpAuditService.list().single().undone)
+        assertTrue(db.mcpWriteAuditDao().activeForBill(3).isEmpty())
         assertFalse(ShadowLog.getLogs().any { it.msg.contains(secret) })
     }
 
@@ -136,14 +134,13 @@ class YiMuMcpTest : CoreTestBase() {
         assertEquals("副账本", YiMuMcpAPI.syncCatalog(config()).defaultBook)
     }
 
-    @Test fun addTransferAndRefundAreSilentAndMirroredWithAudit() = scenario {
+    @Test fun addTransferAndRefundAreSilentAndMirroredWithLinks() = scenario {
         val adapter = YiMuAdapter { config() }
         var nextId = 5L
         suspend fun write(type: BillType) = adapter.syncBill(local.copy(id = nextId++, type = type), options) { error("URI") }
         val result = write(BillType.Expend)
         assertEquals(LedgerChannel.MCP, result.channel)
         assertEquals("R1", result.remoteId)
-        assertEquals("L1", result.writeLogId)
         assertEquals("self_written", db.externalBillDao().find("yimu_mcp", "R1")!!.origin)
         val expense = last("add_bill")
         assertEquals("餐饮", expense.str("category"))
@@ -197,101 +194,18 @@ class YiMuMcpTest : CoreTestBase() {
         assertTrue(adapter.syncBill(refund, options) { true }.success)
     }
 
-    @Test fun nestedFailuresNeverCommitOrUndoEvenIfOuterEnvelopeSaysSuccess() = scenario {
+    @Test fun nestedFailureDoesNotCreateALinkAndCorrectionCanRetry() = scenario {
         val cfg = config()
         val adapter = YiMuAdapter { cfg }
         nextToolResponse = """{"success":true,"data":{"success":false,"error":"拒绝写入","write_log_id":"e1","bill_id":"bad"}}"""
         assertFalse(adapter.syncBill(local, options) { error("unexpected") }.success)
         assertEquals(0, db.externalBillDao().count())
-        val pending = db.mcpWriteAuditDao().unresolved().single()
-        assertTrue(pending.remoteBillId.isBlank())
-        YiMuMcpAPI.dismiss(pending)
+        assertTrue(db.mcpWriteAuditDao().list().isEmpty())
         nextToolResponse = """{"success":true,"data":{"write_log_id":"ok1","bill_id":"bill1"}}"""
         val written = adapter.syncBill(local, options) { error("unexpected") }
         assertTrue(written.success)
-        nextToolResponse = """{"data":{"success":false,"message":"账单已手动修改，拒绝撤销","write_log_id":"ok1"}}"""
-        val error = runCatching { YiMuMcpAPI.undo(cfg, written.writeLogId) }.exceptionOrNull()
-        assertTrue(error is McpException && error.message!!.contains("手动修改"))
-        assertFalse(db.mcpWriteAuditDao().forWrite("ok1").single().undone)
+        assertEquals("bill1", db.mcpWriteAuditDao().list().single().remoteBillId)
         assertEquals(1, db.externalBillDao().count())
-    }
-
-    @Test fun incompleteAddRetainsUndoHandleButDoesNotReportSyncedOrRetry() = scenario {
-        val cfg = config()
-        val adapter = YiMuAdapter { cfg }
-        nextToolResponse = """{"success":true,"write_log_id":"orphan"}"""
-        repeat(2) {
-            assertFalse(adapter.syncBill(local, options) { error("unexpected fallback") }.success)
-        }
-        assertEquals(1, calls.size)
-        assertEquals("orphan", McpAuditService.list().single().writeLogId)
-        assertEquals(0, db.externalBillDao().count())
-        YiMuMcpAPI.undo(cfg, "orphan")
-        assertTrue(adapter.syncBill(local, options) { error("unexpected fallback") }.success)
-    }
-
-    @Test fun outstandingReceiptGuardsBothChannelsUntilUndo() = scenario {
-        val cfg = config()
-        var live = cfg
-        val adapter = YiMuAdapter { live }
-        nextToolResponse = """{"success":true,"write_log_id":"check"}"""
-        val refund = local.copy(type = BillType.IncomeRefund)
-        var uriCount = 0
-        suspend fun save() = adapter.syncBill(refund, options) { uriCount++; true }
-        assertFalse(save().success)
-        live = cfg.copy(enabled = false)
-        assertFalse(save().success)
-        live = cfg.copy(silentWrite = false)
-        assertFalse(save().success)
-        assertEquals(1, calls.size)
-        assertEquals(0, uriCount)
-        YiMuMcpAPI.undo(cfg, "check")
-        assertTrue(save().success)
-        assertEquals(1, uriCount)
-    }
-
-    @Test fun explicitUndoDenialsAndAmbiguousAnswersCannotRemoveMirrors() = scenario {
-        val c = YiMuMcpClient(config())
-        val written = c.addBill(bill, local.id)
-        val id = written.writeLogId
-        for (denial in listOf(
-            """{"write_log_id":"$id","undone":0,"message":"账单已修改"}""",
-            """{"write_log_id":"$id","success":true,"data":{"undone":"0"}}""",
-            """{"undone":"false","data":{"undone":true}}""",
-            """{"write_log_id":"$id"}""",
-            """{"ok":1,"undone_write_log_id":"other"}""",
-        )) {
-            nextToolResponse = denial
-            assertTrue(runCatching { c.undoWrite(id) }.isFailure)
-            assertFalse(db.mcpWriteAuditDao().forWrite(id).single().undone)
-            assertEquals(1, db.externalBillDao().count())
-            db.mcpWriteAuditDao().unresolved().forEach { YiMuMcpAPI.dismiss(it) }
-        }
-        nextToolResponse = """{"undone":1}"""
-        c.undoWrite(id)
-        assertTrue(db.mcpWriteAuditDao().forWrite(id).single().undone)
-        assertEquals(0, db.externalBillDao().count())
-    }
-
-    @Test fun batchFailureWithLogKeepsUnresolvedIntentInsteadOfAuthorizingUndo() = scenario {
-        val c = YiMuMcpClient(config())
-        val batch = listOf(bill, bill.copy(amount = 36.8))
-        nextToolResponse = """{"success":true,"write_log_id":"partial","bill_ids":["a","b"],"results":[
-            {"bill_id":"a","success":true},{"bill_id":"b","data":{"ok":0,"error":"拒绝"}}
-        ]}"""
-        assertTrue(runCatching { c.addBills(batch, 17) }.exceptionOrNull() is McpException)
-        assertEquals(0, db.externalBillDao().count())
-        val audit = McpAuditService.list().single()
-        assertTrue(audit.remoteBillId.isBlank() && !audit.undone)
-        assertTrue(db.mcpWriteAuditDao().hasUnconfirmedAdd(17))
-        assertTrue(audit.writeLogId.startsWith("local-review:"))
-        assertTrue(runCatching { c.undoWrite("partial") }.isFailure)
-        assertTrue(runCatching { c.addBills(batch, 17) }.isFailure)
-        assertEquals(listOf("add_bills"), calls.map { it.first })
-        YiMuMcpAPI.dismiss(audit)
-        nextToolResponse = """{"write_log_id":"fresh","results":[{"bill_id":"a","success":true},{"bill_id":"b","ok":true}]}"""
-        assertEquals(listOf("a", "b"), c.addBills(batch, 17).remoteIds)
-        assertEquals(2, db.externalBillDao().count())
     }
 
     @Test fun invalidBatchIdsNeverCreatePartialMirrors() = scenario {
@@ -299,44 +213,28 @@ class YiMuMcpTest : CoreTestBase() {
         for (ids in listOf(listOf("1"), listOf("1", "1"), listOf("", "2"))) {
             nextToolResponse = args("write_log_id" to "batch", "bill_ids" to ids).toString()
             val error = runCatching { client.addBills(listOf(bill, bill)) }.exceptionOrNull()
-            assertTrue(error is McpException && error.kind == McpException.Kind.AUDIT)
+            assertTrue(error is McpException && error.kind == McpException.Kind.PROTOCOL)
             assertEquals(0, db.externalBillDao().count())
         }
     }
 
-    @Test fun tagOnlyAndPatchLimitFieldsAndReverseUndoPreservesAudit() = scenario {
+    @Test fun tagOnlyAndPatchLimitFieldsAndBatchDoesNotCreatePhantomLinks() = scenario {
         val client = YiMuMcpClient(config())
         assertTrue(runCatching { BillPatch(type = "income") }.isFailure)
         assertTrue(runCatching { client.updateBill("1", BillPatch()) }.isFailure)
         assertTrue(runCatching { client.setBillTags(List(101) { "$it" }, listOf("A")) }.isFailure)
         assertTrue(runCatching { client.addBills(List(51) { bill }) }.isFailure)
-        assertTrue(runCatching { client.listWriteLog(51) }.isFailure)
         val a = client.updateBill("1", BillPatch(remark = "新备注"))
         assertEquals(setOf("id", "remark"), last("update_bill").keySet())
         val b = client.setBillTags(listOf("1"), listOf("退款"))
         assertTrue(last("set_bill_tags").flag("create_tags"))
-        assertEquals(listOf("L2", "L1"), YiMuMcpAPI.audits().map { it.writeLogId })
-        YiMuMcpAPI.undo(config(), listOf(a.writeLogId, b.writeLogId))
-        assertEquals(listOf("L2", "L1"), calls.filter { it.first == "undo_write" }.map { it.second.str("id") })
-        assertTrue(YiMuMcpAPI.audits().all { it.undone })
-        client.undoWrite("L1")
-        assertEquals(2, calls.count { it.first == "undo_write" })
-        val batch = client.addBills(listOf(bill, bill.copy(amount = 19.8)))
+        assertEquals(a.remoteId, b.remoteId)
+        val batch = client.addBills(listOf(bill, bill))
+        assertEquals(listOf("B1", "B2"), batch.remoteIds)
         assertEquals(2, db.externalBillDao().count())
-        client.undoWrite(batch.writeLogId)
-        assertEquals(0, db.externalBillDao().count())
-        assertEquals("L1", client.listWriteLog().single().id)
-        client.deleteBill("1")
-        assertEquals("delete_bill", McpAuditService.list().first().action)
-    }
-
-    @Test fun processWideMutexAlsoSerializesMultipleClients() = scenario {
-        delayWrite = true
-        kotlinx.coroutines.coroutineScope {
-            List(4) { async(Dispatchers.IO) { YiMuMcpClient(config()).addBill(bill) } }.awaitAll()
-        }
-        assertEquals(1, maxConcurrent.get())
-        assertEquals(4, db.mcpWriteAuditDao().list().size)
+        client.deleteBill("B2")
+        assertEquals("B1", db.externalBillDao().list().single().remoteId)
+        assertTrue(db.mcpWriteAuditDao().list().isEmpty())
     }
 
     @Test fun remainingDetailAndStatToolsHaveTypedResults() = scenario {
@@ -368,79 +266,25 @@ class YiMuMcpTest : CoreTestBase() {
 
     @Test fun connectionReusesSessionAndColdCapabilitiesRespectTheLiveFlags() = scenario {
         val base = config()
-        val readOnly = base.copy(refundCategory = "changed", reviewMode = "off", silentWrite = false, fallbackUri = false)
-        YiMuMcpAPI.confirmBinding(base)
-        val client = YiMuConnection.client(base)
-        assertSame(client, YiMuConnection.client(readOnly))
-        YiMuConnection.client(readOnly).ping()
+        val reader = base.copy(silentWrite = false)
+        val adapter = YiMuAdapter { reader }
+        assertTrue(adapter.capabilities.isBidirectionalMcp)
+        assertTrue(adapter.capabilities.supportsDirectRemoteEdit)
+        assertEquals(0, server.requestCount)
+        YiMuConnection.client(base).ping()
+        YiMuConnection.client(reader).ping()
         assertEquals(1, methods.count { it == "initialize" })
-        assertNotSame(client, YiMuConnection.client(base.copy(token = "other")))
-        assertFalse(YiMuConnection.capabilities(base.copy(token = "other")).supportsCatalogSync)
-        val fresh = YiMuConnection.client(readOnly, reconnect = true)
-        assertNull(fresh.capabilities)
-        val restored = YiMuConnection.capabilities(readOnly)
-        assertTrue(restored.supportsCatalogSync && restored.supportsBillQuery)
-        assertFalse(restored.supportsSilentWrite)
-        assertTrue(YiMuConnection.capabilities(base).supportsSilentWrite)
-        assertFalse(YiMuConnection.capabilities(base.copy(enabled = false)).supportsCatalogSync)
-        assertFalse(db.ledgerSyncStateDao().get()!!.capabilitiesJson.contains(base.token))
-        db.ledgerSyncStateDao().saveCapabilities("""{"supportsCatalogSync":true}""", 1)
-        // 早期无连接指纹的能力不能沿用到已确认的连接。
-        assertFalse(YiMuConnection.capabilities(base).supportsCatalogSync)
-        db.ledgerSyncStateDao().saveCapabilities("invalid", 2)
-        assertFalse(YiMuConnection.capabilities(base).supportsCatalogSync)
+        assertFalse(YiMuConnection.capabilities(base.copy(enabled = false)).isBidirectionalMcp)
+        assertTrue(adapter.syncBill(local, options) { true }.channel == LedgerChannel.URI)
+        assertTrue(calls.isEmpty())
     }
 
-    @Test fun taintedBatchAndTransferIdsKeepOnlySafeReviewHandles() = scenario {
+    @Test fun successfulAddUsesOnlyTheBillIdAndDoesNotNeedAWriteLog() = scenario {
         val c = YiMuMcpClient(config())
-        val note = "PrivateMemoQ90"
-        val account = "AccountQ80"
-        val batch = listOf(bill, bill.copy(remark = note))
-        nextToolResponse = """{"write_log_id":"ok-1","bill_ids":["b1","$note"]}"""
-        val failure = runCatching { c.addBills(batch, 20) }.exceptionOrNull()
-        assertTrue(failure is McpException && failure.kind == McpException.Kind.AUDIT)
-        assertTrue(db.mcpWriteAuditDao().hasUnconfirmedAdd(20))
-        assertFalse(note in McpAuditService.list().toString())
-        assertEquals(0, db.externalBillDao().count())
-        c.undoWrite("ok-1")
-        assertFalse(db.mcpWriteAuditDao().hasUnconfirmedAdd(20))
-
-        nextToolResponse = """{"write_log_id":"prefix_$account","bill_id":"F2"}"""
-        val result = YiMuAdapter { config() }.syncBill(
-            local.copy(id = 21, type = BillType.Transfer, accountNameTo = account), options,
-        ) { error("unexpected fallback") }
-        assertTrue(!result.success && result.needsReview)
-        val review = db.mcpWriteAuditDao().byLocalBill(21).single()
-        assertFalse(account in review.toString() + result)
-        assertTrue(McpAuditService.requiresManualReview(review.writeLogId))
-        assertTrue(db.mcpWriteAuditDao().hasUnconfirmedAdd(21))
-        assertTrue(runCatching { c.undoWrite(review.writeLogId) }.isFailure)
-        McpAuditService.dismiss(review.writeLogId)
-        assertFalse(db.mcpWriteAuditDao().hasUnconfirmedAdd(21))
-        assertEquals(3, calls.size)
-    }
-
-    @Test fun acceptedAddsWithUnusableLogIdsCannotReplayAcrossChannels() = scenario {
-        var cfg = config()
-        val adapter = YiMuAdapter { cfg }
-        val malformed = listOf(null, " ", true, listOf("X"), mapOf("id" to "ignored"), "null")
-        for ((i, field) in malformed.withIndex()) {
-            val model = local.copy(id = 400L + i, type = if (i % 2 == 0) BillType.Expend else BillType.Transfer)
-            cfg = config()
-            nextToolResponse = args("success" to true, "bill_id" to "approved-$i", "write_log_id" to field).toString()
-            suspend fun save() = adapter.syncBill(model, options) { error("unsafe URI retry") }
-            val original = save()
-            assertTrue(!original.success && original.needsReview)
-            val row = db.mcpWriteAuditDao().byLocalBill(model.id).single()
-            assertTrue(McpAuditService.requiresManualReview(row.writeLogId))
-            assertTrue(db.mcpWriteAuditDao().hasUnconfirmedAdd(model.id))
-            assertFalse(save().success)
-            cfg = cfg.copy(enabled = false)
-            assertFalse(save().success)
-            assertEquals(i + 1, calls.size)
-            McpAuditService.dismiss(row.writeLogId)
-            assertFalse(db.mcpWriteAuditDao().hasUnconfirmedAdd(model.id))
-        }
-        assertEquals(0, db.externalBillDao().count())
+        nextToolResponse = """{"bill_id":"B1","success":true}"""
+        assertEquals("B1", c.addBill(bill, 20).remoteId)
+        val row = db.mcpWriteAuditDao().list().single()
+        assertEquals(20L, row.localBillId)
+        assertEquals("", row.writeLogId + row.summary + row.beforeJson + row.afterJson)
     }
 }

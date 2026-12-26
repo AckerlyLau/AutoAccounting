@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.ezbook.server.testing.CoreTestBase
 import org.ezbook.server.constant.*
 import org.ezbook.server.tools.BillExportSignal
+import org.ezbook.server.intent.BillInfoIntent
 import org.ezbook.server.db.model.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -120,7 +121,7 @@ class BillOperationsTest : CoreTestBase() {
         assertNull(BillAPI.get(id))
     }
 
-    @Test fun ungroupRequiresIndependentReceiptAndDaySnapshotIsHalfOpen() = runBlocking<Unit> {
+    @Test fun ungroupUsesIndependentLinkAndDaySnapshotIsHalfOpen() = runBlocking<Unit> {
         suspend fun put(time: Long, state: BillState, parent: Long = -1) =
             BillAPI.put(BillInfoModel(time = time, state = state, groupId = parent, money = 1.0))
         val parent = put(10, BillState.Synced)
@@ -130,7 +131,7 @@ class BillOperationsTest : CoreTestBase() {
         put(12, BillState.Synced, parent)
         put(13, BillState.Wait2Edit)
         db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = confirmed, action = "add_bill",
-            remoteBillId = "r", writeLogId = "w"))
+            remoteBillId = "r"))
         BillAPI.unGroup(child)
         BillAPI.unGroup(confirmed)
         BillAPI.unGroup(edited)
@@ -167,6 +168,49 @@ class BillOperationsTest : CoreTestBase() {
                 .any { it.msg.contains("private-export-trigger") })
         } finally {
             BillExportSignal.register(null)
+        }
+    }
+
+    @Test fun uncommittedAndBufferAreOrderedParentsWithInclusiveCutoffAndOldFailures() = runBlocking<Unit> {
+        suspend fun put(time: Long, state: BillState, group: Long = -1L) =
+            BillAPI.put(BillInfoModel(time = time, state = state, groupId = group, money = 10.0))
+        val older = put(1, BillState.Wait2Edit)
+        val pending = put(2, BillState.Edited)
+        val sameTime = put(2, BillState.Wait2Edit)
+        put(7, BillState.Edited, pending)
+        val failed = put(3, BillState.Synced)
+        BillAPI.setSyncError(failed, "需重新连接")
+        put(4, BillState.Synced)
+        val edge = put(5, BillState.Synced)
+        val recent = put(6, BillState.Synced)
+        val queue = listOf(sameTime, pending, older)
+        assertEquals(queue, BillAPI.uncommitted().map { it.id })
+        assertEquals(listOf(recent, edge, failed) + queue, BillAPI.bufferBills(5).map { it.id })
+        BillAPI.status(failed, true)
+        assertEquals("", BillAPI.get(failed)!!.syncError)
+        assertEquals(listOf(recent, edge) + queue, BillAPI.bufferBills(5).map { it.id })
+    }
+
+    @Test fun snapshotAndSyncPreserveSourcesAndClearErrorsOnlyOnSuccess() = runBlocking<Unit> {
+        val draft = BillInfoModel(time = 10, money = 1.234, appDataId = 7, syncError = "连接失败")
+        val id = BillAPI.put(draft)
+        val child = BillAPI.put(draft.copy(groupId = id, appDataId = 8))
+        assertEquals(BillAPI.snapshot(draft.copy(id = id)), BillAPI.get(id))
+        val event = BillInfoIntent(BillAPI.get(child)!!, "test", BillAPI.get(id))
+        val parsed = BillInfoIntent.parse(event.toIntent())!!
+        assertEquals(event.billInfoModel, parsed.billInfoModel)
+        assertEquals(event.parent, parsed.parent)
+        assertTrue(BillAPI.queueForSync(BillAPI.get(id)!!))
+        val sent = BillAPI.get(id)!!
+        assertEquals("连接失败", sent.syncError)
+        BillAPI.setSyncError(id, "请求超时")
+        assertFalse(BillAPI.confirmSync(sent))
+        assertTrue(BillAPI.confirmSync(BillAPI.get(id)!!))
+        for ((key, source) in listOf(id to 7L, child to 8L)) {
+            val saved = BillAPI.get(key)!!
+            assertEquals("", saved.syncError)
+            assertEquals(source, saved.appDataId)
+            assertEquals(BillState.Synced, saved.state)
         }
     }
 }

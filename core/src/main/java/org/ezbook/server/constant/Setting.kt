@@ -260,5 +260,5 @@ object Setting {
         API_KEY, BILL_EXPORT_TOKEN, YIMU_MCP_TOKEN, "yimu_mcp_token", TOKEN, WEBDAV_PASSWORD, AGENT_API_KEY,
     )
     val credentialKeys = localOnlyKeys
-    internal val reservedKeys = localOnlyKeys + listOf(MANAGED_CATEGORIES, "yimu_active_binding")
+    internal val reservedKeys = localOnlyKeys + MANAGED_CATEGORIES
 }

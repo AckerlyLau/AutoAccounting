@@ -42,7 +42,7 @@ internal class LedgerTestServer(server: MockWebServer) : Dispatcher() {
                     else -> {
                         if (refuseWrite) return MockResponse().setResponseCode(401)
                         updated = params.getAsJsonObject("arguments").toString()
-                        if (tool == "delete_bill" && "write_log_id" in reply) rows = "[]"
+                        if (tool == "delete_bill" && (""""success":true""" in reply || "bill not found" in reply)) rows = "[]"
                         reply
                     }
                 }

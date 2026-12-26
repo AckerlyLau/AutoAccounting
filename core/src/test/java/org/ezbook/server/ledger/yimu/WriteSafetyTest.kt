@@ -50,14 +50,14 @@ class WriteSafetyTest : CoreTestBase() {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(503))
             val cfg = server.config()
-            val result = YiMuAdapter { cfg }.syncBill(bill, LedgerSyncOptions()) { true }
+            val result = YiMuAdapter { cfg }.syncBill(bill, LedgerSyncOptions(skipDuplicateCheck = true)) { true }
             assertEquals(LedgerChannel.URI, result.channel)
             assertTrue(result.success)
             assertTrue(db.mcpWriteAuditDao().list().isEmpty())
         }
     }
 
-    @Test fun ambiguousAddNeverReplaysOrLaunchesUriEvenOnNextSync() = runBlocking<Unit> {
+    @Test fun ambiguousAddDoesNotReplayOrOpenUriAndExplicitRetryCanSucceed() = runBlocking<Unit> {
         val failures = listOf(
             MockResponse().setResponseCode(408),
             MockResponse().setResponseCode(503).setHeader("Retry-After", "0"),
@@ -65,48 +65,39 @@ class WriteSafetyTest : CoreTestBase() {
             MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE),
         )
         for ((i, failure) in failures.withIndex()) MockWebServer().use { server ->
-            server.config().seedBinding()
             server.initAndFail(failure)
             val cfg = server.config()
             val source = bill.copy(id = bill.id + i)
-            repeat(2) {
-                val result = YiMuAdapter { cfg }.syncBill(source, LedgerSyncOptions()) { error("unexpected URI") }
-                assertTrue(result.needsReview && !result.success)
+            val options = LedgerSyncOptions(skipDuplicateCheck = true)
+            val failed = YiMuAdapter { cfg }.syncBill(source, options) { error("unexpected URI") }
+            assertTrue(!failed.success && failed.reason.isNotBlank())
+            assertEquals(3, server.requestCount)
+            assertTrue(db.mcpWriteAuditDao().activeForBill(source.id).isEmpty())
+            FakeYiMuMcpServer().use { retry ->
+                assertTrue(YiMuAdapter { retry.config() }.syncBill(source, options) { false }.success)
+                assertEquals(listOf("add_bill"), retry.calls.map { it.first })
             }
-            assertEquals(3, server.requestCount)
-            assertTrue(YiMuMcpAPI.hasUnconfirmedAdd(source.id))
-            val pending = db.mcpWriteAuditDao().activeForBill(source.id).single()
-            assertTrue(McpAuditService.requiresManualReview(pending.writeLogId))
-            assertTrue(runCatching { YiMuMcpAPI.undo(cfg, pending.writeLogId) }.isFailure)
-            assertEquals(3, server.requestCount)
-            YiMuMcpAPI.dismiss(pending.writeLogId)
-            assertFalse(YiMuMcpAPI.hasUnconfirmedAdd(source.id))
         }
     }
 
-    @Test fun uncertainFirstRefundStepDoesNotTurnIntoIncomeAndRequiresReview() = runBlocking<Unit> {
+    @Test fun uncertainFirstRefundStepNeverTurnsIntoIncome() = runBlocking<Unit> {
         val original = ExternalBillModel(source = "yimu_mcp", remoteId = "O", type = "expense",
             money = 30.0, time = bill.time - 1)
         db.externalBillDao().insert(original)
         val refund = bill.copy(type = BillType.IncomeRefund, extendData = original.remoteId)
         for (failure in listOf(MockResponse().setResponseCode(500), MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))) {
             MockWebServer().use { server ->
-                server.config().seedBinding()
                 server.initAndFail(failure, original)
                 val cfg = server.config()
-                repeat(2) {
-                    val result = YiMuMcpAPI.executeRefund(refund, cfg) { error("unexpected URI") }
-                    assertFalse(result.success)
-                }
+                val result = YiMuMcpAPI.executeRefund(refund, cfg) { error("unexpected URI") }
+                assertFalse(result.success)
                 assertEquals(4, server.requestCount)
                 repeat(2) { server.takeRequest() }
                 assertTrue(server.takeRequest().body.readUtf8().contains("query_bills"))
                 assertTrue(server.takeRequest().body.readUtf8().contains("set_bill_tags"))
                 val match = db.refundMatchDao().byLocalBill(bill.id).first()
                 assertEquals("failed", match.status)
-                assertTrue(db.refundMatchDao().hasUnfinishedRefund(original.remoteId))
-                val row = db.mcpWriteAuditDao().activeForBill(bill.id).single()
-                YiMuMcpAPI.dismiss(row.writeLogId)
+                assertTrue(db.mcpWriteAuditDao().activeForBill(bill.id).isEmpty())
                 assertFalse(db.refundMatchDao().hasUnfinishedRefund(original.remoteId))
                 assertEquals(0.0, db.externalBillDao().find(original.source, "O")!!.refundedAmount, 0.0)
             }

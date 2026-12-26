@@ -79,27 +79,30 @@ object TransferRecognizer {
                     dao.query(billInfoModel.money, startTime, endTime, BillType.Transfer)
             }
         }
-        return candidates.find { it.id != billInfoModel.id && canPair(billInfoModel, it) }
+        val base = SettingUtils.baseCurrency()
+        val dedupWindow = SettingUtils.autoGroupTimeThreshold().coerceAtLeast(0) * 1000L
+        return candidates.find { it.id != billInfoModel.id && canPair(billInfoModel, it, base, dedupWindow) }
     }
 
-    private fun canPair(current: BillInfoModel, candidate: BillInfoModel): Boolean {
-        if (BillMerger.isUserLocked(candidate) || !DuplicateDetector.sameLedger(current, candidate) ||
+    private fun canPair(
+        current: BillInfoModel, candidate: BillInfoModel, base: String, dedupWindow: Long,
+    ): Boolean {
+        if (BillMerger.isUserLocked(candidate) ||
             current.channel.isBlank() || candidate.channel.isBlank() ||
             DuplicateDetector.sharesChannel(current.channel, candidate.channel)) return false
+
+        if (current.type == BillType.Transfer && candidate.type == BillType.Transfer) {
+            return DuplicateDetector.isDuplicate(current, candidate, base, dedupWindow)
+        }
 
         // 收入原始账户在 from，转账中对应的是 to。只比较相同方向，不能把付款卡与收款卡互比。
         val left = current.copy().also(::normalizeAccountPosition)
         val right = candidate.copy().also(::normalizeAccountPosition)
-        if (!DuplicateDetector.compatibleAccount(left.accountNameFrom, right.accountNameFrom) ||
-            !DuplicateDetector.compatibleAccount(left.accountNameTo, right.accountNameTo) ||
-            !DuplicateDetector.compatibleAccount(left.rawAccountNameFrom, right.rawAccountNameFrom) ||
-            !DuplicateDetector.compatibleAccount(left.rawAccountNameTo, right.rawAccountNameTo)) return false
+        val first = left.toDedupCandidate(base) ?: return false
+        val second = right.toDedupCandidate(base) ?: return false
+        if (!DuplicateDetector.samePayment(first, second)) return false
         return when (candidate.type) {
-            BillType.Transfer -> when (current.type) {
-                BillType.Transfer -> DuplicateDetector.isDuplicate(current, candidate)
-                BillType.Income, BillType.Expend -> true
-                else -> false
-            }
+            BillType.Transfer -> current.type == BillType.Income || current.type == BillType.Expend
             BillType.Income -> current.type == BillType.Transfer || current.type == BillType.Expend
             BillType.Expend -> current.type == BillType.Transfer || current.type == BillType.Income
             else -> false
@@ -127,22 +130,15 @@ object TransferRecognizer {
         // 合并前先规范化账户位置：
         // Income 的 accountNameFrom 实际是转入账户，需要移到 accountNameTo
         // Expend 的 accountNameFrom 实际是转出账户，保持不变
-        if (!canPair(currentBill, transferBill)) return
+        val dedupWindow = SettingUtils.autoGroupTimeThreshold().coerceAtLeast(0) * 1000L
+        if (!canPair(currentBill, transferBill, SettingUtils.baseCurrency(), dedupWindow)) return
         normalizeAccountPosition(currentBill)
         normalizeAccountPosition(transferBill)
 
         // 转换为转账类型
         transferBill.type = BillType.Transfer
 
-        // 使用 BillMerger 统一合并账户信息（支持已知资产优先、名字长度优先等规则）
-        BillMerger.mergeAccountInfo(currentBill, transferBill)
-
-        // 合并商户和商品信息
-        BillMerger.mergeShopInfo(currentBill, transferBill)
-
-        // 合并手续费/优惠（与去重合并保持一致，避免转账合并丢掉 fee）
-        BillMerger.mergeFeeInfo(currentBill, transferBill)
-        BillMerger.mergeChannelInfo(currentBill, transferBill)
+        BillMerger.mergeBillData(currentBill, transferBill)
 
         // 设置去重关系并清空分类
         currentBill.groupId = transferBill.id

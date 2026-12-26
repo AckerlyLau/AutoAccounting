@@ -138,7 +138,7 @@ class LifecycleGuardTest : AppServerTestBase() {
     }
 
     @Test fun reviewTargetsTheExistingTaskAndDoesNotReplayInHistory() {
-        PrefManager.yimuReviewMode = "popup"
+        PrefManager.yimuReviewMode = "suggest"
         val manager = app.getSystemService(NotificationManager::class.java)
         YiMuReviewNotification.show(app)
         val intent = shadowOf(shadowOf(manager).getNotification(7203).contentIntent).savedIntent

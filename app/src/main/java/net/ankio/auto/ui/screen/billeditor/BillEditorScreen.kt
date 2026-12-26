@@ -40,14 +40,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -210,7 +208,7 @@ fun BillEditor(
         if (s.canMatch) RefundLink(s, host)
         ThemeTextField(b.remark, { r -> s.edit { remark = r } }, Modifier.fillMaxWidth().testTag(BillEditorTags.REMARK), label = stringResource(R.string.float_remark))
         // 纯远端账单没有可用于记忆规则和原始账户映射的识别上下文。
-        if (!f.remoteOnly) FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!f.remoteEdit) FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ThemeCheckbox(s.rememberCategory, { s.rememberCategory = it }, Modifier.testTag(BillEditorTags.REMEMBER_CATEGORY))
                 Spacer(Modifier.width(6.dp))

@@ -175,7 +175,7 @@ class BillService(
                     type = dataType
                     time = System.currentTimeMillis()
                     image = analysisParams.image  // 必须在 insert 前设置，否则入库时 image 为空
-                    id = Db.get().dataDao().insert(this)
+                    id = db.dataDao().insert(this)
                     ServerLog.d("AppData saved: id=$id, type=$type")
                 }
             } else null
@@ -189,7 +189,7 @@ class BillService(
                     model.match = true
                     model.rule = ruleMatchResult.ruleName
                     model.version = SettingUtils.ruleVersion()
-                    Db.get().dataDao().update(model)
+                    db.dataDao().update(model)
                     ServerLog.d("Disabled rule matched, discarded: id=${model.id}")
                 }
                 return@withContext ResultModel<BillResultModel>(
@@ -216,10 +216,11 @@ class BillService(
                 )
             }
             ServerLog.d("Parsed bill: type=${billInfo.type}")
-            //这里也不加bookName, bookName在分类里面处理
+            billInfo.appDataId = appDataModel?.id ?: 0L
+            billInfo.syncError = ""
             if (appDataModel != null) {
                 appDataModel.version = SettingUtils.ruleVersion()
-                Db.get().dataDao().update(appDataModel)
+                db.dataDao().update(appDataModel)
             }
             // 保存映射前的原始账户名，供编辑器"记住资产映射"使用
             billInfo.rawAccountNameFrom = billInfo.accountNameFrom
@@ -298,7 +299,7 @@ class BillService(
                 it.match = true
                 it.rule = billInfo.ruleName
                 it.version = ""
-                Db.get().dataDao().update(it)
+                db.dataDao().update(it)
             }
             // 10) 返回
             ResultModel.ok(BillResultModel(billInfo, parent))

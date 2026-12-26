@@ -20,7 +20,7 @@ import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
-import org.ezbook.server.ledger.yimu.seedBinding
+
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
@@ -305,9 +305,8 @@ class AgentLoopTest : CoreTestBase() {
         val at = System.currentTimeMillis()
         val id = db.billInfoDao().insert(BillInfoModel(time = at, money = 10.0, state = BillState.Synced))
         FakeYiMuMcpServer().use { mcp ->
-            mcp.config().seedBinding()
             db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = id, action = "add_bill",
-                summary = mcp.config().bindingLabel() + "|", remoteBillId = "row-2", writeLogId = "receipt"))
+                remoteBillId = "row-2", writeLogId = "receipt"))
             mcp.respond = { _, args ->
                 val offset = args["offset"].asInt
                 val row = obj("bill_id" to "row-$offset", "type" to "expense", "amount" to 10, "time" to at)

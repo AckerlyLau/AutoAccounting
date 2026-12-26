@@ -18,9 +18,12 @@ package net.ankio.auto.adapter
 import net.ankio.auto.constant.BookFeatures
 import org.ezbook.server.constant.BillAction
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerSyncResult
 
 interface IAppAdapter {
+    val capabilities: LedgerCapabilities get() = LedgerCapabilities()
+
     //包名
     val pkg: String
 

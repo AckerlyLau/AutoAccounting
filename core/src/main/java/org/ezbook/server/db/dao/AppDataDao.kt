@@ -54,8 +54,19 @@ interface AppDataDao {
     @Query("DELETE FROM AppDataModel")
     suspend fun clear()
 
-    //只保留最近的2000条数据
-    @Query("DELETE FROM AppDataModel WHERE id NOT IN (SELECT id FROM AppDataModel ORDER BY id DESC LIMIT 2000)")
+    @Query("SELECT * FROM AppDataModel WHERE id=:id")
+    suspend fun byId(id: Long): AppDataModel?
+
+    // 识别账单及外部复核仍引用的来源，不受最近 2000 条限制。
+    @Query("""
+        DELETE FROM AppDataModel WHERE id NOT IN (SELECT id FROM AppDataModel ORDER BY id DESC LIMIT 2000)
+          AND id NOT IN (SELECT appDataId FROM BillInfoModel WHERE appDataId>0)
+          AND id NOT IN (
+              SELECT COALESCE(CAST(json_extract(suggestedPatchJson, '$.appDataId') AS INTEGER), 0)
+              FROM external_bill WHERE ($OPEN_REVIEW OR reviewState IN ('applied','ignored'))
+                AND json_valid(suggestedPatchJson)
+          )
+    """)
     suspend fun clearOld()
 
     //查询所有app

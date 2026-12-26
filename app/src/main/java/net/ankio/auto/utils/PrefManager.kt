@@ -15,6 +15,9 @@
 
 package net.ankio.auto.utils
 
+import net.ankio.auto.adapter.AppAdapterManager
+import net.ankio.auto.service.YiMuSentinelCoordinator
+
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -394,7 +397,7 @@ object PrefManager {
         set(value) = putBoolean(Setting.SETTING_BOOK_MANAGER, value)
 
     /** 仅在同时选择一木并启用 MCP 时，使用远端账本及短期识别缓存。 */
-    fun usesYiMuLedger() = yimuMcpEnabled && bookApp == "com.wangc.bill"
+    fun usesYiMuLedger() = AppAdapterManager.adapter().capabilities.isBidirectionalMcp
 
     // 助手密钥仅保存在设备私有区。端点和能力缓存随本地偏好备份。
     var agentUseCustomModel: Boolean
@@ -617,13 +620,7 @@ object PrefManager {
 
     @Synchronized
     internal fun refundConfig(): YiMuMcpConfig? =
-        if (usesYiMuLedger() && yimuMcpSilentWrite) yimuConfig() else null
-
-    internal fun refundBinding(): String? = try {
-        refundConfig()?.bindingLabel()
-    } catch (_: SecurityException) {
-        null
-    }
+        if (bookApp == YiMuSentinelCoordinator.PACKAGE) yimuConfig() else null
 
     /** 默认账本名称 - 新建记录时的默认账本 */
     var defaultBook: String

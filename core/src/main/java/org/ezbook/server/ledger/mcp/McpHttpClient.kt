@@ -2,8 +2,6 @@ package org.ezbook.server.ledger.mcp
 
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
-import com.google.gson.JsonArray
-import com.google.gson.JsonPrimitive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -74,13 +72,13 @@ class McpHttpClient private constructor(
 
         // 工具名也可能来自未受信任的配置。日志仅允许本客户端已知的固定名称。
         private val WRITES = setOf("add_bill", "add_bills", "add_transfer", "update_bill",
-            "set_bill_tags", "delete_bill", "undo_write")
+            "set_bill_tags", "delete_bill")
         private val loggableTools = setOf(
             "list_books", "list_categories", "list_accounts", "list_tags",
             "query_bills", "query_account_flow", "list_debts", "list_reimbursements", "list_investments",
             "query_investment_records", "get_overview", "get_category_stats", "get_time_stats", "get_tag_stats",
             "get_budget", "compare_periods", "get_upcoming", "add_bill", "add_bills", "add_transfer", "update_bill",
-            "set_bill_tags", "delete_bill", "list_write_log", "undo_write",
+            "set_bill_tags", "delete_bill",
         )
 
         private val transport = OkHttpClient.Builder()
@@ -103,9 +101,6 @@ class McpHttpClient private constructor(
     }
 
     private val url = validateEndpoint(endpoint, loopbackOnly)
-    // 持久化能力仅与相同连接身份共用，不保存地址或令牌。
-    internal val connectionId = java.security.MessageDigest.getInstance("SHA-256")
-        .digest("$url\u0000$token\u0000$loopbackOnly".toByteArray()).joinToString("") { "%02x".format(it) }
     private val ids = AtomicLong()
     private val handshake = Mutex()
     @Volatile private var session: String? = null
@@ -113,23 +108,6 @@ class McpHttpClient private constructor(
     @Volatile private var initialization: JsonObject? = null
 
     internal fun redact(value: String): String = redactCredential(value, token)
-
-    // 先脱敏后序列化，避免 JSON 转义让含引号或反斜线的凭证漏过替换。
-    internal fun auditJson(value: JsonElement?): String {
-        fun mask(node: JsonElement): JsonElement = when {
-            node.isJsonObject -> JsonObject().apply {
-                for ((key, field) in node.asJsonObject.entrySet()) {
-                    if (key.lowercase() in setOf("authorization", "token", "access_token", "api_key")) {
-                        addProperty(key, "***")
-                    } else add(redact(key), mask(field))
-                }
-            }
-            node.isJsonArray -> JsonArray().apply { node.asJsonArray.forEach { add(mask(it)) } }
-            node.isJsonPrimitive && node.asJsonPrimitive.isString -> JsonPrimitive(redact(node.asString))
-            else -> node
-        }
-        return value?.let { mask(it).toString() }.orEmpty()
-    }
 
     suspend fun initialize(): JsonObject = handshake.withLock {
         initialization?.let { return@withLock it }
@@ -214,7 +192,7 @@ class McpHttpClient private constructor(
             add("arguments", arguments)
         }
         if (name in WRITES && (beforeSend == null || verifyTarget == null)) {
-            throw McpException(McpException.Kind.AUDIT, "一木写入必须通过审计服务")
+            throw McpException(McpException.Kind.PROTOCOL, "请通过一木账单接口写入")
         }
         val readOnly = name in loggableTools && name !in WRITES
         return sessionCall(readOnly) {

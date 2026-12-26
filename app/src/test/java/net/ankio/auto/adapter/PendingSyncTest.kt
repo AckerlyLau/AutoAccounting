@@ -30,7 +30,6 @@ import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.LedgerChannel
-import org.ezbook.server.ledger.mcp.McpException
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -59,6 +58,7 @@ class PendingSyncTest : AppServerTestBase() {
         ToastUtils.init(app)
         PrefManager.bookApp = "com.wangc.bill"
         PrefManager.autoCheckRuleUpdate = false
+        runBlocking { db.settingDao().set(org.ezbook.server.constant.Setting.AUTO_GROUP, "false") }
         val pm = shadowOf(app.packageManager)
         for (scheme in listOf("qianji", "yimu", "yyjz", "xxjz")) {
             val component = ComponentName(ledgerPackages.getValue(scheme), "pkg.$scheme.Main")
@@ -190,7 +190,7 @@ class PendingSyncTest : AppServerTestBase() {
         val bill = save()
         val batchEntry = BillAPI.sync().single()
         assertTrue(BillTool.syncBill(bill).success)
-        // 批次在实时写入回执前读到 Edited，现在才能取得写锁。
+        // 批次在实时写入回执前读到 Edited，此时才出队。
         license.enqueue(MockResponse().setResponseCode(401))
         assertTrue(AppAdapterManager.adapter().syncBill(batchEntry).success)
         assertEquals(BillState.Synced, batchEntry.state)
@@ -258,7 +258,7 @@ class PendingSyncTest : AppServerTestBase() {
         assertEquals(3, license.requestCount)
     }
 
-    @Test fun oldReceiptCannotConfirmAnEditOrTriggerASecondAddBeforeUndo() = drive {
+    @Test fun lateReceiptCannotConfirmAnEditOrTriggerASecondAdd() = drive {
         enqueueHandshake()
         val original = save()
         val edited = original.copy(money = 44.44)
@@ -273,13 +273,12 @@ class PendingSyncTest : AppServerTestBase() {
             task.await()
         }
         assertFalse(result.success)
-        assertEquals("w1", result.writeLogId)
         assertEquals(edited, BillAPI.sync().single())
         PrefManager.yimuMcpEnabled = false
         PrefManager.allowBackgroundUriLaunch = true
         val retry = BillTool.syncBill(edited)
         assertFalse(retry.success)
-        assertEquals("w1", retry.writeLogId)
+        assertTrue(retry.reason.isNotBlank())
         assertNull(shadowOf(app).nextStartedActivity)
         assertEquals(3, license.requestCount)
         PrefManager.yimuMcpEnabled = true
@@ -289,17 +288,7 @@ class PendingSyncTest : AppServerTestBase() {
         assertTrue("update_bill" in update && "b1" in update && "44.44" in update)
         assertEquals(4, license.requestCount)
         assertEquals(BillState.Synced, BillAPI.get(edited.id)!!.state)
-        // 已经人工处理并解除整条关联后才允许切回 URI 新增。
-        net.ankio.auto.http.api.YiMuMcpAPI.dismiss("w2")
-        edited.state = BillState.Edited
-        BillAPI.put(edited)
-        PrefManager.yimuMcpEnabled = false
-        assertTrue(AppAdapterManager.adapter().syncBill(edited).success)
-        with(shadowOf(app).nextStartedActivity) {
-            assertEquals("com.wangc.bill", `package`)
-            assertEquals("yimu", data?.scheme)
-        }
-        assertEquals(edited.copy(state = BillState.Synced), BillAPI.get(edited.id))
+        assertEquals("", BillAPI.get(edited.id)!!.syncError)
     }
 
     private fun toolResponse(id: Int, data: String) {
@@ -344,7 +333,7 @@ class PendingSyncTest : AppServerTestBase() {
         toolResponse(3, """{"success":false,"error":"bill not found"}""")
         val result = BillTool.syncBill(edited)
         assertTrue(result.remoteMissing && !result.success)
-        assertEquals(app.getString(R.string.yimu_remote_missing), result.reason)
+        assertEquals(result.reason, BillAPI.get(edited.id)!!.syncError)
         assertEquals(edited, BillAPI.sync().single())
         assertNull(db.externalBillDao().find("yimu_mcp", "b1"))
         assertEquals(4, license.requestCount)
@@ -388,12 +377,10 @@ class PendingSyncTest : AppServerTestBase() {
         val bill = save()
         db.mcpWriteAuditDao().insert(org.ezbook.server.db.model.McpWriteAuditModel(
             writeLogId = "linked", remoteBillId = "existing", action = "add_bill", localBillId = bill.id,
-            summary = PrefManager.yimuConfig().bindingLabel() + "|",
         ))
-        db.settingDao().set("yimu_active_binding", PrefManager.yimuConfig().bindingLabel())
         val error = """{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"bill not found"}}"""
         license.enqueue(MockResponse().setBody(error))
-        assertTrue(runCatching { AppAdapterManager.deleteLinkedBill(bill, "linked") }.isFailure)
+        assertFalse(YiMuMcpAPI.deleteRemoteBill(PrefManager.yimuConfig(), "existing", bill.id).success)
         assertEquals("existing", db.mcpWriteAuditDao().activeForBill(bill.id).single().remoteBillId)
         assertEquals(bill, BillAPI.get(bill.id))
         assertEquals(1, license.requestCount)
@@ -420,7 +407,7 @@ class PendingSyncTest : AppServerTestBase() {
             }
             checkNotNull(message)
         }
-        assertTrue("remoteId=*** writeLogId=W-920" in line)
+        assertTrue("BANK_782" !in line && "Bank 782" !in line && "W-920" !in line)
     }
 
     @Test fun silentMcpReceiptStillConfirmsInBackground() = drive {
@@ -429,7 +416,6 @@ class PendingSyncTest : AppServerTestBase() {
         val result = BillTool.syncBill(bill)
         assertTrue(result.reason, result.success)
         assertEquals(LedgerChannel.MCP, result.channel)
-        assertEquals("w1", result.writeLogId)
         assertEquals("b1", result.remoteId)
         assertEquals(BillState.Synced, bill.state)
         assertEquals(BillState.Synced, BillAPI.get(bill.id)!!.state)
@@ -448,6 +434,20 @@ class PendingSyncTest : AppServerTestBase() {
         assertEquals(bill.id, BillAPI.sync().single().id)
         assertEquals(1, notifications.activeNotifications.size)
         assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun staleBufferEditorCannotRequeueDraftCommittedInTheBackground() {
+        val bill = BillInfoModel(type = BillType.Expend, money = 12.34, state = BillState.Edited)
+        bill.id = drive { BillAPI.put(bill) }
+        val draft = bill.copy(money = 42.0)
+        assertTrue(drive { BillAPI.confirmSync(bill) })
+        val completed = CompletableDeferred<BillTool.SaveResult>()
+        BillTool.saveBill(draft, onResult = { completed.complete(it) })
+        assertEquals(BillTool.SaveResult.Changed, drive { withTimeout(5000) { completed.await() } })
+        assertEquals(bill.copy(state = BillState.Synced), drive { BillAPI.get(bill.id) })
+        assertTrue(drive { BillAPI.uncommitted().isEmpty() })
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertEquals(0, license.requestCount)
     }
 
     @Test fun automaticSaveRemainsPendingAndNotificationStartsForegroundSyncOnce() {
@@ -557,8 +557,9 @@ class PendingSyncTest : AppServerTestBase() {
         ledger.reply = failure
         val rejected = BillTool.syncBill(bill.copy())
         assertEquals(LedgerChannel.MCP, rejected.channel)
-        assertFalse(rejected.success || rejected.needsReview || rejected.remoteMissing)
-        assertTrue(BillAPI.syncResult().getOrThrow().single() == bill)
+        assertFalse(rejected.success || rejected.duplicateSuspected || rejected.remoteMissing)
+        assertTrue(rejected.reason.isNotBlank())
+        assertEquals(bill.copy(syncError = rejected.reason), BillAPI.syncResult().getOrThrow().single())
         assertTrue(db.mcpWriteAuditDao().byLocalBill(bill.id).isEmpty())
         assertEquals(0, db.externalBillDao().count())
         assertEquals(listOf("add_bill"), ledger.tools)
@@ -573,85 +574,28 @@ class PendingSyncTest : AppServerTestBase() {
         assertTrue(BillAPI.get(bill.id) == corrected.copy(state = BillState.Synced))
         assertTrue(BillAPI.syncResult().getOrThrow().isEmpty())
         val receipt = db.mcpWriteAuditDao().byLocalBill(bill.id).single()
-        assertEquals("W170", receipt.writeLogId)
         assertEquals("A170", receipt.remoteBillId)
-        assertTrue(YiMuMcpAPI.deletableWrite(bill.id) == receipt)
         val mirror = checkNotNull(db.externalBillDao().find("yimu_mcp", "A170"))
         assertEquals(corrected.cateName, mirror.category)
         assertEquals(corrected.money, mirror.money, 0.0)
         assertNull(shadowOf(app).nextStartedActivity)
     }
 
-    @Test fun refusalWithReceiptStillRequiresReview() = checkUncertainAdd(
-        """{"success":false,"message":"拒绝操作","write_log_id":"W170","bill_id":"A170"}""",
-    )
-
-    @Test fun addReceiptRejectsAfterConflict() = checkUncertainAdd(
-        """{"success":true,"write_log_id":"W170","bill_id":"A170","after":{"bill_id":"B180"}}""",
-    )
-
-    @Test fun pendingAddCannotBeResent() = checkUncertainAdd("""{"status":"pending"}""")
-
-    @Test fun failedAddCountRequiresReview() = checkUncertainAdd("""{"failed_count":1}""")
-
-    private fun checkUncertainAdd(reply: String) = drive {
+    @Test fun failureWithReceiptStaysInBufferAndAllowsExplicitRetry() = drive {
         val ledger = writableLedger()
-        ledger.reply = reply
-        val id = save().id
-        val original = checkNotNull(BillAPI.get(id))
-        val result = BillTool.syncBill(original.copy())
-        assertTrue(!result.success && result.needsReview)
-        val audit = db.mcpWriteAuditDao()
-        val intent = audit.unresolved().single()
-        assertEquals(id, intent.localBillId)
-        assertEquals("add_bill", intent.action)
-        assertTrue(intent.remoteBillId.isEmpty())
-
-        // 仅凭响应中的写日志号不能联动删除，也不能在关闭 MCP 后经 URI 重发。
-        ledger.reply = """{"success":true,"write_log_id":"D170","bill_id":"A170"}"""
-        val error = runCatching { AppAdapterManager.deleteLinkedBill(original, "W170") }.exceptionOrNull()
-        assertEquals(McpException.Kind.AUDIT, (error as? McpException)?.kind)
-        for (enabled in listOf(true, false)) {
-            PrefManager.yimuMcpEnabled = enabled
-            assertTrue(YiMuMcpAPI.hasUnconfirmedAdd(id))
-            assertNull(YiMuMcpAPI.activeWrite(id))
-            assertNull(YiMuMcpAPI.deletableWrite(id))
-            assertEquals(0, db.externalBillDao().count())
-            val pending = BillAPI.syncResult().getOrThrow().single()
-            assertTrue(pending == original && pending.state == BillState.Edited)
-            val retry = BillTool.syncBill(pending)
-            assertTrue(!retry.success && retry.needsReview)
-            assertTrue(BillAPI.get(id) == original)
-            assertTrue(audit.unresolved().single() == intent)
-            assertEquals(listOf("add_bill"), ledger.tools)
-            assertNull(shadowOf(app).nextStartedActivity)
-        }
-    }
-
-    @Test fun sensitiveReceiptsCannotConfirmOrResubmitTheSameBill() = drive {
-        enqueueHandshake()
-        val text = "餐厅结账 不应进入审计"
-        val clean = "SomeSyntheticAccount732"
-        for ((index, field) in listOf("bill_id", "write_log_id").withIndex()) {
-            val bill = save().copy(remark = if (index == 0) text else clean)
-            BillAPI.put(bill)
-            val receipt = com.google.gson.JsonObject().apply {
-                addProperty("bill_id", "r$index")
-                addProperty("write_log_id", "w$index")
-                addProperty(field, bill.remark)
-            }
-            license.enqueue(MockResponse().setBody(
-                """{"jsonrpc":"2.0","id":${index + 2},"result":{"structuredContent":$receipt}}"""))
-            val result = BillTool.syncBill(bill)
-            assertFalse(result.success)
-            assertTrue(result.needsReview)
-            assertEquals(BillState.Edited, BillAPI.get(bill.id)!!.state)
-            val record = db.mcpWriteAuditDao().byLocalBill(bill.id).single()
-            assertFalse(bill.remark in record.toString() + result)
-            assertTrue(db.mcpWriteAuditDao().hasUnconfirmedAdd(bill.id))
-            assertFalse(BillTool.syncBill(bill).success)
-            assertEquals(index + 3, license.requestCount)
-        }
+        val bill = save()
+        ledger.reply = """{"success":false,"message":"拒绝操作","write_log_id":"W170","bill_id":"A170"}"""
+        assertFalse(BillTool.syncBill(bill).success)
+        val pending = BillAPI.uncommitted().single()
+        assertEquals(BillState.Edited, pending.state)
+        assertTrue(pending.syncError.isNotBlank())
+        assertTrue(db.mcpWriteAuditDao().activeForBill(bill.id).isEmpty())
+        assertNull(shadowOf(app).nextStartedActivity)
+        ledger.reply = """{"success":true,"bill_id":"A171"}"""
+        assertTrue(BillTool.syncBill(pending).success)
+        assertEquals(listOf("add_bill", "add_bill"), ledger.tools)
+        assertEquals("A171", db.mcpWriteAuditDao().activeForBill(bill.id).single().remoteBillId)
+        assertEquals("", BillAPI.get(bill.id)!!.syncError)
     }
 
     @Test fun cancellingInitiatorDoesNotCancelSharedWriteAndBatchCanComplete() = drive {

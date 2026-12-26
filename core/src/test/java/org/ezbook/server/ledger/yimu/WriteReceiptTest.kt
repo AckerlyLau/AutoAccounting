@@ -2,7 +2,6 @@ package org.ezbook.server.ledger.yimu
 
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.http.api.BillAPI
-import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
@@ -19,10 +18,9 @@ class WriteReceiptTest : CoreTestBase() {
     private val mirrors get() = db.externalBillDao()
     private val input = BillInput("expense", 12.0, now, "食品")
 
-    @Test fun conflictingAddsBlockLinkDeleteReplayAndFallback() = runBlocking<Unit> {
+    @Test fun conflictingAddsCannotCreateLinksOrFallBack() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { server ->
             val config = server.config().copy(fallbackUri = true)
-            YiMuMcpAPI.confirmBinding(config)
             val adapter = YiMuAdapter { config }
             val evidence = listOf(
                 """"after":{"bill_id":"B"}""",
@@ -33,26 +31,20 @@ class WriteReceiptTest : CoreTestBase() {
                 val bill = BillInfoModel(money = 12.0, type = BillType.Expend, state = BillState.Edited, time = now + i)
                 bill.id = BillAPI.put(bill)
                 server.nextToolResponse = """{"success":true,"bill_id":"A","write_log_id":"L$i",$extra}"""
-                suspend fun send() = adapter.syncBill(bill, LedgerSyncOptions()) { error("unexpected URI") }
+                suspend fun send() = adapter.syncBill(bill, LedgerSyncOptions(skipDuplicateCheck = true)) { error("unexpected URI") }
                 val outcome = send()
-                assertTrue("variant $i", !outcome.success && outcome.needsReview)
-                assertNull(YiMuMcpAPI.deletableWrite(bill.id))
-                assertTrue(runCatching { YiMuMcpAPI.deleteRemoteBill(config, bill.id, "L$i") }.isFailure)
-                YiMuMcpAPI.resetForTest()
-                assertFalse(send().success)
-                assertTrue(audits.hasUnconfirmedAdd(bill.id))
+                assertFalse(outcome.success)
+                assertTrue(outcome.reason.isNotBlank())
+                assertTrue(audits.activeForBill(bill.id).isEmpty())
                 assertEquals(listOf("add_bill"), server.calls.drop(i).map { it.first })
                 assertEquals(0, mirrors.count())
-                val pending = audits.unresolved().single()
-                assertTrue(pending.remoteBillId.isBlank())
-                YiMuMcpAPI.dismiss(pending)
             }
         }
     }
 
     @Test fun completedStatusesAndHumanReadableTextRespectThePrimaryReceipt() {
         val statuses = listOf("ok", "success", "successful", "succeeded", "done", "completed", "applied",
-            "created", "saved", "added", "updated", "deleted", "undone")
+            "created", "saved", "added", "updated", "deleted")
         val note = args("type" to "text", "text" to "[成功] 已记账")
         for (status in statuses) {
             val payload = args("status" to status, "bill_id" to 7, "write_log_id" to "L", "id" to "operation",
@@ -63,7 +55,6 @@ class WriteReceiptTest : CoreTestBase() {
             val selected = McpJsonRpc.result(rpc, 1, proof::check)
             assertEquals(status, McpJsonRpc.toolData(selected).str("status"))
             assertEquals(listOf("7"), proof.remoteIds)
-            assertEquals("L", proof.writeLogId)
         }
     }
 
@@ -75,7 +66,6 @@ class WriteReceiptTest : CoreTestBase() {
             val proof = YiMuWriteTarget(input.params(), "add_bill")
             proof.check(result)
             assertEquals(listOf("9"), proof.remoteIds)
-            assertEquals("L", proof.writeLogId)
             assertEquals(payload, McpJsonRpc.toolData(result))
             val denied = args("isError" to yes, "content" to listOf(args("text" to "金额必须大于0")))
             val failure = runCatching { McpJsonRpc.toolData(denied) }.exceptionOrNull() as McpException
@@ -95,11 +85,10 @@ class WriteReceiptTest : CoreTestBase() {
             )
             for ((i, fields) in incomplete.withIndex()) {
                 server.nextToolResponse = fields
-                repeat(2) { assertTrue(runCatching { client.addBills(inputs, 21) }.isFailure) }
+                assertTrue(runCatching { client.addBills(inputs, 21) }.isFailure)
                 assertEquals(i + 1, server.calls.size)
-                assertTrue(audits.hasUnconfirmedAdd(21))
+                assertTrue(audits.activeForBill(21).isEmpty())
                 assertEquals(0, mirrors.count())
-                YiMuMcpAPI.dismiss(audits.unresolved().single())
             }
             server.nextToolResponse = """{"write_log_id":"W","ids":["b","a"],"added_count":2}"""
             assertEquals(listOf("b", "a"), client.addBills(inputs, 21).remoteIds)
@@ -111,23 +100,9 @@ class WriteReceiptTest : CoreTestBase() {
     @Test fun displayAndPreviousSnapshotCannotSupplyMissingProof() {
         val info = args("bill_id" to "7", "write_log_id" to "W")
         val proof = YiMuWriteTarget(input.params(), "add_bill")
-        proof.check(args("success" to true, "before" to info, "remark" to info.toString(),
-            "summary" to "已写入", "after_summary" to info))
-        assertTrue(proof.writeLogId.isBlank())
+        assertTrue(runCatching { proof.check(args("success" to true, "before" to info, "remark" to info.toString(),
+            "summary" to "已写入", "after_summary" to info)) }.isFailure)
         assertTrue(proof.remoteIds.isEmpty())
-    }
-
-    @Test fun conflictingUndoDetailsCannotClearAnExistingLink() = runBlocking<Unit> {
-        FakeYiMuMcpServer().use { server ->
-            val client = YiMuMcpClient(server.config())
-            val first = client.addBill(input, 41)
-            server.nextToolResponse = """{"undone":1,"bill_id":"other"}"""
-            repeat(2) { assertTrue(runCatching { client.undoWrite(first.writeLogId) }.isFailure) }
-            assertFalse(audits.forWrite(first.writeLogId).single().undone)
-            assertEquals("undo_write", audits.unresolved().single().action)
-            assertEquals(1, mirrors.count())
-            assertEquals(listOf("add_bill", "undo_write"), server.calls.map { it.first })
-        }
     }
 
     @Test fun transferConflictCannotAuthorizeAnUnrelatedBill() = runBlocking<Unit> {
@@ -136,34 +111,10 @@ class WriteReceiptTest : CoreTestBase() {
             val bill = BillInfoModel(id = 27, money = 12.0, type = BillType.Transfer, time = now,
                 state = BillState.Edited, accountNameFrom = "甲", accountNameTo = "乙")
             server.nextToolResponse = """{"write_log_id":"W","bill_id":"A","after":{"bill_id":"B"}}"""
-            repeat(2) {
-                assertFalse(adapter.syncBill(bill, LedgerSyncOptions()) { error("unexpected URI") }.success)
-            }
+            assertFalse(adapter.syncBill(bill, LedgerSyncOptions(skipDuplicateCheck = true)) { error("unexpected URI") }.success)
             assertEquals(listOf("add_transfer"), server.calls.map { it.first })
-            assertEquals(1, audits.unresolved().size)
-            assertNull(YiMuMcpAPI.deletableWrite(bill.id))
+            assertTrue(audits.activeForBill(bill.id).isEmpty())
             assertEquals(0, mirrors.count())
-        }
-    }
-
-    @Test fun undoOfOneBatchNeedsConfirmationAndRestoresAllRowsTogether() = runBlocking<Unit> {
-        FakeYiMuMcpServer().use { server ->
-            val client = YiMuMcpClient(server.config())
-            val added = client.addBills(listOf(input, input.copy(amount = 10.0)), 18)
-            for (reply in listOf("""{"undone_count":3}""", """{"isError":false}""", """{"pending":true}""")) {
-                server.nextToolResponse = reply
-                repeat(2) { assertTrue(runCatching { client.undoWrite(added.writeLogId) }.isFailure) }
-                assertEquals(2, mirrors.count())
-                assertTrue(audits.forWrite(added.writeLogId).none { it.undone })
-                val pending = audits.unresolved()
-                assertEquals(added.remoteIds.toSet(), pending.map { it.remoteBillId }.toSet())
-                YiMuMcpAPI.dismiss(pending.first())
-            }
-            server.nextToolResponse = """{"undone_count":1}"""
-            client.undoWrite(added.writeLogId)
-            assertTrue(audits.forWrite(added.writeLogId).all { it.undone })
-            assertEquals(0, mirrors.count())
-            assertEquals(4, server.calls.count { it.first == "undo_write" })
         }
     }
 }

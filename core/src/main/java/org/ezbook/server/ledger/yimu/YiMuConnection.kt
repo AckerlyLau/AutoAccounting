@@ -1,6 +1,5 @@
 package org.ezbook.server.ledger.yimu
 
-import org.ezbook.server.db.Db
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.mcp.McpException
 
@@ -14,30 +13,22 @@ internal object YiMuConnection {
         YiMuReviewPipeline.onPending = null
     }
 
-    @Synchronized fun install(config: YiMuMcpConfig, client: YiMuMcpClient) {
-        current = config to client
-    }
-
     private fun YiMuMcpConfig.sameConnection(other: YiMuMcpConfig) =
         endpoint == other.endpoint && token == other.token && loopbackOnly == other.loopbackOnly
 
     @Synchronized
-    fun client(config: YiMuMcpConfig, reconnect: Boolean = false): YiMuMcpClient {
+    fun client(config: YiMuMcpConfig): YiMuMcpClient {
         if (!config.enabled) throw McpException(McpException.Kind.CONNECTION, "一木 MCP 未启用")
-        if (!reconnect) current?.takeIf { it.first.sameConnection(config) }?.let { return it.second }
+        current?.takeIf { it.first.sameConnection(config) }?.let { return it.second }
         return YiMuMcpClient(config).also { current = config to it }
     }
 
-    /** UI 在 IO 线程读取。不能拿着连接锁等待 Room，避免与同步事务反向等待。 */
-    fun capabilities(config: YiMuMcpConfig): LedgerCapabilities {
-        val caps = if (!config.enabled) null else runCatching {
-            val client = client(config)
-            client.capabilities ?: Db.currentOrNull()?.ledgerSyncStateDao()?.cachedCapabilities()
-                ?.let(client::restoreCapabilities)
-        }.getOrNull()
-        return (caps ?: LedgerCapabilities()).copy(
-            supportsSilentWrite = config.silentWrite && caps?.supportsSilentWrite == true,
-            supportsUriFallback = config.fallbackUri || !config.silentWrite,
-        )
-    }
+    /** 双向模式取决于配置，不能随连接状态、探测缓存或静默提交选项改变主存储。 */
+    fun capabilities(config: YiMuMcpConfig) = LedgerCapabilities(
+        supportsCatalogSync = config.enabled,
+        supportsBillQuery = config.enabled,
+        supportsSilentWrite = config.enabled,
+        supportsRefundUpdate = config.enabled,
+        supportsUriFallback = config.fallbackUri || !config.silentWrite,
+    )
 }

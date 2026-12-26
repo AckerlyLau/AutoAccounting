@@ -13,8 +13,6 @@ import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
-import org.ezbook.server.db.model.McpWriteAuditModel
-import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.queryResponse
@@ -36,63 +34,31 @@ class RefundSelectionTest : CoreTestBase() {
             if (tool == "query_bills") """{"bills":[{"bill_id":"611","type":"expense","amount":31,"time":${now - 30000},"remark":"$name"}]}"""
             else null
         }
-        YiMuMcpAPI.confirmBinding(config())
         return YiMuMcpAPI.refundCandidates(draft, config()).single()
     }
 
     private fun FakeYiMuMcpServer.business() = calls.map { it.first }.filterNot { it == "query_bills" }
 
-    private suspend fun save(row: BillInfoModel, cfg: YiMuMcpConfig, target: ExternalBillModel, match: Long = 0) =
-        YiMuMcpAPI.saveRefundDraft(row, match, cfg.bindingLabel(), YiMuMcpAPI.refundFingerprint(target))
+    private suspend fun save(row: BillInfoModel, target: ExternalBillModel, match: Long = 0) =
+        YiMuMcpAPI.saveRefundDraft(row, match, YiMuMcpAPI.refundFingerprint(target))
 
     private suspend fun blocked(bill: BillInfoModel, cfg: YiMuMcpConfig) {
         val result = YiMuMcpAPI.executeRefund(bill, cfg.copy(refundStrategy = "strategy_a")) { error("unexpected URI") }
         assertFalse(result.success)
     }
 
-    @Test fun queuedSameIdAcrossServersCannotDeleteUpdateOrAddUntilReselected() = runBlocking<Unit> {
-        FakeYiMuMcpServer().use { a -> FakeYiMuMcpServer().use { b ->
-            val old = a.select("first")
-            val full = draft.copy(id = save(draft, a.config(), old))
-            val partial = draft.copy(money = 9.0)
-            partial.id = BillAPI.put(partial) // 兼容只有 extendData 的旧队列
-            assertTrue(full.id > 0 && partial.id > 0)
-            val chosen = b.select("second")
-            assertEquals(0L, save(draft, a.config(), old))
-            assertEquals(0L, save(draft, b.config(), old))
-            assertEquals(0L, save(full, a.config(), chosen))
-            assertEquals(2, BillAPI.syncResult().getOrThrow().size)
-            YiMuMcpAPI.resetForTest()
-            for (item in listOf(full, partial)) {
-                assertEquals(1, matches.byLocalBill(item.id).count { it.status == "isolated" })
-                BillAPI.put(item.copy(remark = "edited"))
-                blocked(bills.queryId(item.id)!!, b.config())
-                blocked(item, b.config().copy(enabled = false))
-            }
-            assertTrue(a.business().isEmpty() && b.business().isEmpty())
-            assertTrue(writes.list().isEmpty())
-            val cfg = b.config().copy(refundStrategy = "strategy_a")
-            repeat(2) { assertEquals(partial.id, save(partial, cfg, chosen)) }
-            assertEquals(1, matches.byLocalBill(partial.id).count { it.status == "suggested" })
-            repeat(2) { assertTrue(YiMuMcpAPI.executeRefund(partial, cfg).success) }
-            assertEquals(listOf("update_bill", "set_bill_tags"), b.business())
-            assertEquals(0L, save(partial, cfg, mirrors.find("yimu_mcp", "611")!!))
-            assertEquals(2, writes.activeForBill(partial.id).size)
-        } }
-    }
-
-    @Test fun sameBindingUsesFullVersionAtSaveAndBeforeSending() = runBlocking<Unit> {
+    @Test fun selectionUsesFullVersionAtSaveAndBeforeSending() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { server ->
             val selected = server.select("one")
             val cfg = server.config().copy(refundStrategy = "strategy_a")
             val mirror = mirrors.find("yimu_mcp", "611")!!
             val changed = mirror.copy(tagsJson = """["new"]""")
             assertNotEquals(YiMuMcpAPI.refundFingerprint(mirror), YiMuMcpAPI.refundFingerprint(changed))
-            val id = save(draft, cfg, selected)
+            val id = save(draft, selected)
             assertTrue(id > 0)
             val saved = draft.copy(id = id)
             mirrors.update(changed)
-            assertEquals(0L, save(saved.copy(money = 22.0), cfg, selected))
+            assertEquals(0L, save(saved.copy(money = 22.0), selected))
             assertEquals(31.0, bills.queryId(id)!!.money, 0.0)
             blocked(saved, cfg)
             mirrors.update(mirror)
@@ -103,7 +69,7 @@ class RefundSelectionTest : CoreTestBase() {
             assertTrue(writes.list().isEmpty())
             val fresh = mirrors.find("yimu_mcp", "611")!!
             server.refundOrigin = fresh
-            assertEquals(id, save(saved, cfg, fresh))
+            assertEquals(id, save(saved, fresh))
             assertTrue(YiMuMcpAPI.executeRefund(saved, cfg).success)
             assertEquals(listOf("delete_bill"), server.business())
         }
@@ -112,7 +78,6 @@ class RefundSelectionTest : CoreTestBase() {
     @Test fun decimalFlagsInCandidateAndRereadMustAgreeBeforeRefund() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { server ->
             val cfg = server.config().copy(refundStrategy = "strategy_a")
-            YiMuMcpAPI.confirmBinding(cfg)
             var excluded = "1.0"
             var reimburse = "false"
             server.respond = { tool, args ->
@@ -126,7 +91,7 @@ class RefundSelectionTest : CoreTestBase() {
             excluded = "0.0"
             val selected = YiMuMcpAPI.refundCandidates(draft, cfg).single()
             assertTrue(selected.isReimburse && !selected.isExcluded)
-            val saved = draft.copy(id = save(draft, cfg, selected))
+            val saved = draft.copy(id = save(draft, selected))
             val prior = matches.byLocalBill(saved.id).single()
             blocked(saved, cfg)
             assertTrue(server.business().isEmpty())
@@ -142,7 +107,7 @@ class RefundSelectionTest : CoreTestBase() {
         FakeYiMuMcpServer().use { server ->
             val chosen = server.select("first")
             val cfg = server.config().copy(refundStrategy = "strategy_a")
-            val saved = draft.copy(id = save(draft, cfg, chosen))
+            val saved = draft.copy(id = save(draft, chosen))
             val prior = matches.byLocalBill(saved.id).single()
             val mirror = mirrors.find("yimu_mcp", "611")
             val row = chosen.queryResponse().substringAfter('[').substringBeforeLast(']')
@@ -191,7 +156,7 @@ class RefundSelectionTest : CoreTestBase() {
         FakeYiMuMcpServer().use { server ->
             val chosen = server.select("first")
             val cfg = server.config().copy(refundStrategy = "strategy_a")
-            val saved = draft.copy(id = save(draft, cfg, chosen))
+            val saved = draft.copy(id = save(draft, chosen))
             val prior = matches.byLocalBill(saved.id).single()
             val row = chosen.queryResponse().substringAfter('[').substringBeforeLast(']')
             val cases = listOf(
@@ -229,10 +194,10 @@ class RefundSelectionTest : CoreTestBase() {
             assertTrue(writes.list().isEmpty() && server.business().isEmpty())
             val fresh = server.select("replacement")
             blocked(saved, cfg)
-            assertEquals(saved.id, save(saved, cfg, fresh))
+            assertEquals(saved.id, save(saved, fresh))
             repeat(2) { assertTrue(YiMuMcpAPI.executeRefund(saved, cfg).success) }
             assertEquals(listOf("delete_bill"), server.business())
-            assertEquals("", YiMuMcpAPI.refundMatches().single().reason)
+            assertEquals("applied", matches.byLocalBill(saved.id).single().status)
         }
     }
 
@@ -251,37 +216,6 @@ class RefundSelectionTest : CoreTestBase() {
         }
     }
 
-    @Test fun unknownOriginIsIsolatedEvenOnImplicitFirstBindingAndUnlinkDoesNotRefund() = runBlocking<Unit> {
-        val old = draft.copy(id = BillAPI.put(draft))
-        FakeYiMuMcpServer().use { server ->
-            val cfg = server.config().copy(refundStrategy = "strategy_a")
-            blocked(old, cfg)
-            server.select("first")
-            blocked(old, cfg)
-            assertEquals("isolated", matches.byLocalBill(old.id).single().status)
-            assertTrue(server.business().isEmpty())
-            val detached = old.copy(extendData = "")
-            BillAPI.put(detached)
-            assertTrue(YiMuMcpAPI.executeRefund(detached, cfg).success)
-            assertEquals(listOf("add_bill"), server.business())
-        }
-    }
-
-    @Test fun existingLegacySameBindingCanSyncAndAnotherAccountCannotAdoptReceipt() = runBlocking<Unit> {
-        FakeYiMuMcpServer().use { a -> FakeYiMuMcpServer().use { b ->
-            a.select("one")
-            val saved = draft.copy(id = BillAPI.put(draft))
-            val cfg = a.config().copy(refundStrategy = "strategy_a")
-            assertTrue(YiMuMcpAPI.executeRefund(saved, cfg).success)
-            assertEquals(listOf("delete_bill"), a.business())
-            val target = b.select("two")
-            assertEquals(0L, save(saved, b.config(), target))
-            blocked(saved, b.config())
-            assertTrue(b.business().isEmpty())
-            assertEquals(1, writes.activeForBill(saved.id).size)
-        } }
-    }
-
     @Test fun pendingMatchAndDifferentTargetCannotBeOverwrittenAndSqlFailureRollsBack() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { server ->
             val one = server.select("one")
@@ -293,31 +227,30 @@ class RefundSelectionTest : CoreTestBase() {
                 """{"candidateIndex":1,"confidence":0.92,"matchType":"full","reason":"已匹配"}"""
             }
             val match = tool.match(draft, listOf(one), cfg).matchId
-            assertEquals(0L, save(draft.copy(extendData = "612"), cfg, two, match))
-            assertEquals(0L, save(draft.copy(money = 10.0), cfg, one, match))
+            assertEquals(0L, save(draft.copy(extendData = "612"), two, match))
+            assertEquals(0L, save(draft.copy(money = 10.0), one, match))
             assertTrue(BillAPI.syncResult().getOrThrow().isEmpty())
-            val id = save(draft, cfg, one, match)
+            val id = save(draft, one, match)
             assertTrue(id > 0)
             assertEquals(id, matches.byId(match)!!.localBillId)
             val saved = draft.copy(id = id, extendData = "612")
             val sql = db.openHelper.writableDatabase
             sql.execSQL("CREATE TRIGGER deny BEFORE UPDATE ON refund_match BEGIN SELECT RAISE(ABORT, 'test'); END")
-            assertEquals(0L, save(saved, cfg, two))
+            assertEquals(0L, save(saved, two))
             sql.execSQL("DROP TRIGGER deny")
             assertEquals("611", bills.queryId(id)!!.extendData)
-            assertEquals(id, save(saved, cfg, two))
+            assertEquals(id, save(saved, two))
             assertEquals("612", matches.byLocalBill(id).single().targetRemoteId)
-            writes.insert(McpWriteAuditModel(localBillId = id, action = "add_bill", writeLogId = "local-review:test"))
-            assertEquals(0L, save(draft.copy(id = id), cfg, one))
-            blocked(saved, cfg)
+            assertEquals(id, save(draft.copy(id = id), one))
+            assertEquals("611", bills.queryId(id)!!.extendData)
             assertTrue(server.business().isEmpty())
         }
     }
 
-    @Test fun delayedRecommendationCannotReauthorizeIsolatedDraft() = runBlocking<Unit> {
+    @Test fun delayedRecommendationCannotReplaceChangedTarget() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { a -> FakeYiMuMcpServer().use { b ->
             val selected = a.select("first")
-            val saved = draft.copy(id = save(draft, a.config(), selected))
+            val saved = draft.copy(id = save(draft, selected))
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
             db.settingDao().set(Setting.FEATURE_AI_AVAILABLE, "true")
@@ -332,9 +265,6 @@ class RefundSelectionTest : CoreTestBase() {
                 b.select("second")
             } finally { release.complete(Unit) }
             assertTrue(late.await().isFailure)
-            val id = matches.insert(RefundMatchModel(targetRemoteId = "611", status = "suggested", refundAmount = 31.0))
-            YiMuMcpAPI.attachRefundSuggestion(id, saved)
-            assertEquals(0L, matches.byId(id)!!.localBillId)
             blocked(saved, b.config())
             assertTrue(b.business().isEmpty())
         } }

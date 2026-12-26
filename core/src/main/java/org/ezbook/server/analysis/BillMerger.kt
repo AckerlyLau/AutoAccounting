@@ -53,12 +53,20 @@ object BillMerger {
         targetBill: BillInfoModel,
         knownAssets: List<AssetsModel>
     ) {
+        if (targetBill.appDataId == 0L) targetBill.appDataId = sourceBill.appDataId
         if (isUserLocked(targetBill)) {
             // 父账单已被用户保存/已同步：不覆盖用户字段，仅补全空字段，渠道等元数据照常合并
             fillEmptyFields(sourceBill, targetBill)
         } else {
             mergeAccountInfo(sourceBill, targetBill, knownAssets)
             mergeShopInfo(sourceBill, targetBill)
+        }
+        // 同一映射账户的后一条通知可能才有卡尾号，留给后续渠道做互斥校验。
+        if (targetBill.accountNameFrom == sourceBill.accountNameFrom && targetBill.rawAccountNameFrom.isBlank()) {
+            targetBill.rawAccountNameFrom = sourceBill.rawAccountNameFrom
+        }
+        if (targetBill.accountNameTo == sourceBill.accountNameTo && targetBill.rawAccountNameTo.isBlank()) {
+            targetBill.rawAccountNameTo = sourceBill.rawAccountNameTo
         }
         mergeChannelInfo(sourceBill, targetBill)
         mergeFeeInfo(sourceBill, targetBill)

@@ -29,6 +29,14 @@ data class AmountRow(
     val flag: Int, val cateName: String, val shopName: String, val shopItem: String,
 )
 
+// 每笔原始识别单都可能有独立的远端关联，组内任一记录待处理时保护全组。
+internal const val OUTSTANDING_BILLS = """
+    SELECT id FROM BillInfoModel WHERE (CASE WHEN groupId=-1 THEN id ELSE groupId END) IN (
+        SELECT CASE WHEN groupId=-1 THEN id ELSE groupId END FROM BillInfoModel
+        WHERE state!='Synced' OR syncError!=''
+    )
+"""
+
 @Dao
 interface BillInfoDao {
     @Insert
@@ -56,29 +64,27 @@ interface BillInfoDao {
     suspend fun update(billInfo: BillInfoModel): Int
 
     /**
-     * 整组保留或整组删除。先固定符合条件的父 ID 集合，避免先删除父行导致遗漏子行。
-     * 未同步、待核对、退款原单及退款本身均保护所在组。
+     * 本地记账也会标为 Synced。只有父单已关联远端，才可把整组当作识别缓存清理。
+     * 任一成员未过期、未提交、失败、待复核或涉退款时整组保留。
      */
     @Query("""
-        DELETE FROM BillInfoModel WHERE state='Synced'
-        AND (CASE WHEN groupId=-1 THEN id ELSE groupId END) IN (
-            SELECT id FROM BillInfoModel
-            WHERE state='Synced' AND groupId=-1 AND time < :cutoffTime
-            AND id IN (SELECT a.localBillId FROM mcp_write_audit a WHERE $CONFIRMED_RECEIPT)
+        DELETE FROM BillInfoModel WHERE (CASE WHEN groupId=-1 THEN id ELSE groupId END) IN (
+            SELECT id FROM BillInfoModel WHERE groupId=-1
+            AND id IN (SELECT a.localBillId FROM mcp_write_audit a WHERE $ACTIVE_LINK)
             AND id NOT IN (
                 SELECT CASE WHEN groupId=-1 THEN id ELSE groupId END FROM BillInfoModel
-                WHERE state!='Synced'
-                    OR id IN (SELECT localBillId FROM refund_match WHERE (status IN ('confirmed','applied','isolated') OR (status='failed' AND writeLogIdsJson!='[]')))
-                    OR id IN (
-                        SELECT a.localBillId FROM mcp_write_audit a WHERE a.undone=0 AND a.localBillId>0 AND (
-                            TRIM(a.writeLogId)='' OR TRIM(a.writeLogId) LIKE 'local-review:%'
-                            OR NOT COALESCE($ACTIVE_BINDING, 0)
-                            OR (TRIM(a.remoteBillId)='' AND a.action IN ('add_bill','add_bills','add_transfer'))
-                            OR remoteBillId IN (
-                                SELECT targetRemoteId FROM refund_match WHERE (status IN ('confirmed','applied','isolated') OR (status='failed' AND writeLogIdsJson!='[]')) AND targetRemoteId!=''
-                            )
-                        )
-                    )
+                WHERE state!='Synced' OR syncError!='' OR time>=:cutoffTime
+                   OR id IN (SELECT localBillId FROM refund_match WHERE $ACTIVE_REFUND)
+                   OR id IN (
+                       SELECT CAST(json_extract(suggestedPatchJson, '$.localBillId') AS INTEGER)
+                       FROM external_bill WHERE $OPEN_REVIEW AND json_valid(suggestedPatchJson)
+                   )
+                   OR id IN (
+                       SELECT a.localBillId FROM mcp_write_audit a WHERE $ACTIVE_LINK AND (
+                           a.remoteBillId IN ($REFUND_TARGETS)
+                           OR a.remoteBillId IN (SELECT remoteId FROM external_bill WHERE $OPEN_REVIEW)
+                       )
+                   )
             )
         )
     """)
@@ -86,6 +92,21 @@ interface BillInfoDao {
 
     @Query("DELETE FROM BillInfoModel")
     suspend fun clear()
+
+    @Query("""
+        SELECT * FROM BillInfoModel WHERE groupId=-1 AND state IN ('Edited','Wait2Edit')
+        ORDER BY time DESC, id DESC
+    """)
+    suspend fun loadUncommitted(): List<BillInfoModel>
+
+    @Query("""
+        SELECT * FROM BillInfoModel WHERE groupId=-1
+          AND (state!='Synced' OR syncError!='' OR time>=:sinceMillis) ORDER BY time DESC, id DESC
+    """)
+    suspend fun loadBuffer(sinceMillis: Long): List<BillInfoModel>
+
+    @Query("UPDATE BillInfoModel SET syncError=:error WHERE id=:id")
+    suspend fun updateSyncError(id: Long, error: String)
 
     @Query("SELECT * FROM BillInfoModel WHERE state = 'Wait2Edit' and groupId = -1")
     suspend fun loadWaitEdit(): List<BillInfoModel>
@@ -113,7 +134,7 @@ interface BillInfoDao {
     @Query("""
         UPDATE BillInfoModel SET groupId=-1,
         state=CASE WHEN EXISTS (
-            SELECT 1 FROM mcp_write_audit a WHERE a.localBillId=:id AND $CONFIRMED_RECEIPT
+            SELECT 1 FROM mcp_write_audit a WHERE a.localBillId=:id AND $ACTIVE_LINK
         ) THEN 'Synced' ELSE 'Wait2Edit' END
         WHERE id=:id AND groupId!=-1
     """)
@@ -129,7 +150,9 @@ interface BillInfoDao {
     suspend fun queryNoSync(): List<BillInfoModel>
 
     @Query("""
-        UPDATE BillInfoModel SET state = :status WHERE id = :id
+        UPDATE BillInfoModel SET state=:status,
+            syncError=CASE WHEN :status='Synced' THEN '' ELSE syncError END
+        WHERE id = :id
            OR (:status = 'Synced' AND groupId = :id AND :id > 0
                AND EXISTS (SELECT 1 FROM BillInfoModel WHERE id = :id AND groupId = -1))
     """)

@@ -21,9 +21,6 @@ data class YiMuMcpConfig(
 ) {
     override fun toString() = "YiMuMcpConfig(***)"
 
-    /** 非明文连接标签。仅比较连接，不能凭相同账单编号继承其他连接的关联。 */
-    fun bindingLabel(): String = "bind:" + McpHttpClient(endpoint, token, loopbackOnly).connectionId.take(16)
-
     val suggestedLoopback: String?
         get() {
             val url = McpHttpClient.validateEndpoint(endpoint, false)

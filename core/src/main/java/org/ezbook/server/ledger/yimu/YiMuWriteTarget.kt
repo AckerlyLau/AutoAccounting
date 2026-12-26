@@ -12,21 +12,10 @@ import org.ezbook.server.ledger.mcp.jsonInt
 internal class YiMuWriteTarget(
     private val params: JsonObject,
     private val action: String,
-    private val undoId: String? = null,
 ) {
     companion object {
         fun verifier(params: JsonObject, action: String = "update_bill"): (JsonObject) -> Unit =
             { YiMuWriteTarget(params, action).check(it) }
-
-        fun undoVerifier(logId: String, remoteIds: Set<String>) =
-            YiMuWriteTarget(args("ids" to remoteIds), "undo_write", logId)::check
-
-        // 只有主结果可以确认撤销，外层 MCP 调用成功不能替代。
-        fun confirmsUndo(data: JsonElement, logId: String, count: Int): Boolean =
-            data.str("undone_write_log_id", "undoneWriteLogId") == logId ||
-                data.str("status").lowercase() in McpJsonRpc.completed ||
-                listOf("success", "ok", "undone").any { jsonBool(data.field(it)) == true } ||
-                jsonInt(data.field("undone_count", "undoneCount", "success_count", "successCount", "undone")) in setOf(1, count)
 
         private val billKeys = setOf("billid", "remoteid", "remotebillid", "targetbillid", "targetid", "updatedid", "deletedid")
         private val lists = billKeys.mapTo(mutableSetOf("ids")) { it + "s" }
@@ -38,24 +27,15 @@ internal class YiMuWriteTarget(
     private val operation = when (action) {
         "delete_bill" -> "deleted"
         "update_bill", "set_bill_tags" -> "updated"
-        "undo_write" -> "undone"
         else -> "added"
     }
     var remoteIds = targets.toList()
         private set
-    var writeLogId = ""
-        private set
-
     fun check(root: JsonObject) {
         val parts = McpJsonRpc.envelopes(root)
         val groups = parts.flatMap { listOfNotNull(it["results"], it["data"], it["bills"]) }
             .filter { it.isJsonArray }.map { it.asJsonArray }
         val rows = groups.flatten().filter { it.isJsonObject }.flatMap { McpJsonRpc.envelopes(it.asJsonObject) }
-        val logs = parts.flatMap { listOfNotNull(it.field("write_log_id"), it.field("writeLogId")) }
-            .map { it.id() }.distinct()
-        if (logs.size > 1) invalidResponse()
-        writeLogId = logs.singleOrNull().orEmpty()
-
         // 先核对目标，避免把针对别的账单的 NOT_FOUND 用来解除当前关联。
         if (targets.isNotEmpty()) for (obj in parts + rows) {
             obj.billId()?.let { if (it !in targets) mismatch() }
@@ -78,7 +58,7 @@ internal class YiMuWriteTarget(
         if (ids.isEmpty() && count == 1) {
             parts.lastOrNull { it.has("id") && !it.has("jsonrpc") }?.field("id")?.let { ids.add(listOf(it.id())) }
         }
-        remoteIds = ids.firstOrNull() ?: return // 只有撤销号时保留待核对的撤销入口。
+        remoteIds = ids.firstOrNull() ?: unclear()
         if (ids.any { it != remoteIds } || remoteIds.size != count || remoteIds.distinct().size != count ||
             remoteIds.any(String::isBlank)) unclear()
     }
@@ -97,7 +77,6 @@ internal class YiMuWriteTarget(
                 when (key) {
                     "pending", "unconfirmed", "needsreview" -> if (jsonBool(value) != false) invalidResponse()
                     "failedcount", "failurecount", "errorcount" -> if (jsonInt(value) != 0) invalidResponse()
-                    "undonewritelogid" -> if (undoId != null && value.id() != undoId) mismatch() else success = true
                     "success", "ok", "committed", "applied", operation, operation + "count", "successcount" -> {
                         val n = jsonInt(value)
                         val counted = key.endsWith("count") || key == operation && n != null
@@ -107,14 +86,17 @@ internal class YiMuWriteTarget(
                 }
             }
         }
-        if (!rejected) return
-        val receipt = writeLogId.isNotEmpty() || rows.any { it.field("write_log_id", "writeLogId") != null }
+        val receipt = all.any { it.str("write_log_id", "writeLogId").isNotBlank() }
+        if (!rejected) {
+            if (operation != "added" && !success && !receipt) unclear()
+            return
+        }
         McpJsonRpc.toolFailure(root, writing = true, parts = all, conflict = success || receipt)
     }
 
-    // 批量操作按实际笔数确认，撤销也可以按一条写入日志计数。
+    // 批量操作按实际笔数确认。
     private fun confirmedCount(n: Int?, expected: Int): Boolean = when {
-        n == expected || n == 1 && undoId != null -> true
+        n == expected -> true
         n == 0 -> false
         else -> invalidResponse()
     }
@@ -145,5 +127,5 @@ internal class YiMuWriteTarget(
         val failure = McpException.ToolFailure.TARGET_MISMATCH
         throw McpException(McpException.Kind.TOOL, failure.message, toolFailure = failure)
     }
-    private fun unclear(): Nothing = throw McpException(McpException.Kind.AUDIT, "一木写入凭证异常，请先核对写入记录")
+    private fun unclear(): Nothing = throw McpException(McpException.Kind.PROTOCOL, "一木未返回有效写入结果，请确认后重试")
 }

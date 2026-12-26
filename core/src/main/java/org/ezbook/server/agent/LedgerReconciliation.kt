@@ -1,7 +1,6 @@
 package org.ezbook.server.agent
 
 import org.ezbook.server.ledger.yimu.localRow
-import org.ezbook.server.ledger.yimu.LedgerBinding
 import org.ezbook.server.db.model.baseAmountOrNull
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.ledger.yimu.links
@@ -10,7 +9,6 @@ import androidx.room.withTransaction
 import com.google.gson.JsonObject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.withLock
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.dao.LedgerLink
@@ -18,7 +16,6 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.mcp.invalidResponse
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
-import org.ezbook.server.ledger.yimu.ledgerMutation
 import org.ezbook.server.ledger.yimu.minute
 
 private data class Snapshot(
@@ -28,34 +25,25 @@ private data class Snapshot(
     val reviews: Map<String, ExternalBillModel>,
 )
 
-private suspend fun AppDatabase.snapshot(window: Window, online: List<ExternalBillModel>?, binding: String?): Snapshot =
-    ledgerMutation.withLock {
-        withTransaction {
-            if (online != null) {
-                // 无来源证明的旧账本只能作本地缓存，禁止拿相同的数字 ID 拼接到新连接。
-                val active = LedgerBinding.current()
-                if (active != null && active != binding ||
-                    active == null && (mcpWriteAuditDao().hasAny() || externalBillDao().hasMcp())
-                ) invalidResponse()
-            }
-            val book = window.period.book
-            val local = billInfoDao().getBillsByTimeRange(window.start, window.end)
-                .filter { book == null || it.bookName == book }
-            val links = links(local, online.orEmpty())
-            // 查询期间若发生过改写、删除、撤销或解绑，本轮便不能断言远端缺单。
-            if (online != null && (online.any { YiMuSyncBatch.stale(it.remoteId) } ||
-                    local.any { YiMuSyncBatch.detached(it.id) } || links.any { YiMuSyncBatch.stale(it.remoteBillId) })
-            ) invalidResponse()
-            val ids = online.orEmpty().map { it.remoteId }.chunked(400)
-            val contexts = ids.flatMap { mcpWriteAuditDao().contexts(it) }
-                .distinctBy { it.remoteBillId }.associate { it.remoteBillId to it.local }
-            val mirrors = if (online == null) externalBillDao().range(window.start, window.end)
-                .filter { it.source == YIMU && (book == null || it.bookName == book) }
-            else ids.flatMap { externalBillDao().findRemote(it) }
-            val reviews = mirrors.filter { it.reviewState == "pending" || it.reviewState == "duplicate_suspected" }
-                .associateBy { it.remoteId }
-            Snapshot(local, links, contexts, reviews)
-        }
+private suspend fun AppDatabase.snapshot(window: Window, online: List<ExternalBillModel>?): Snapshot =
+    withTransaction {
+        val book = window.period.book
+        val local = billInfoDao().getBillsByTimeRange(window.start, window.end)
+            .filter { book == null || it.bookName == book }
+        val links = links(local, online.orEmpty())
+        // 查询期间若发生过改写或删除，本轮便不能断言远端缺单。
+        if (online != null && (online.any { YiMuSyncBatch.stale(it.remoteId) } ||
+                local.any { YiMuSyncBatch.detached(it.id) } || links.any { YiMuSyncBatch.stale(it.remoteBillId) })
+        ) invalidResponse()
+        val ids = online.orEmpty().map { it.remoteId }.chunked(400)
+        val contexts = ids.flatMap { mcpWriteAuditDao().contexts(it) }
+            .distinctBy { it.remoteBillId }.associate { it.remoteBillId to it.local }
+        val mirrors = if (online == null) externalBillDao().range(window.start, window.end)
+            .filter { it.source == YIMU && (book == null || it.bookName == book) }
+        else ids.flatMap { externalBillDao().findRemote(it) }
+        val reviews = mirrors.filter { it.reviewState == "pending" || it.reviewState == "duplicate_suspected" }
+            .associateBy { it.remoteId }
+        Snapshot(local, links, contexts, reviews)
     }
 
 private fun ExternalBillModel.uncategorized() =
@@ -69,11 +57,10 @@ private fun ExternalBillModel.example(local: BillInfoModel? = null) = obj(
 /** 每组仅保留少量样本，计数覆盖完整窗口。取数失败时不生成任何依赖远端缺失的结论。 */
 internal suspend fun AppDatabase.reconcile(
     window: Window, returned: List<ExternalBillModel>?, evaluator: DryRunEvaluator, privacy: AgentPrivacy,
-    binding: String? = null,
 ): String {
     // 有些服务端返回的范围更宽。只巡检范围内的账单，但已返回的编号仍能证明原单存在。
     val online = returned?.filter(window::includes)
-    val snapshot = snapshot(window, online, binding)
+    val snapshot = snapshot(window, online)
     val base = SettingUtils.baseCurrency()
     fun BillInfoModel.localExample() = localRow().example(this).also { item ->
         val amount = baseAmountOrNull(base)
@@ -96,12 +83,10 @@ internal suspend fun AppDatabase.reconcile(
         groups[name] = rows.take(10).map(describe)
         if (rows.size > 10) truncated = true
     }
-    fun unconfirmed(b: BillInfoModel) = byLocal[b.id].orEmpty().any { it.remoteBillId.isBlank() }
-    val unsynced = snapshot.local.filter { it.state != BillState.Synced || unconfirmed(it) }
+    val unsynced = snapshot.local.filter { it.state != BillState.Synced }
     report("unsyncedLocal", unsynced) { bill ->
         bill.localExample().apply {
             addProperty("state", bill.state.name)
-            addProperty("hasUnconfirmedAdd", unconfirmed(bill))
         }
     }
     val reviews = snapshot.reviews
@@ -124,7 +109,7 @@ internal suspend fun AppDatabase.reconcile(
         // 仅把有明确目标的已同步父单列为待核对。过期的识别上下文不能把已关联的一木账单变成自记账单。
         val missing = snapshot.local.filter { bill ->
             val targets = byLocal[bill.id].orEmpty()
-            bill.state == BillState.Synced && !unconfirmed(bill) && targets.isNotEmpty() &&
+            bill.state == BillState.Synced && targets.isNotEmpty() &&
                 targets.none { it.remoteBillId in remote }
         }
         report("missingInYiMu", missing) { it.localExample() }
