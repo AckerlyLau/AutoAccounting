@@ -180,28 +180,30 @@ jobs:
           body: |
             独立自用定制分支（Fork 自 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting) `custom` 分支），面向 **Android 15+ 非 Root 机型** 与 **一木记账** 专项优化，保留对上游云规则库的兼容。
 
-            ### 本版核心改动（v4.0.2-custom.5 · Phase 2C + Phase 3A + Phase 3B）
+            ### 本版核心改动（v4.0.2-custom.5 · Phase 2C + Phase 3A + Phase 3B + 全仓 P0/P1 深度加固）
             - **Phase 2C · 一木 MCP 唯一事实来源与短期上下文缓存**：
               - 启用一木 MCP 且服务在线时，账单页、首页最近账单与月度收支卡片直接以一木 MCP 为权威读源，融合本地待编辑/待同步记录与商户/商品识别上下文；离线自动平滑降级本地镜像并展示重试提示
               - 支持直接原地编辑、删除一木端既有账单而不写入伪本地记录；退款候选粗筛严格界定在线窗口与离线回退边界
-              - 新增已同步本地账单短期缓存自动清理（默认保留 30 天，支持切 7 天；仅裁剪旧已同步组，永久保护待编辑、未确认新增与退款关联账单）
+              - 新增已同步本地账单短期缓存自动清理（默认保留 30 天，支持切 7 天；同步合并子账单状态与活跃退款保护精确匹配，仅裁剪旧已同步组）
             - **Phase 3A · 内置 AI 规则调优助手、双模型配置、安全护栏与一键回滚**：
               - 首页、映射页与 AI 设置页直达统一「AI 账务助手」会话页，内置系统原生语音输入与顶部模型胶囊；支持复用记账 AI 或独立配置跨服务商强模型，独立控制思考模式并一键探测连通性与原生 `tools` 能力
-              - 自研轻量 `AgentLoop`（兼容 OpenAI / Gemini、原生工具调用与 JSON ReAct 自动降级、SSE 流式推理块与即时停止中断）；修复规则生成仅加载已启用分类规则，沉淀前后端共用确定性规则编译器 `CategoryRuleCompiler`
+              - 自研轻量 `AgentLoop`（兼容 OpenAI / Gemini 2.5 & 3 思考参数、原生工具调用与严格 JSON ReAct 降级、SSE 流式推理块与即时停止中断）；沉淀前后端共用确定性规则编译器 `CategoryRuleCompiler`，分类规则管理页补齐启用状态展示与开关
               - 4 道确定性校验护栏 + QuickJS 隔离沙盒近 30~90 天 Dry-Run 影响预演；Diff 确认卡片支持逐项勾选后事务落库，Room `v22 → v23` 新增 `rule_change_audit` 审计表，支持整批幂等回滚与可选近 7 天一木历史分类修正
             - **Phase 3B · 财务查账、跨期分析与五维对账巡检**：
               - 同一会话窗口新增 3 个严格只读工具：`query_yimu_stats`（总览/分类/时间/标签/预算/跨期对比/待办/债务/报销/投资 10 项统计）、`query_yimu_bills`（多条件分页检索明细）与 `reconcile_ledger`（待同步、一木缺失、金额/分类漂移、一木独有与疑似误分类巡检）
               - 巡检定位的疑似误分类账单可在同一轮对话直接串联规则调优草案与试跑预览；全链路严格凭据与敏感字段脱敏并限制 16 KiB UTF-8 输出，离线诚实降级本地缓存并标明独有指标不可用
-
-            ### 前序里程碑（Phase 1 + 2A + 2B + Android 17 实机优化）
-            - Android 15+ 非 Root 单 DEX 架构（`minSdk = 35`、`arm64-v8a`、约 31 MB）、一木本地 MCP 全 25 工具集成、三开关通知哨兵与新单复核、AI 退款二次语义匹配、原生 Toast 消除悬浮窗提醒、左右视差拉窗换页动画、MCP 脱敏诊断日志与已同步账单原地更新/防死锁解绑
+            - **全仓库 5 域深度审计 P0/P1 安全与稳定性加固（Batch A + B + C，958 项全量单测 + 511 项独立对抗用例通过）**：
+              - **核心记账与一木防重防漏**：发包后 `READ_TIMEOUT`/5xx 严禁降级 URI 或无关联记账（根治重复记账与双重退款），异常写入进入人工核对；统一一木转账手续费符号与策略 B 退款收入保护；修复非 CNY 跨币种换算、AI 识账外币与 `JsonNull` 崩溃、转账误吞/类型污染、含数字商户记住分类、规则拖拽防覆盖及三家外部适配器方向缺陷
+              - **Android 15–17 服务、OCR 与双击背部**：通知白名单前置防误吞银行短信；消除 OCR 超时死锁、主线程截图编码、无悬浮窗崩溃及 `OcrProcessor`/`TapBackDetector` 原生释放 UAF；双击背部息屏暂停 + Doze 重采样防空转 + 三星加速度计隔离；修复浮窗队列死锁、前台服务异常保护与导出 Activity 加固
+              - **隐私与加密备份**：AI 原文日志与混合编码脱敏拦截、撤销快照 `AndroidKeyStore` 加密、`billExportToken` 等凭据彻底隔离在本机 `noBackupFilesDir`；新版 `.pk` 备份启用 AES 加密（本机恢复无感，换机前可在「数据管理 → 查看本机备份恢复码」保存恢复码，完整兼容恢复旧版未加密 v203 备份）与时间戳数值排序防误删最新备份
+              - **交互与 UI 健壮性**：修复 `PagedList` 取消清空列表、`RuleJsBuilder` 单引号注入与 `$1/$10` 冲突、账单编辑改备注不清退款关联与重复合并实时刷新、静默 MCP 同步后页面即时刷新、审计翻页防循环及全部管理页并发与滚动问题
 
             ### 构建信息
             - Package ID: `net.ankio.auto`
             - Version: `${{ steps.meta.outputs.version_name }}` (`${{ steps.meta.outputs.version_code }}`)
             - Min / Target SDK: `35` (Android 15) / `36` · ABI: `arm64-v8a`
             - Signing: `${{ steps.sign.outputs.signed_with }}`
-            - Backup Compatibility: `.pk` version `203` / Room DB `v23`（兼容 v21 / v22 旧备份自动无损迁移）
+            - Backup Compatibility: `.pk` version `203`（AES 加密 + 独立本机恢复码，兼容恢复旧版未加密 v203）/ Room DB `v23`（兼容 v21 / v22 旧备份自动无损迁移）
           files: |
             dist/*.apk
             dist/SHA256SUMS.txt
